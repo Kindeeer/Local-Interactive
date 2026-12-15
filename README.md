@@ -218,6 +218,7 @@ The DLL is `target\release\local_achievements.dll`. GitHub Actions builds it on 
 - LarpCity [#3313](https://git.larpcity.xyz/larpcity/larp/pulls/3313) by **zorde23**: reading the progress from the game's report.
 - LarpCity [#4686](https://git.larpcity.xyz/larpcity/larp/pulls/4686) by **Lucy (Amzi-01)**: the notice, list and chime design.
 - [libopus](https://opus-codec.org) by Xiph.Org and others (BSD-3-Clause, `third-party/opus-1.5.2/COPYING`).
+- [gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) by **NotHGM** (MIT): the numbers of the game's own labels for the standout vehicles and the weapons' unique variants.
 
 Not affiliated with Rockstar Games, Take-Two, Microsoft or Sony. Grand Theft Auto VI, its names, pictures and map belong to Rockstar Games / Take-Two Interactive.
 
