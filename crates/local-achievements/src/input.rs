@@ -1,6 +1,7 @@
 //! Holding the game's input while the list is open: the pad at rest and no
 //! keys, as the game reads them, until what was held is let go after it
-//! closes.
+//! closes (each handed back once nothing of it is pressed, or at the latest
+//! `DRAIN` after).
 //!
 //! The game reads its pad and keyboard through GameInput (`gameinput.dll`,
 //! imported by ordinal 1). Its import is found in the game's own image (the
@@ -10,6 +11,8 @@
 //! They are the slots of the game's GameInput interface, so this holds on
 //! any runtime that gives the game that interface. Nothing else changes;
 //! where anything does not look as expected, nothing is touched.
+//!
+//! It is also where the game's Menu button is pressed for it (`pause`).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -31,8 +34,11 @@ const KIND_KEYBOARD: u32 = 0x10;
 const KIND_GAMEPAD: u32 = 0x4_0000;
 /// A pad's state: its buttons, then two triggers and four stick axes.
 const PAD_BYTES: usize = 4 + 6 * 4;
-/// The longest the input stays held after the list closes.
-const DRAIN: Duration = Duration::from_millis(1500);
+/// Its Menu button.
+const MENU: u32 = 1;
+/// The longest the input stays held after the list closes, while something
+/// is still pressed.
+const DRAIN: Duration = Duration::from_millis(5000);
 
 type Create = unsafe extern "system" fn(*mut *const c_void) -> i32;
 type Current =
@@ -57,24 +63,28 @@ fn epoch() -> Instant {
     *AT.get_or_init(Instant::now)
 }
 
-/// Whether a kind's input is held now; `held` is that kind's flag, cleared
-/// by the caller when it sees that kind at rest.
-fn holding(held: &AtomicBool) -> bool {
+/// Whether a kind's input stays held: the list `open`, or that kind `held`
+/// since it closed (`since` ago), not `at_rest` and not past `DRAIN`.
+fn still_held(open: bool, held: bool, at_rest: bool, since: Duration) -> bool {
+    open || held && !at_rest && since <= DRAIN
+}
+
+/// Whether a kind's input is held now; `held` is that kind's flag, and
+/// `at_rest` whether the game's reading has nothing of it pressed.
+fn holding(held: &AtomicBool, at_rest: bool) -> bool {
     let now = epoch().elapsed().as_millis() as u64;
-    if larp_achievements::board_open_now() {
+    let open = larp_achievements::board_open_now();
+    if open {
         OPEN_AT.store(now, Ordering::Relaxed);
         PAD_HELD.store(true, Ordering::Relaxed);
         KEYS_HELD.store(true, Ordering::Relaxed);
-        return true;
     }
-    if !held.load(Ordering::Relaxed) {
-        return false;
-    }
-    if now.saturating_sub(OPEN_AT.load(Ordering::Relaxed)) > DRAIN.as_millis() as u64 {
+    let since = Duration::from_millis(now.saturating_sub(OPEN_AT.load(Ordering::Relaxed)));
+    let keep = still_held(open, held.load(Ordering::Relaxed), at_rest, since);
+    if !keep {
         held.store(false, Ordering::Relaxed);
-        return false;
     }
-    true
+    keep
 }
 
 unsafe extern "system" fn key_count(this: *const c_void) -> u32 {
@@ -82,17 +92,14 @@ unsafe extern "system" fn key_count(this: *const c_void) -> u32 {
     let count = unsafe {
         std::mem::transmute::<usize, KeyCount>(ORIGINAL_COUNT.load(Ordering::Acquire))(this)
     };
-    if holding(&KEYS_HELD) {
-        if count == 0 && !larp_achievements::board_open_now() {
-            KEYS_HELD.store(false, Ordering::Relaxed);
-        }
+    if holding(&KEYS_HELD, count == 0) {
         return 0;
     }
     count
 }
 
 unsafe extern "system" fn key_state(this: *const c_void, count: u32, out: *mut c_void) -> u32 {
-    if holding(&KEYS_HELD) {
+    if holding(&KEYS_HELD, false) {
         return 0;
     }
     // SAFETY: as above.
@@ -108,13 +115,25 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
     let ok = unsafe {
         std::mem::transmute::<usize, PadState>(ORIGINAL_PAD.load(Ordering::Acquire))(this, out)
     };
-    if ok && !out.is_null() && holding(&PAD_HELD) {
+    #[cfg(feature = "pilot")]
+    if ok && !out.is_null() {
+        // SAFETY: as below.
+        unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) }
+            .copy_from_slice(&crate::pilot::as_the_game_reads_it());
+    }
+    if ok && !out.is_null() {
         // SAFETY: the game passes room for a pad's state, just written.
         let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
-        if !larp_achievements::board_open_now() && at_rest(state) {
-            PAD_HELD.store(false, Ordering::Relaxed);
+        if holding(&PAD_HELD, at_rest(state)) {
+            state.fill(0);
         }
+    }
+    if !out.is_null() && crate::pause::menu_down() {
+        // SAFETY: as above.
+        let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
         state.fill(0);
+        state[..4].copy_from_slice(&MENU.to_le_bytes());
+        return true;
     }
     ok
 }
@@ -140,7 +159,7 @@ fn read_u64(at: usize) -> Option<u64> {
     read_into(at, &mut b).then(|| u64::from_le_bytes(b))
 }
 
-fn read_into(at: usize, buf: &mut [u8]) -> bool {
+pub(crate) fn read_into(at: usize, buf: &mut [u8]) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut got = 0usize;
@@ -159,7 +178,7 @@ fn read_into(at: usize, buf: &mut [u8]) -> bool {
 }
 
 /// The base of the image holding `address`, if it starts with a PE header.
-fn image_of(address: usize) -> Option<usize> {
+pub(crate) fn image_of(address: usize) -> Option<usize> {
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: a query of this process's address space into `info`.
     let got = unsafe {
@@ -385,6 +404,24 @@ mod tests {
         let mut state = [0u8; PAD_BYTES];
         state[0] = 0x10;
         assert!(!at_rest(&state));
+    }
+
+    #[test]
+    fn what_is_held_is_handed_back_at_rest() {
+        let ms = Duration::from_millis;
+        // Held while the list is open, pressed or not.
+        assert!(still_held(true, true, true, ms(0)));
+        assert!(still_held(true, false, false, ms(9000)));
+        // After it closes: held while a button pressed meanwhile is down,
+        // handed back as soon as nothing is pressed.
+        assert!(still_held(false, true, false, ms(16)));
+        assert!(still_held(false, true, false, ms(3000)));
+        assert!(!still_held(false, true, true, ms(16)));
+        // Once handed back, it is not taken again.
+        assert!(!still_held(false, false, false, ms(100)));
+        // Held down for long, it is handed back all the same.
+        assert!(still_held(false, true, false, DRAIN));
+        assert!(!still_held(false, true, false, DRAIN + ms(1)));
     }
 
     /// The game's GameInput import, read from the game's file

@@ -1,0 +1,239 @@
+# What each mission, list and kind of place is about: key|English|Polish and, for
+# a mission that can be missed, when it has to be done: |English|Polish.
+# A key is a line's and its step's, or l. and a layer of the map.
+story/prologue|Where it all starts: Lucia's day goes wrong and lands her in prison.|Od tego wszystko się zaczyna: dzień Lucii kończy się źle i trafia do więzienia.
+story/gone-fishing|At sea with Cal: keep up with Donnie's plane and fish the packages he drops out of the water.|Na morzu z Calem: trzymaj się samolotu Donniego i wyławiaj z wody paczki, które zrzuca.
+story/gear-up|Jason needs a bigger gun. Buy a long one from Andrew, near the house.|Jason potrzebuje większej broni. Kup długą u Andrew, niedaleko domu.
+story/just-a-scratch|Take Jason's own car, the old Ganado, to the mechanic and have it repaired.|Zawieź własny wóz Jasona, starego Ganado, do mechanika i oddaj go do naprawy.
+story/lab-fees|Collect Brian's rent from a gift shop that hides something else in the back. Call Brian if the door is shut.|Odbierz czynsz Briana w sklepie z pamiątkami, który na zapleczu kryje coś innego. Gdy drzwi są zamknięte, zadzwoń do Briana.
+story/pipework|Mandy will not pay her rent until somebody fixes her sink. That somebody is Jason.|Mandy nie zapłaci czynszu, dopóki ktoś nie naprawi jej zlewu. Tym kimś jest Jason.
+story/unwanted-attention|A car with Brian's money in the trunk was towed. Get it out of the police impound with Cal.|Auto z pieniędzmi Briana w bagażniku zostało odholowane. Wyciągnij je z Calem z policyjnego parkingu.
+story/hey-arnold|Brian's broker Arnold no longer answers his phone. Pick up Cal and go see what happened.|Arnold, pośrednik Briana, przestał odbierać telefon. Zabierz Cala i sprawdź, co się stało.
+story/island-dreams|Kenton takes a bachelor party diving at a wreck, and looks for treasure on the side. Help him.|Kenton zabiera wieczór kawalerski na nurkowanie przy wraku, a przy okazji szuka skarbu. Pomóż mu.
+story/feng-shui|Lucia is coming home soon. Tidy up Jason's house with Cal.|Lucia niedługo wraca. Ogarnij z Calem dom Jasona.
+story/coming-home|Lucia gets out of prison. Wait for her call, then go and pick her up.|Lucia wychodzi z więzienia. Poczekaj na jej telefon i odbierz ją.
+story/clean-up-after-donnie|One of Donnie's lost packages sends a signal from the swamps. Find it.|Jedna ze zgubionych paczek Donniego nadaje sygnał z bagien. Znajdź ją.
+story/buck-me|Lucia needs a bank account for her pay. Go with her to the bank in Key Lento.|Lucia potrzebuje konta na wypłatę. Pójdź z nią do banku w Key Lento.
+story/down-to-earth|Brian has work at the marina: the boat has to be washed, and there is more to clean than dirt.|Brian ma robotę w marinie: trzeba umyć łódź, i to nie tylko z brudu.
+story/day-release|Kat and Mattia invite you both out. For one night Lucia is free of her ankle monitor.|Kat i Mattia zapraszają was na wieczór. Na jedną noc Lucia pozbywa się opaski z kostki.
+story/clear-skies|A job in the air with Donnie: take the seaplane and catch up with Pilot Pete.|Robota w powietrzu z Donniem: weź hydroplan i dogoń pilota Pete'a.
+story/building-a-life|Lucia fights with a coffee table in parts. Help her put it together.|Lucia walczy ze stolikiem w częściach. Pomóż jej go złożyć.
+story/swamped|Drive Brian to a camp in the swamps and settle things with the people there.|Zawieź Briana do obozu na bagnach i załatw sprawy z tamtejszymi ludźmi.
+story/don-gone|Make Donnie's trailer look as if he packed up and left town.|Zrób tak, żeby przyczepa Donniego wyglądała, jakby się spakował i wyjechał.
+story/recalibration|Cal is down. Bring him a six-pack and spend some time with him and Lucia.|Cal jest w dołku. Przynieś mu sześciopak i spędź z nim i Lucią trochę czasu.
+story/tourist-trap|Mattia's big job in Vice City. It ends Chapter 1: do what you still want in the Keys first.|Duża robota Mattii w Vice City. Kończy rozdział 1: najpierw zrób na wyspach wszystko, co chcesz.
+story/home-sweet-home|Lucia goes back to the house for Jason's stash, and is not alone there.|Lucia wraca do domu po skrytkę Jasona i nie jest tam sama.
+story/discharge-time|Lucia looks for Jason at the hospital. Follow the pink line on the floor.|Lucia szuka Jasona w szpitalu. Idź za różową linią na podłodze.
+story/whats-in-the-bag|A motel room in Port Gellhorn, a wounded Jason and a bag. Find out what is in it.|Pokój w motelu w Port Gellhorn, ranny Jason i torba. Sprawdź, co w niej jest.
+story/play-nurse|Look after Jason at the motel until he is back on his feet.|Opiekuj się Jasonem w motelu, aż stanie na nogi.
+story/overnight-charges|The motel's manager Linda wants money for the room, and wants it now.|Linda, kierowniczka motelu, chce pieniędzy za pokój, i to od razu.
+story/behind-on-payments|You owe Linda for the room. Other jobs, stolen cars or cash registers will bring it in.|Jesteście winni Lindzie za pokój. Uzbierasz to innymi robotami, kradzionymi autami albo z kas.
+story/ambulance-chaser|The ambulance you came in stands in a barn by the motel. Get rid of it before someone looks inside.|Karetka, którą przyjechaliście, stoi w stodole przy motelu. Pozbądź się jej, zanim ktoś do niej zajrzy.|Do it at once, before the next missions.|Zrób od razu, przed następnymi misjami.
+story/just-moved-in|Buy what Jason and you need at the shop across the street, then change your looks.|Kup w sklepie po drugiej stronie ulicy to, czego potrzebujecie z Jasonem, i zmień wygląd.
+story/girls-trip|Jason needs painkillers. Ask around the motel and knock on Vicki's door.|Jason potrzebuje leków przeciwbólowych. Popytaj w motelu i zapukaj do Vicki.
+story/moses|Bring any car to Moses' garage in Port Gellhorn. He buys stolen ones.|Przyprowadź dowolne auto do warsztatu Mosesa w Port Gellhorn. Kupuje kradzione.
+story/daily-driver|Moses wants a white '82 Crawler that stands in town. Bring it to him.|Moses chce białego Crawlera '82, który stoi w miasteczku. Przyprowadź mu go.
+story/slam-dunk|Dunk knows a doctor with painkillers. Follow him and get them.|Dunk zna lekarza z lekami przeciwbólowymi. Idź za nim i je zdobądź.
+story/breakfast-run|Jason is well again. Go out for breakfast together.|Jason wydobrzał. Idźcie razem na śniadanie.
+story/coffee-break|Coffee in the motel's kitchen, and new jobs in Port Gellhorn.|Kawa w motelowej kuchni i nowe roboty w Port Gellhorn.
+story/afternoon-delight|Vicki has had enough of her boss. Rob his strip club with her help.|Vicki ma dość swojego szefa. Obrabujcie z jej pomocą jego klub ze striptizem.
+story/checking-out|Time to leave for Vice City. It ends Chapter 2: finish what you want to do in Port Gellhorn first.|Pora ruszać do Vice City. Kończy rozdział 2: najpierw zrób w Port Gellhorn wszystko, co chcesz.
+story/welcome-to-vice-city|New in town: meet Dre'Quan at his strip club, the Jack of Hearts.|Nowi w mieście: spotkajcie się z Dre'Quanem w jego klubie, Jack of Hearts.
+story/dealers-choice|See Dre'Quan in the studio above the club. He has a place to live and the first work.|Odwiedź Dre'Quana w studiu nad klubem. Ma dla was mieszkanie i pierwszą robotę.
+story/dubious-provenance|Take what is in the bag to the antique store and see what Evelyn gives for it.|Zanieś zawartość torby do sklepu z antykami i sprawdź, ile da za nią Evelyn.
+story/mami-knows-best|Lucia spends a day with her mother Mia, who sells houses now.|Lucia spędza dzień ze swoją matką Mią, która sprzedaje teraz domy.
+story/here-kitty-kitty|Find Charles for Tyrone. He got mixed up with a new drug.|Znajdź Charlesa dla Tyrone'a. Wplątał się w nowy narkotyk.
+story/boobie-time|Boobie needs a driver for a day of errands across the city.|Boobie potrzebuje kierowcy na dzień pełen spraw w mieście.
+story/meet-the-heders|Dinner with Brian and Lori at a rooftop bar in Vice City.|Kolacja z Brianem i Lori w barze na dachu w Vice City.
+story/car-service|Steal a car for Raul from a chop shop. Quietly, if you can.|Ukradnij dla Raula auto z dziupli. Po cichu, jeśli się da.
+story/first-impressions|First job with Raul in person: fetch the car and pick him up.|Pierwsza robota z samym Raulem: odbierz auto i po niego podjedź.
+story/top-billing|The Real Dimez are on stage at the Jack of Hearts. See that the night goes well.|Real Dimez występują w Jack of Hearts. Dopilnuj, żeby wieczór się udał.
+story/crosstown-traffic|Follow a shipment across the city: Jason on a bike, Lucia after the metro.|Śledźcie ładunek przez miasto: Jason na motocyklu, Lucia za metrem.
+story/clonin-keys-makin-gs|Steal a sports car for Randy with a cloned key.|Ukradnij dla Randy'ego sportowe auto za pomocą sklonowanego kluczyka.
+story/credit-check|Raul's crew is ready: put on a mask and rob a bank with them.|Ekipa Raula jest gotowa: załóż maskę i obrabuj z nimi bank.
+story/caught-slipping|Thieves in your own apartment. Do not let them get away.|Złodzieje w waszym własnym mieszkaniu. Nie daj im uciec.
+story/ride-or-die|Dre'Quan wants to get back at a rapper. Go with him, as Jason.|Dre'Quan chce odegrać się na pewnym raperze. Jedź z nim jako Jason.
+story/sinfrontera-national-bank|Look around the bank where the cartel washes its money.|Rozejrzyjcie się w banku, w którym kartel pierze pieniądze.
+story/security-expert|Find Nicole Park, who knows how the bank's security works, and have a talk.|Znajdźcie Nicole Park, która wie, jak działają zabezpieczenia banku, i porozmawiajcie z nią.
+story/company-property|Brian returns Raul a favor: weapons, brought in by Pilot Pete.|Brian oddaje Raulowi przysługę: broń, którą przywozi pilot Pete.
+story/safe-word|Nicole needs a safe to practice on. One like it stands in a certain mansion.|Nicole potrzebuje sejfu do ćwiczeń. Podobny stoi w pewnej rezydencji.
+story/the-missing-link|Andrea arranged a meeting with a cartel man at a cockfight. Lucia goes with her.|Andrea umówiła spotkanie z człowiekiem kartelu na walkach kogutów. Lucia idzie z nią.
+story/cooties|Shoot a music video with the Dimez and a car that is not theirs.|Nakręćcie teledysk z Dimez i autem, które do nich nie należy.
+story/south-leonida-real-estate|Lucia's mother is in trouble. Follow her car.|Matka Lucii ma kłopoty. Rusz za nią.
+story/hidden-charges|Karim prepares the explosives for the heist and needs you at the planning room.|Karim szykuje ładunki wybuchowe do napadu i czeka w pokoju planowania.
+story/bricked-up|Boobie is in your apartment and has work for you. It does not go to plan.|Boobie siedzi w waszym mieszkaniu i ma robotę. Nie idzie ona zgodnie z planem.
+story/the-cartel-heist|The big one: the vault of the cartel's bank. It ends Chapter 3, so finish other things first.|Wielki skok: skarbiec banku kartelu. Kończy rozdział 3, więc najpierw dokończ inne rzeczy.
+story/ocean-beach|Pack up, leave the apartment and move to a hotel in Ocean Beach.|Spakujcie się, zostawcie mieszkanie i przenieście się do hotelu w Ocean Beach.
+story/another-life|A look back: the hours before Lucia was arrested.|Spojrzenie wstecz: godziny przed aresztowaniem Lucii.
+story/pool-day|A quiet day at the hotel pool, with new faces at the bar.|Spokojny dzień przy hotelowym basenie i nowe twarze przy barze.
+story/company-cars|Valentina has new cars for you. Ask the hotel's concierge for them.|Valentina ma dla was nowe auta. Zapytajcie o nie hotelowego konsjerża.
+story/lawyer-up|Abe Gonzalez may get you out of trouble. See him at his office.|Abe Gonzalez może wyciągnąć was z kłopotów. Odwiedźcie jego biuro.
+story/heavy-lifting|Fetch the hard drive from storage and bring it to Raul's houseboat.|Odbierzcie dysk twardy ze schowka i zawieźcie go na barkę mieszkalną Raula.
+story/party-hard|Guard the soap star Andrés de León for a night out.|Przez jedną noc chrońcie gwiazdora telenowel Andrésa de Leóna.
+story/photo-shoot|Take promo pictures of the Dimez on a rooftop, with Dre'Quan.|Zróbcie z Dre'Quanem zdjęcia promocyjne Dimez na dachu.
+story/making-gainz|Raul needs an in with a crew of bodybuilders. Lucia starts to train.|Raul potrzebuje dojścia do ekipy kulturystów. Lucia zaczyna trenować.
+story/blood-sweat-and-gear|The first workout with Nate and the crew at the gym. Play as Lucia.|Pierwszy trening z Nate'em i ekipą na siłowni. Graj Lucią.
+story/too-much-baggage|Look at the airport from behind the scenes with Andrea and a baggage handler.|Obejrzyj lotnisko od zaplecza z Andreą i bagażowym.
+story/watch-it|Dre'Quan needs an expensive watch to impress a club owner. Help him get one.|Dre'Quan potrzebuje drogiego zegarka, żeby zaimponować właścicielowi klubu. Pomóż mu go zdobyć.
+story/amateur-hour|A film director owes money. Help to get it back.|Pewien reżyser wisi pieniądze. Pomóż je odzyskać.
+story/cash-injections|Spend time with Nate at Muscle Beach and help with his deal.|Spędź czas z Nate'em na Muscle Beach i pomóż mu w interesie.
+story/dirty-work|Raina still does not trust Lucia. Andrea has a plan for that.|Raina wciąż nie ufa Lucii. Andrea ma na to plan.
+story/adventures-in-babysitting|Jason looks after Andrés on a night out at a club.|Jason pilnuje Andrésa podczas nocnego wyjścia do klubu.
+story/fresh-evidence|Go with Dre'Quan and keep his promise to the club's owner.|Jedź z Dre'Quanem dotrzymać obietnicy danej właścicielowi klubu.
+story/childs-play|Andrés' son is in danger. Bring him back.|Syn Andrésa jest w niebezpieczeństwie. Przywieźcie go z powrotem.
+story/power-play|Kordell's crew robs a building and Lucia goes in with them.|Ekipa Kordella obrabia budynek, a Lucia wchodzi z nimi.
+story/close-surveillance|Find out who the bodybuilders' man at the airport is. Karim does the listening.|Ustal, kto jest człowiekiem kulturystów na lotnisku. Karim prowadzi podsłuch.
+story/delivery-method|Find a way past the airport's security, with Andrea and a delivery of food.|Znajdź z Andreą drogę przez kontrolę na lotnisku, przy okazji dostawy jedzenia.
+story/team-building|Kordell wants to see what Lucia can do before the big day.|Kordell chce zobaczyć, co potrafi Lucia, zanim nadejdzie wielki dzień.
+story/fully-catered|Steal a catering truck from the airport. The heist needs one.|Ukradnijcie z lotniska ciężarówkę cateringową. Jest potrzebna do napadu.
+story/headliners|The Dimez launch their record at a club. Help Dre'Quan through the party.|Dimez świętują premierę w klubie. Pomóżcie Dre'Quanowi na imprezie.
+story/vcia-takedown|The airport heist. All of its setup jobs have to be done first.|Napad na lotnisko. Najpierw trzeba zrobić wszystkie przygotowania.
+story/sunset|A talk with Valentina. It ends Chapter 4: finish other things first.|Rozmowa z Valentiną. Kończy rozdział 4: najpierw dokończ inne rzeczy.
+story/starting-from-zero|With the police everywhere, get to the stadium and meet Andrea.|Policja jest wszędzie. Dostańcie się na stadion i spotkajcie z Andreą.
+story/bird-in-the-hand|A new place to live with Giorgio, and what he wants for it.|Nowe mieszkanie u Giorgia i to, czego za nie chce.
+story/taking-liberties|Giorgio explains what he can do for you, and what you will do for him.|Giorgio wyjaśnia, co może dla was zrobić i co wy zrobicie dla niego.
+story/doggie-bag|Vinny wants to borrow the Coast Guard's best sniffer dog.|Vinny chce pożyczyć najlepszego psa tropiącego straży przybrzeżnej.
+story/vc-baby|Kat's baby is on its way. Get her and Mattia to the hospital.|Dziecko Kat jest w drodze. Dowieźcie ją i Mattię do szpitala.
+story/operation-savage-glory|Giorgio's big plan at the port, with Vinny.|Wielki plan Giorgia w porcie, razem z Vinnym.
+story/honest-abe|Abe has an offer on the table. Hear him out.|Abe ma na stole ofertę. Wysłuchajcie go.
+story/protective-custody|Meet Abe. What you choose at the end decides how the story goes on.|Spotkajcie się z Abe'em. Wybór na końcu zdecyduje, jak potoczy się historia.
+story/the-end-of-the-road|The last mission. Get ready before you set out.|Ostatnia misja. Przygotujcie się, zanim ruszycie.
+tasks/get-shirleys-rum|Your neighbor Shirley is out of rum. Buy her a bottle.|Twojej sąsiadce Shirley skończył się rum. Kup jej butelkę.|Only in Chapter 1.|Tylko w rozdziale 1.
+tasks/steal-the-scooter|Shirley thinks Peggy would cheer up without her mobility scooter. Take it.|Shirley uważa, że Peggy odżyje bez swojego skutera inwalidzkiego. Zabierz go.|Only in Chapter 1.|Tylko w rozdziale 1.
+tasks/pick-up-groceries|Fill the fridge before Lucia comes home: any three things marked in the Key Lento store.|Zapełnij lodówkę, zanim Lucia wróci: dowolne trzy rzeczy oznaczone w sklepie w Key Lento.
+tasks/flowers-for-a-lady|Have flowers sent to the house for Lucia.|Zamów dla Lucii kwiaty z dostawą do domu.
+tasks/buy-lucia-a-necklace|Have a necklace made for Lucia at the store in the south of Key Lento.|Zamów dla Lucii naszyjnik w sklepie na południu Key Lento.
+tasks/get-the-chop|Get a new haircut or a beard trim at the barber's in Key Lento.|Zrób nową fryzurę albo przytnij brodę u fryzjera w Key Lento.
+tasks/if-the-clothes-fit|Lucia's friend Andy keeps her clothes. Pick them up at the bar.|Andy, znajoma Lucii, przechowuje jej ubrania. Odbierz je w barze.
+tasks/find-the-lost-drugs|Donnie's packages lie about in the swamps. They beep and blink yellow. Sell them to a fence.|Paczki Donniego leżą na bagnach. Pikają i migają na żółto. Sprzedaj je paserowi.
+tasks/clock-out|Lucia finishes work early and wants a ride. Be there before 4 pm.|Lucia kończy pracę wcześniej i chce podwózki. Zdąż przed 16:00.|She calls once: take the call and be on time.|Dzwoni raz: odbierz i zdąż na czas.
+tasks/save-for-the-future|Pay money into Family Savings in the BuckMe app until you reach the last goal. It runs through the whole story.|Wpłacaj pieniądze na konto rodzinne w aplikacji BuckMe aż do ostatniego celu. Trwa przez całą fabułę.
+tasks/hit-avery-pawn|Rob the pawn shop in Port Gellhorn together with Lucia.|Obrabujcie razem z Lucią lombard w Port Gellhorn.
+tasks/hit-kingpin-bowling|A gang took over the bowling alley in Port Gellhorn. Take it from them, best with your partner.|Gang zajął kręgielnię w Port Gellhorn. Odbierz mu ją, najlepiej z partnerem.
+tasks/impounded-vehicle|Lucia's car is in the police impound in Port Gellhorn. Pay for it, or drive it out through the fence.|Auto Lucii stoi na policyjnym parkingu w Port Gellhorn. Zapłać za nie albo wyjedź nim przez płot.
+tasks/get-your-wheels|Get your old car back or register a new one, to have one of your own in Vice City.|Odzyskaj stare auto albo zarejestruj nowe, żeby mieć własne w Vice City.
+tasks/yasmanis-jewelry-jobs|Yasmani wants one special piece from each of three jewelry stores.|Yasmani chce po jednym wyjątkowym przedmiocie z trzech sklepów jubilerskich.
+tasks/yasmanis-atm-jobs|Tear full ATMs out of the wall with a tow truck. One stands near Yasmani's workshop.|Wyrwij lawetą pełne bankomaty ze ściany. Jedna stoi niedaleko warsztatu Yasmaniego.
+tasks/yasmanis-payday-loan-jobs|Blow the safes of two payday loan offices.|Wysadź sejfy w dwóch punktach chwilówek.
+tasks/yasmanis-bank-jobs|Rob the bank branches that Yasmani has picked out.|Obrabuj oddziały banku, które wybrał Yasmani.
+tasks/steal-the-gold-blammer|Yasmani wants a certain necklace from a store in Rockridge, only he is not sure which one.|Yasmani chce pewnego naszyjnika ze sklepu w Rockridge, tylko nie wie, z którego.
+tasks/tail-the-security-van|Follow a security van to its bank and get into the vault while it is open.|Śledź furgonetkę ochrony do banku i wejdź do skarbca, póki jest otwarty.
+tasks/its-a-date|An evening for two at a bar in Stockyard. Buy a drink and stay a while.|Wieczór we dwoje w barze w Stockyard. Kupcie drinka i zostańcie chwilę.
+tasks/bad-driver|Felipe ran off during the heist. Find him and decide what happens to him.|Felipe uciekł podczas napadu. Znajdź go i zdecyduj, co z nim zrobić.|Do it at once: the story takes it away later in Chapter 4.|Zrób od razu: fabuła zabiera ją jeszcze w rozdziale 4.
+tasks/attend-eddie-acostas-party|Eddie, the crypto fan from the hotel bar, throws a party.|Eddie, fan kryptowalut z hotelowego baru, urządza imprezę.|Do it at once: its time runs out.|Zrób od razu: czas na nią mija.
+tasks/drequans-gift|Dre'Quan says thank you for the photo shoot. His gift waits in La Perle.|Dre'Quan dziękuje za pomoc przy sesji zdjęciowej. Prezent czeka w La Perle.
+tasks/this-is-a-free-call-from|Shayna, a friend from prison, calls Lucia. Go and get her before it is too late.|Shayna, znajoma z więzienia, dzwoni do Lucii. Jedź po nią, zanim będzie za późno.|Do it at once: its time runs out.|Zrób od razu: czas na nią mija.
+tasks/thats-where-the-money-is|Wait for a security van in Ocean Beach and follow it to your first bank vault.|Poczekaj w Ocean Beach na furgonetkę ochrony i pojedź za nią do pierwszego skarbca.
+tasks/go-home-and-sleep|All is ready for Lucia. Sleep in your own bed until she calls.|Wszystko gotowe na powrót Lucii. Prześpij się w swoim łóżku, aż zadzwoni.
+tasks/recover-stashed-cocaine|There is cocaine hidden in the shed at Jason's house. Take it and sell it.|W szopie przy domu Jasona jest schowana kokaina. Zabierz ją i sprzedaj.
+tasks/explore-capri-together|Walk around Capri as a couple and look into a few stores.|Pospacerujcie we dwoje po Capri i zajrzyjcie do kilku sklepów.
+tasks/collect-felipes-gift|If you let Felipe go, he leaves you a car.|Jeśli puścisz Felipe, zostawi ci auto.
+tasks/collect-your-55-vapid-stanier|The '55 Stanier from the Vintage Vice City Pack waits for you in Ocean Beach.|Stanier '55 z pakietu Vintage Vice City czeka na ciebie w Ocean Beach.
+tasks/collect-your-dominator-buggy|The '67 Dominator Buggy of the Ultimate Edition waits in its garage.|Dominator Buggy '67 z Ultimate Edition czeka w garażu.
+tasks/collect-your-venturas-blvd-elegy|The Elegy that comes with GTA+ waits in its garage.|Elegy dołączone do GTA+ czeka w garażu.
+strangers/search-the-dive-sites|Dive at the marked spots off the coast and bring what you find to Kenton.|Nurkuj w oznaczonych miejscach u wybrzeży i zanoś znaleziska Kentonowi.
+strangers/maritime-disputes|Kenton has found out more about the medallions. See him at his shop after a few dives.|Kenton dowiedział się więcej o medalionach. Zajrzyj do jego sklepu po kilku nurkowaniach.
+strangers/bigger-fish-emerald-parrotfish|Cal bets you cannot do it: catch a stoplight parrotfish of more than 0.9 kg (2 lb).|Cal zakłada się, że nie dasz rady: złów sparysomę szmaragdową cięższą niż 0,9 kg.
+strangers/bigger-fish-hogfish|Cal bets you cannot do it: catch an Atlantic spadefish of more than 2.7 kg (6 lb).|Cal zakłada się, że nie dasz rady: złów rybę hogfish cięższą niż 2,7 kg.
+strangers/bigger-fish-channel-catfish|Cal bets you cannot do it: catch a channel catfish of more than 2.8 kg (6.2 lb).|Cal zakłada się, że nie dasz rady: złów suma kanałowego cięższego niż 2,8 kg.
+strangers/bigger-fish-permit|Cal bets you cannot do it: catch a permit of more than 9.1 kg (20 lb).|Cal zakłada się, że nie dasz rady: złów rybę permit cięższą niż 9,1 kg.
+strangers/bigger-fish-cobia|Cal bets you cannot do it: catch a cobia of more than 9.6 kg (21 lb).|Cal zakłada się, że nie dasz rady: złów rybę cobia cięższą niż 9,6 kg.
+strangers/skunk-apeology-101|Somebody flies a drone over the swamp. Go there at night and meet Kirk.|Ktoś lata dronem nad bagnem. Pojedź tam w nocy i poznaj Kirka.
+strangers/search-for-tree-effigies|Find the figures carved into trees and send Kirk where they are.|Znajdź figury wyrzeźbione na drzewach i wyślij Kirkowi ich położenie.
+strangers/advanced-skunk-apeonomics|Kirk is close to his ape man. Meet him at Cottonmouth Lake at night, as Lucia.|Kirk jest już blisko swojego małpoluda. Spotkaj się z nim w nocy nad Cottonmouth Lake, jako Lucia.
+strangers/aerial-application|Kyle McKittrick needs a hand on his farm. Ask him for work.|Kyle McKittrick potrzebuje pomocy na farmie. Zapytaj go o pracę.
+strangers/hazardous-materials|Kyle needs chemicals for his spray. Get them from the warehouse he told you about.|Kyle potrzebuje chemikaliów do swojego oprysku. Zabierz je z magazynu, o którym mówił.
+strangers/buddy|Kyle sent a strange message. Go back to the farm and see how he is.|Kyle wysłał dziwną wiadomość. Wróć na farmę i sprawdź, co z nim.
+strangers/gellhorns-missing-tourists|Tourists go missing around Port Gellhorn. Meet Alvan, who looks into it, in his trophy room.|W okolicy Port Gellhorn znikają turyści. Spotkaj się z Alvanem, który to bada, w jego pokoju trofeów.
+strangers/missing-person|Return to Alvan and find out what became of the tourists.|Wróć do Alvana i dowiedz się, co stało się z turystami.
+strangers/steal-vehicles-for-moses|Bring Moses the cars on his list. He pays more for them than for others.|Przyprowadź Mosesowi auta z jego listy. Płaci za nie więcej niż za inne.
+strangers/collect-moses-gift|You brought Moses all he wanted. His thanks wait at his workshop.|Moses dostał wszystko, czego chciał. Podziękowanie czeka w jego warsztacie.
+strangers/veteran-hunted|Jason's old friend Bret Vogel hunts by Mount Kalaga and needs help. Only as Jason.|Bret Vogel, stary przyjaciel Jasona, poluje przy górze Kalaga i potrzebuje pomocy. Tylko jako Jason.
+strangers/thrillbillies|Dress for mud and race for money at the Thrillbilly Mud Club.|Ubierz się do błota i ścigaj o pieniądze w klubie Thrillbilly.
+strangers/twist-wrist-smash-grab|Billy wants to rob an armored truck from a dirt bike. Ride along.|Billy chce obrabować opancerzoną furgonetkę z crossa. Jedź z nim.
+strangers/mall-rats|Billy's next plan. Bring heavy weapons.|Następny plan Billy'ego. Weź ciężką broń.
+strangers/the-impaler|Wyman and Billy want a police Impaler that stands at the station in Ambrosia.|Wyman i Billy chcą policyjnego Impalera, który stoi na komisariacie w Ambrosii.
+strangers/hometown-heroes|Billy's crew meets for its biggest job.|Ekipa Billy'ego zbiera się na największą robotę.
+strangers/join-a-street-race|Street racers meet in Salton. Join them and win money.|Uliczni kierowcy spotykają się w Salton. Dołącz do nich i wygrywaj pieniądze.
+strangers/bumper-to-bumper|Young racer Yago wants to learn from Jason. Visit his restaurant in Little Cuba.|Młody kierowca Yago chce się uczyć od Jasona. Odwiedź jego restaurację w Małej Kubie.
+strangers/race-against-yago|Yago wants to race you in Salton.|Yago chce się z tobą ścigać w Salton.|Do it at once: its time runs out.|Zrób od razu: czas na nią mija.
+strangers/brother-to-brother|Yago has to meet a drug dealer and does not want to go alone.|Yago musi spotkać się z dilerem i nie chce iść sam.
+strangers/see-you-again|The last part of Yago's story. It comes some time after you backed him up.|Ostatnia część historii Yago. Pojawia się jakiś czas po tym, jak go wsparłeś.
+strangers/climbing-the-cellerichain-1|Andy sells Cellerica. Take the goods from her garage to her customers, as Lucia.|Andy sprzedaje Cellericę. Rozwieź towar z jej garażu klientom, jako Lucia.
+strangers/climbing-the-cellerichain-2|The next round of Cellerica deliveries from Andy's garage, as Lucia.|Kolejna tura dostaw Celleriki z garażu Andy, jako Lucia.
+strangers/climbing-the-cellerichain-3|The third round of Cellerica deliveries from Andy's garage, as Lucia.|Trzecia tura dostaw Celleriki z garażu Andy, jako Lucia.
+strangers/pay-the-cellerica-fee|To get into Cellerica one has to pay. Send Andy the fee in the BuckMe app.|Żeby wejść do Celleriki, trzeba zapłacić. Wyślij Andy wpisowe w aplikacji BuckMe.
+strangers/peach|Meet Andy at the Cellerica campus in Belville and be made a member.|Spotkaj się z Andy na kampusie Celleriki w Belville i zostań członkinią.
+strangers/read-the-label|A van full of Cellerica was stolen. Get it back and drive it to the warehouse.|Skradziono furgonetkę pełną Celleriki. Odzyskaj ją i odwieź do magazynu.
+strangers/puff-puff-pass|Cecilia has a problem and wants to see Lucia.|Cecilia ma problem i chce się widzieć z Lucią.
+strangers/randys-wish-list|Randy's showroom in Balsero wants certain cars. Bring them undamaged and he pays more.|Salon Randy'ego w Balsero szuka konkretnych aut. Dostarczaj je całe, wtedy płaci więcej.
+strangers/steal-the-coquette-d10|A Coquette D10 stands with a gang on Waxman Island. Steal it for Randy.|Coquette D10 stoi u gangu na Waxman Island. Ukradnij go dla Randy'ego.
+strangers/dale-mamba|Call Randy from the Leaf Links golf course and steal the Mamba GT he tells you about.|Zadzwoń do Randy'ego z pola golfowego Leaf Links i ukradnij Mambę GT, o której opowie.
+strangers/mansion-thrax|Call Randy from the Dalton Island club and steal a Truffade Thrax from a mansion.|Zadzwoń do Randy'ego z klubu na Dalton Island i ukradnij Truffade Thraxa z rezydencji.
+strangers/delivery-day|All of Randy's cars are ready to leave. Help him at the showroom.|Wszystkie auta Randy'ego są gotowe do wysyłki. Pomóż mu w salonie.
+strangers/take-out-kitty-litter|Tyrone wants the drug labs gone. Look for pink smoke in the purple areas, then use fire or explosives.|Tyrone chce zniszczyć laboratoria narkotyków. Szukaj różowego dymu w fioletowych strefach, potem użyj ognia albo ładunków.
+strangers/spin-on-this|With enough labs gone, go with Tyrone and shut down the main one in Grayson.|Gdy zniknie dość laboratoriów, zamknij z Tyrone'em główne, w Grayson.
+strangers/the-unknown-stuntman|A masked stuntman puts on a show in Ocean Beach. Go and watch.|Tajemniczy kaskader daje pokaz w Ocean Beach. Idź popatrzeć.
+strangers/trial-by-tire|The crypto people of AudaCity want to test you first. Meet them in La Perle.|Ludzie od kryptowalut z AudaCity chcą cię najpierw sprawdzić. Spotkaj się z nimi w La Perle.
+strangers/quit-your-job-sell-your-house|Papa AudaCity needs help with his next stunt, in Peacock Bay.|Papa AudaCity potrzebuje pomocy przy następnym wyczynie, w Peacock Bay.
+strangers/audacity-stunts|Make people talk about AudaCity: do a stunt jump with one of its cars.|Zrób rozgłos AudaCity: wykonaj skok kaskaderski jednym z jej aut.
+strangers/catching-a-whale|Papa AudaCity plans something big. Meet him at Sundown Airfield.|Papa AudaCity planuje coś dużego. Spotkaj się z nim na lotnisku Sundown.
+strangers/the-audacity|The coin's launch party in Tequesta. Sell yours before the party is over.|Impreza z okazji premiery monety w Tequesta. Sprzedaj swoje, zanim się skończy.
+strangers/the-last-mile-passing-the-torch|Pilot Pete cannot fly. Get his plane back from Sundown Private Airfield and do his deliveries.|Pilot Pete nie może latać. Odzyskaj jego samolot z prywatnego lotniska Sundown i rozwieź jego paczki.
+strangers/the-last-mile-backseat-pilot|Drop packages for Pete, starting from Wild Hog Airfield.|Zrzucaj paczki dla Pete'a, startując z lotniska Wild Hog.
+strangers/the-last-mile-stormy-weather|Another delivery for Pilot Pete, by plane.|Kolejna dostawa samolotem dla pilota Pete'a.
+strangers/the-last-mile-hostile-takeover|Another delivery for Pilot Pete, and others are after it too.|Kolejna dostawa dla pilota Pete'a, na którą czyhają też inni.
+strangers/the-last-mile-over-and-out|The last part of Pilot Pete's deliveries.|Ostatnia część dostaw pilota Pete'a.
+strangers/petes-deliveries-southpoint-airfield|Fly Pete's packages out of Southpoint Airfield and drop them where he says.|Wylatuj z paczkami Pete'a z lotniska Southpoint i zrzucaj je tam, gdzie wskaże.
+strangers/petes-deliveries-avery-allen-co|Pete's plane waits in a hangar in the north of Kelly County. Drop the packages for him.|Samolot Pete'a czeka w hangarze na północy hrabstwa Kelly. Zrzuć za niego paczki.
+strangers/the-final-flush|Scan a No Flusher poster first, then meet Dr. Merle. It gives you more stamina for good.|Najpierw zeskanuj plakat „No Flusher”, potem spotkaj się z dr. Merle'em. Na stałe zwiększa kondycję.
+strangers/retest-freddies-defenses|Doomsday prepper Freddie bets you cannot get into his shelter a second time. Prove him wrong.|Prepers Freddie twierdzi, że drugi raz nie wejdziesz do jego schronu. Udowodnij mu, że się myli.
+strangers/bring-out-the-chimp|Activists want the chimp sanctuary in Southside closed. Talk to the protesters, then meet Noah.|Aktywiści chcą zamknąć azyl szympansów w Southside. Porozmawiaj z protestującymi, potem spotkaj się z Noah.
+strangers/sisters-of-the-sea|An activist wants to free the orca of the Vice City Oceanarium.|Aktywistka chce uwolnić orkę z oceanarium w Vice City.
+strangers/twin-flames|Tyler wants to stop the fracking in Watson Bay. Go there as Lucia.|Tyler chce zatrzymać szczelinowanie w Watson Bay. Jedź tam jako Lucia.
+strangers/dodo-rise|The activists' biggest action. Meet their contact at Emerald Springs, as Lucia.|Największa akcja aktywistów. Spotkaj się z ich człowiekiem w Emerald Springs, jako Lucia.
+strangers/scarlet-sun|Scarlet, the medium on the main road in Grayson, reads your aura. Sit down in her chair.|Scarlet, medium przy głównej drodze w Grayson, odczytuje aurę. Usiądź na jej krześle.
+strangers/dunks-robbery-tips|Dunk knows places around Port Gellhorn where others hide their drugs. Rob them.|Dunk zna w okolicy Port Gellhorn miejsca, w których inni chowają narkotyki. Obrabuj je.
+decks/adrenals-and-venison|Hunt a whitetail doe and a whitetail buck.|Upoluj łanię i byka jelenia wirgińskiego.
+decks/hog-scent-glands|Hunt a white wild turkey, an eastern spotted skunk (at night) and a wild boar.|Upoluj białego dzikiego indyka, skunksa plamistego (w nocy) i dzika.
+decks/cane-toad-venom-glands|Hunt a cane toad, a nutria and a Nile monitor.|Upoluj ropuchę olbrzymią, nutrię i warana nilowego.
+decks/rattlesnake-venom-and-armadillo-shell|Hunt a golden fox, an eastern diamondback rattlesnake and a nine-banded armadillo.|Upoluj złotego lisa, grzechotnika diamentowego i pancernika.
+decks/black-fur-and-predator-glands|Hunt a northern black coyote, a black fox and a black Leonida panther.|Upoluj czarnego kojota, czarnego lisa i czarną panterę.
+decks/crocodile-meat-and-cottonmouth-glands|Hunt an American crocodile, a Leonida cottonmouth and a marsh rabbit.|Upoluj krokodyla amerykańskiego, mokasyna błotnego i królika bagiennego.
+decks/white-fur-and-feathers|Hunt an albino raccoon (at night), a Canada goose and a river otter.|Upoluj szopa albinosa (w nocy), bernikę kanadyjską i wydrę.
+decks/boar-meat-and-bear-meat|Hunt a Gloriana opossum (at night), a spotted wild boar and a black bear.|Upoluj oposa z Gloriany (w nocy), łaciatego dzika i czarnego niedźwiedzia.
+decks/turtle-shells-and-iguana-genes|Hunt a Gulf Coast box turtle, a blue iguana and a black Leonida bobcat.|Upoluj żółwia pudełkowego, niebieską iguanę i czarnego rysia.
+decks/musk-glands-and-alligator-skin|Hunt a round-tailed muskrat, an albino alligator and a mottled duck.|Upoluj piżmoszczura, aligatora albinosa i krzyżówkę plamistą.
+decks/iguana-glands-and-turtle-meat|Hunt a bright red iguana, a softshell turtle and a piebald whitetail buck.|Upoluj czerwoną iguanę, żółwiaka i łaciatego byka jelenia wirgińskiego.
+decks/rare-skins-and-rarer-glands|Hunt a northern silver coyote, a soot-spotted cottontail and an albino caiman.|Upoluj srebrnego kojota, okopconego królika i kajmana albinosa.
+decks/snapmatic-panther|One panther only, seen near Belpoint Island. Bret saw it on Snapmatic.|Tylko jedna pantera, widziana przy wyspie Belpoint. Bret wypatrzył ją na Snapmatic.
+decks/snapmatic-coyote|One coyote only, on the farms north of Belville. Bret saw it on Snapmatic.|Tylko jeden kojot, na farmach na północ od Belville. Bret wypatrzył go na Snapmatic.
+decks/snapmatic-white-fox|One white fox only, by the Howe dairy north of Emerald Springs. Bret saw it on Snapmatic.|Tylko jeden biały lis, przy mleczarni Howe na północ od Emerald Springs. Bret wypatrzył go na Snapmatic.
+l.jobs|Cars that Randy and Moses pay extra for. Each stands where the pin is.|Auta, za które Randy i Moses płacą więcej. Każde stoi tam, gdzie znacznik.
+l.eggs|Odd finds and small secrets. Not needed for 100%.|Ciekawostki i małe sekrety. Nie liczą się do 100%.
+l.meteorites|Pieces of meteorites lie here. Not needed for 100%.|Leżą tu kawałki meteorytów. Nie liczą się do 100%.
+l.safes|A safe with money. Where the code is known, the card shows it.|Sejf z pieniędzmi. Jeśli kod jest znany, widać go na karcie.
+l.doors|A door with a keypad. Where the code is known, the card shows it.|Drzwi na kod. Jeśli kod jest znany, widać go na karcie.
+l.labs|A hidden drug lab of Tyrone's job: pink smoke gives it away.|Ukryte laboratorium z zadania Tyrone'a: zdradza je różowy dym.
+l.kirk|A figure carved into a tree. Kirk wants to know where it is.|Figura wyrzeźbiona na drzewie. Kirk chce wiedzieć, gdzie jest.
+l.scoops|A Scoop container: break it open and see what is inside.|Kontener Scoop: otwórz go i sprawdź, co jest w środku.
+l.encounters|Something may happen here as you pass by. It is not always there.|Coś może się tu wydarzyć, gdy będziesz przejeżdżać. Nie zawsze jest na miejscu.
+l.contacts|Somebody who has work for you, or takes what you bring.|Ktoś, kto ma dla ciebie robotę albo odbiera to, co przywieziesz.
+l.guns|Guns, ammunition and body armor for sale.|Broń, amunicja i kamizelki kuloodporne na sprzedaż.
+l.clothes|Clothes and accessories for sale.|Ubrania i dodatki na sprzedaż.
+l.hair|Haircuts, beards and make-up.|Fryzury, brody i makijaż.
+l.tattoos|New tattoos.|Nowe tatuaże.
+l.mods|Repairs, paint and parts for your vehicle.|Naprawa, lakier i części do pojazdu.
+l.spray|A new coat of paint: the police no longer know the car.|Nowy lakier: policja nie rozpozna auta.
+l.washes|Washes the dirt off your vehicle.|Zmywa brud z pojazdu.
+l.fuel|Fill up here.|Tu zatankujesz.
+l.chargers|Charges electric vehicles.|Ładuje pojazdy elektryczne.
+l.garages|A garage of your own for more vehicles.|Własny garaż na kolejne pojazdy.
+l.rentals|Rent a vehicle for a while.|Tu wypożyczysz pojazd.
+l.transit|A ride without a car of your own.|Przejazd bez własnego auta.
+l.atms|Cash machine: some can be torn out of the wall and towed away.|Bankomat: niektóre da się wyrwać ze ściany i odholować.
+l.bars|A drink, music and people.|Drink, muzyka i ludzie.
+l.food|Something to eat, which gives you health back.|Coś do zjedzenia, co przywraca zdrowie.
+l.gyms|Work out here to get stronger.|Ćwicz tu, żeby nabrać siły.
+l.golfing|A round of golf.|Partia golfa.
+l.fishing|The fish bite well here.|Dobre miejsce na ryby.

@@ -1,0 +1,126 @@
+# The codes to doors and safes: key|kind|code|where it is found (English)|(Polish).
+# Kinds: s the same in every game, f only the first time (another one after),
+# d differs for some (those known, with a / between), v another one each time.
+native_safe_c47d33c70487bffc|s|8046|Wall map in the Saber Shipping Facility office, next to Botas|Mapa na ścianie biura Saber Shipping Facility, podpis Botas
+native_safe_1bbf83f77a10eabe|s|5800|Laptop e-mail in the open container; safe in the upstairs office|Mail na laptopie w otwartym kontenerze; sejf w biurze na piętrze
+native_safe_bdb321e893bdaccf|s|9256|E-mail on the laptop in the warehouse office|Mail na laptopie w biurze magazynu
+native_safe_81bdf82aff407ccc|s|2121|Number circled on a notepad in the lab downstairs|Liczba w kółku na notesie w laboratorium na dole
+native_safe_b3d78fda76f85388|s|1965|Wall map in the Saber Shipping Facility office, by Meetup Spot|Mapa na ścianie biura Saber Shipping Facility, podpis Meetup Spot
+native_safe_41979cf27151eb59|s|1122|Wall map in the same office, next to Oficina|Mapa na ścianie w tym samym biurze, podpis Oficina
+native_safe_d4d2b7960994253c|s|6769|Notepad on the table in the park's main office; safe by the dock|Notes na stole w głównej budce parku; sejf w budynku przy pomoście
+native_safe_30ad574c26d68789|s|6969|Wall map at Brooks Boatworks; safe in the lieutenant's room|Mapa na ścianie w Brooks Boatworks; sejf w pokoju porucznika
+native_safe_d093a73b76545ed0|s|0300|Wall map at Brooks Boatworks; safe in the back office|Mapa na ścianie w Brooks Boatworks; sejf w biurze na tyłach
+native_safe_ec99827a6199ce17|s|1819|Last line of an e-mail on the kitchen PC; safe under the microwave|Ostatnia linia maila na komputerze w kuchni; sejf pod mikrofalą
+native_safe_d0ca4715f71466ce|s|7777|Wall of the room beside the garage|Ściana pokoju obok garażu
+native_safe_00faee5abad56000|s|4444|Sticky note on the fridge in the next room|Karteczka na lodówce w pokoju obok
+native_safe_c252f207491a032a|s|5454|Code from the game's data; no written clue known yet|Kod z danych gry; kartki z nim jeszcze nie znamy
+native_safe_b78f10b2b63cc3c7|d|1046|May differ: threaten the staff to get the current code|Może być inny: zagroź obsłudze, a poda aktualny kod
+native_safe_ab4772bca5f0784e|s|0135|Last four digits of the phone number on the marina sign|Cztery ostatnie cyfry telefonu na szyldzie mariny
+native_safe_33f5c6ab83e3d017|s|1818|Two certificates with the number 18 on the office wall|Dwa dyplomy z liczbą 18 na ścianie biura
+native_safe_dc2b98d54bebded3|s|1982|Year on the black flag by the back exit|Rok na czarnej fladze przy tylnym wyjściu
+native_safe_659aecc4cd6ab480|s|4124|Note in the small safe at the back of Drip Drops, across the alley|Kartka w małym sejfie na zapleczu Drip Drops, przez alejkę
+native_safe_7ab7f35e20296117|s|5721|Safe in the upstairs warehouse office; no written clue known yet|Sejf w biurze na piętrze magazynu; kartki z kodem nie znamy
+native_safe_fb5c728fb8918e29|s|7869|Back office at Uncle Jack's, by the shoe shelf|Biuro na zapleczu Uncle Jack's, przy półce z butami
+native_safe_3d6d86735c854d7b|s|1739|Sticky note above the computer, opposite the Office door|Karteczka nad komputerem, naprzeciw drzwi z napisem Office
+native_safe_76b33dcd8119e419|s|80085|E-mails on the computer in the underwater station|Maile na komputerze w podwodnej stacji
+native_safe_11ffd2379ab901b3|s|0521|Safe on the bridge of the sunken ship|Sejf na mostku zatopionego statku
+native_safe_93cdcbd71baeaa6d|s|6823|Wall map in the upstairs office of the building opposite|Mapa na ścianie w biurze na piętrze budynku obok
+native_safe_69bda208fd504b26|s|1886|Note on the ground-floor computer; safe upstairs|Notatka na komputerze na parterze; sejf na piętrze
+native_safe_a50d950524776ca6|s|2008|The code comes by text message; office behind the kitchen|Kod przychodzi w wiadomości; biuro za kuchnią
+native_safe_5b827637e81ee3d9|s|23554|On top of the outhouse; enter the house through the roof hole|Na dachu wychodka; do domu przez dziurę w dachu
+native_safe_29d11c936ab12c1a|s|44017|Postcards and photos on the wall; safe under the microwave|Pocztówki i zdjęcia na ścianie; sejf pod mikrofalą
+native_safe_bf6599e73897bcbe|s|955214|Old note on the hotel roof; safe on the ground floor|Stara kartka na dachu hotelu; sejf na parterze
+native_safe_f403f4bbd0bcd2b0|s|4242|Room 115: the man in the bathtub mumbles the digits|Pokój 115: cyfry mamrocze mężczyzna w wannie
+native_safe_2047a881a2e91afa|s|62412|Under the collectible card upstairs; enter through the roof|Pod kartą kolekcjonerską na górze; wejście przez dach
+native_safe_ccc65969b0634379|s|031462|Computer in the warehouse office; the office door takes 789987|Komputer w biurze magazynu; do biura prowadzą drzwi 789987
+native_safe_6c80ba90cfadebd0|s|0072|Turn on the power, then the lab computer (password CLEAVES)|Włącz prąd, potem komputer w laboratorium (hasło CLEAVES)
+native_safe_7b3dda4905f817bd|s|2975|Radio message in the bunker; an office file gives the digit order|Komunikat w radiu w bunkrze; cyfry przestawia dokument z biura
+native_safe_b91f58971485aaa4|s|02605|Move the pallets to get into the garage with the safe|Odsuń palety, żeby wejść do garażu z sejfem
+native_safe_7fcb05465548fef4|d|731997/4242|Behind the painting next to the safe, in the overturned yacht|Za obrazem w schowku obok sejfu, w przewróconym jachcie
+native_safe_6c5298fae6a7aca3|s|3718|Back room of the hangar, behind the red door|Zaplecze hangaru, za czerwonymi drzwiami
+native_safe_c2833520a41dae62|d|6749/8256/1561/1264/2935|An e-mail on the bank's computer shows which code works|Mail na komputerze w banku pokazuje, który kod działa
+native_safe_cf43fae967cb9372|d|6749/8256/1561/1264/2935|An e-mail on the bank's computer shows which code works|Mail na komputerze w banku pokazuje, który kod działa
+native_safe_e3dab5983e485ac5|d|6749/8256/1561/1264/2935|An e-mail on the bank's computer shows which code works|Mail na komputerze w banku pokazuje, który kod działa
+native_safe_09780faadcb26c02|d|2155/0541/8794/1641/3652|The security computer in the bank office shows which code works|Komputer ochrony w biurze banku pokazuje, który kod działa
+native_safe_5ae5c58fe29e87d6|d|2155/0541/8794/1641/3652|The security computer in the bank office shows which code works|Komputer ochrony w biurze banku pokazuje, który kod działa
+native_safe_eca052dcec1fa342|d|2155/0541/8794/1641/3652|The security computer in the bank office shows which code works|Komputer ochrony w biurze banku pokazuje, który kod działa
+native_safe_c9fce053f9a64443|d|2155/0541/8794/1641/3652|The security computer in the bank office shows which code works|Komputer ochrony w biurze banku pokazuje, który kod działa
+native_safe_0edc4d3bcbe13a37|d|4519/9142/6267/8140/2892/7244/5228/1747|The security computer in the bank office shows which code works|Komputer ochrony w biurze banku pokazuje, który kod działa
+native_safe_6d32d4eae793e96c|d|4519/9142/6267/8140/2892/7244/5228/1747|The security computer in the bank office shows which code works|Komputer ochrony w biurze banku pokazuje, który kod działa
+native_safe_2695723a0e556e30|d|4265/7148/4300/0285/9640|Threaten the worker by the safe to learn which code works|Pracownik przy sejfie, gdy mu zagrozisz, powie, który kod działa
+native_safe_fda58ab5fff9d416|d|2526/4654/7432/0660/5287|The laptop in the bank hall shows which code works|Laptop w sali banku pokazuje, który kod działa
+door_scrumpys_orchard_garage|s|360782|Magazine cover in the barn loft: issue, month, year|Okładka czasopisma na poddaszu stodoły: numer, miesiąc, rok
+door_094cbe6ec537c325|s|9810|Code from the game's data; no written clue known yet|Kod z danych gry; kartki z nim jeszcze nie znamy
+door_6656fcec0bedfec3|s|9810|Code from the game's data; no written clue known yet|Kod z danych gry; kartki z nim jeszcze nie znamy
+door_378fafb3b26b1181|s|8651|Code from the game's data; no written clue known yet|Kod z danych gry; kartki z nim jeszcze nie znamy
+door_1aa9fac249fb8c7f|s|1426|The cashier gives it when threatened; the safe inside has no code|Kasjer podaje kod, gdy mu zagrozisz; sejf w środku bez kodu
+door_00a91b1fc3840bf9|s|1426|The cashier gives it when threatened; the safe inside has no code|Kasjer podaje kod, gdy mu zagrozisz; sejf w środku bez kodu
+door_ac27a12965155bd9|s|0420|From the clerk, or the Notes on the keypad screen|Od sprzedawcy albo z notatek przy klawiaturze
+door_la_vieja_garage|s|120113|Repair shop card in the mine tunnel north of the state prison|Wizytówka warsztatu w tunelu kopalni na północ od więzienia
+native_story_vehicle_c174e22c|s|120113|Repair shop card in the mine tunnel north of the state prison|Wizytówka warsztatu w tunelu kopalni na północ od więzienia
+door_nancy_garage|s|6156|Computer in the hut by the radio mast|Komputer w budce przy maszcie radiowym
+standout_nancys_crawler|s|6156|Computer in the hut by the radio mast|Komputer w budce przy maszcie radiowym
+door_b64bddf4d4646d19|s|789987|Two numbers on a target; hint on a clipboard in the gun shop|Dwie liczby na tarczy; podpowiedź na podkładce w sklepie z bronią
+native_activity_location_afb47cad|s|7700|Brian gives it to you by phone|Brian podaje go przez telefon
+native_activity_location_6edea84d|s|92665|Message on Vanessa's laptop (password MuffinsQueen15)|Wiadomość na laptopie Vanessy (hasło MuffinsQueen15)
+standout_vanessas_growler|s|92665|Message on Vanessa's laptop (password MuffinsQueen15)|Wiadomość na laptopie Vanessy (hasło MuffinsQueen15)
+native_activity_location_d831fcbc|s|1010|Works once all five 1010 murals have been found|Działa po znalezieniu wszystkich 5 murali 1010
+native_crab_research_station_boathouse|s|0212|Note inside the lab safe (safe code 0072)|Kartka w sejfie w laboratorium (kod sejfu 0072)
+native_presidential_bunkers_sharktooth|s|010317|Birthday date from the recording in the Little Cuba apartment|Data urodzin z nagrania w mieszkaniu w Little Cuba
+native_presidential_bunkers_big_pine|s|085355|Back of the photo from the president's safe; inside: door 090607, PC 0612|Tył zdjęcia z sejfu prezydenta; w środku drzwi 090607, komputer 0612
+easter_egg_stone_hills_logbook|s|69185|Purple note at the top of the tower; keypad on the shed below|Fioletowa kartka na szczycie wieży; klawiatura przy szopie
+easter_egg_frampton_bunker|s|3612|Keypad by the door in the green hillside|Klawiatura przy drzwiach w zielonym zboczu
+native_crab_research_station_laboratory|s|CLEAVES|Computer password; turn on the power first|Hasło do komputera; najpierw włącz prąd
+native_contact_vehicle_cc55096c|s|2727|Plate on the wall in the house next door, covered in signs|Tabliczka na ścianie w domu obok, obwieszonym znakami
+native_contact_vehicle_da9123e7|s|5270|Side door of the police station, right of the parking booth|Boczne drzwi komisariatu, na prawo od budki parkingu
+kitty_litter_lab_09|s|1999|Number on the billboard to the right of the keypad|Liczba na billboardzie na prawo od klawiatury
+standout_spiderweb_coquette|s|092319|Date on the framed car photo upstairs in the house|Data na zdjęciu auta w ramce, na piętrze domu obok garażu
+standout_applesauce_bobcat|s|360782|Magazine cover in the barn loft: issue, month, year|Okładka czasopisma na poddaszu stodoły: numer, miesiąc, rok
+native_safe_673e8ed90780bcde|f|1680|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_4ef1693e97946acf|f|6815|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_9ca2aa9c07e41d87|f|0104|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_6a80a289294f57b3|f|4207|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_b71b4a233545371e|f|0502|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_05c3760eeaa67380|f|7256|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_45359d2b4680ade4|f|5853|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_f0463b2b5f12b948|f|1282|Code of the first job; later look for a note in the back room|Kod z pierwszego zlecenia; później szukaj kartki na zapleczu
+native_safe_07bf01f7c63c8628|f|2532|Code the first time; later a note on the back room workbench|Kod za pierwszym razem; później kartka na stole na zapleczu
+native_safe_27f72f240d555878|f|1632|Code the first time; later a sticker or note in the back room|Kod za pierwszym razem; później naklejka lub kartka na zapleczu
+native_safe_788faf5042bac3bc|d|9790/6291|Note by the back door; it shows your code|Kartka przy tylnych drzwiach; tam jest twój kod
+native_safe_143224d4d5f3854c|v||Green sticky note on the table by the metal bowls|Zielona karteczka na stole obok metalowych misek
+native_safe_cd37edbf60764c17|v||Sticky note on a desk downstairs, near the entrance|Karteczka na biurku na parterze, blisko wejścia
+native_safe_1a6f73750d90b88a|v||Green sticky note on the workbench by the laptop|Zielona karteczka na stole roboczym przy laptopie
+native_safe_997306f28d4ae73c|v||The fridge door in this house|Drzwi lodówki w tym domu
+native_safe_afd1c23d1e527917|v||Green sticky note under the clock|Zielona karteczka pod zegarem
+native_safe_e28215b7829348d3|v||Calendar next to the TV|Kalendarz przy telewizorze
+native_safe_21b22e0a4221c337|v||Differs for everyone; look for a note in the villa's rooms|Kod inny u każdego; szukaj kartki w pokojach willi
+native_safe_42c5590b1877e137|v||Note on the board in the loading hall|Kartka na tablicy w hali załadunku
+native_safe_0d39107cd8fdd38b|v||Sticky note on the desk in the room before|Karteczka na biurku w pokoju obok
+native_safe_6cd35b185e6ee295|v||Pinned up downstairs, by the camera recordings|Wisi na dole, przy nagraniach z kamer
+native_safe_bc54875da33de512|v||Note on the table in the ground-floor camera room|Kartka na stole w pokoju kamer na parterze
+native_safe_beca8990e82941be|v||Green note above the calendar in the staff room|Zielona kartka nad kalendarzem w pokoju pracowników
+native_safe_448871add0d716e9|v||Note under the counter, in the left corner|Kartka pod ladą, w rogu po lewej
+native_safe_f7ac6de73f924ae4|v||Threaten the clerk to get the code|Zagroź kasjerowi, a poda kod
+native_safe_30dc219c89e774bf|v||Look for a note in the back room or threaten the staff|Szukaj kartki na zapleczu albo zagroź obsłudze
+native_safe_256adfcb2eb4267d|v||Green sticky note on the table in the garage|Zielona karteczka na stole w garażu
+native_safe_47316e0f2532c700|v||Look for a note in the back room or threaten the staff|Szukaj kartki na zapleczu albo zagroź obsłudze
+native_safe_b307ccad842f5eb1|v||Sticky note on the wooden desk in the back room|Karteczka na drewnianym biurku na zapleczu
+native_safe_0880d181f0f2068a|v||Green sticky note on the glass table in the office|Zielona karteczka na szklanym stole w biurze
+native_safe_c53d741e0c48c401|v||Threaten the bank teller to get the code|Zagroź kasjerowi banku, a poda kod
+native_safe_7a732e75dbd7b982|v||The computer in this bank branch|Komputer w tym oddziale banku
+native_safe_30354d367e75de8c|v||Threaten the worker by the safe|Zagroź pracownikowi przy sejfie
+native_safe_3c15423009966b57|v||Threaten the worker by the safe|Zagroź pracownikowi przy sejfie
+native_safe_4a465e8c4eae5fe3|v||Sticky note on the security desk drawer|Karteczka na szufladzie biurka ochrony
+native_safe_395af8544b5f046c|v||Sticky note on the corkboard|Karteczka na tablicy korkowej
+native_safe_e38fa50823f9b8a8|v||Threaten the branch manager|Zagroź kierownikowi oddziału
+ufo_abduction_hamlet_bunker|v||Digits 1, 2, 3 and 4, in a different order for everyone|Cyfry 1, 2, 3 i 4, u każdego w innej kolejności
+native_safe_395b2b01ed7b652f|v||Green sticky note by the till|Zielona karteczka przy kasie
+native_safe_4608ac8bf693fd65|v||Different each time; where it is written is not known|Kod inny za każdym razem; miejsca kartki nie znamy
+native_safe_d126fd45be56d176|v||Different each time; where it is written is not known|Kod inny za każdym razem; miejsca kartki nie znamy
+native_safe_07ba1656ed174270|v||Different each time; where it is written is not known|Kod inny za każdym razem; miejsca kartki nie znamy
+door_66da44045b1ed218|d|1680|Not confirmed, it may not work|Kod niepotwierdzony, może nie działać
+door_evergreen_cabin|s|7304|Keypad by the upstairs door; symbols on the monument in Manifest Canyon|Klawiatura przy drzwiach na piętrze; symbole na pomniku w Manifest Canyon
+door_waxman_garage|s|2404|Wall panel by the garage shutter; if it fails: 2404#|Panel na ścianie przy rolecie; gdy nie działa: 2404#
+door_no_flushers_garage|s|8554013|Back of the note by the keypad, after 10 No Flusher tags|Na odwrocie kartki przy klawiaturze, po 10 tagach No Flusher
+card_manatees_dominic_brizzolato_bronze|s|1739|Sticky note above the computer, opposite the Office door|Karteczka nad komputerem, naprzeciw drzwi z napisem Office
+card_manatees_maleek_rivers_gold|s|02605|Move the pallets to get into the garage with the safe|Odsuń palety, żeby wejść do garażu z sejfem

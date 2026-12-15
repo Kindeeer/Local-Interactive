@@ -28,6 +28,15 @@ pub enum LastInput {
     PlayStationPad,
 }
 
+/// Where the player is in the world, in metres, and which way they look
+/// (east and north, one long).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Here {
+    pub x: f32,
+    pub y: f32,
+    pub ahead: (f32, f32),
+}
+
 /// `Host::slide_toast`'s notice wholly out of sight.
 pub const SLIDE_GONE: u32 = 4096;
 
@@ -55,6 +64,16 @@ pub trait Host: Send + Sync {
     /// Where a file of the achievements' named `name` lives; `None` while
     /// that is not known.
     fn file(&self, name: &str) -> Option<PathBuf>;
+    /// The one file that has them all as its parts, when the program keeps
+    /// them so; `file` is not asked then for what is written.
+    fn one_file(&self) -> Option<PathBuf> {
+        None
+    }
+    /// A picture or sound the program carries, by the name it would have as
+    /// a file (`achievements-icons/1.png`).
+    fn carried(&self, _name: &str) -> Option<&'static [u8]> {
+        None
+    }
     /// The language the game is told to use, if the program sets one.
     fn game_language(&self) -> Option<String> {
         None
@@ -76,6 +95,22 @@ pub trait Host: Send + Sync {
     ) -> Option<larp_formats::gfx::Picture> {
         None
     }
+    /// Starts reading the counts the running game keeps, for the checklist:
+    /// they come through `counts_read`. False when the program cannot.
+    fn read_counts(&self, _wanted: crate::Wanted) -> bool {
+        false
+    }
+    /// As `read_counts`, a little later and more than once: a save is being
+    /// loaded (surely so when it is the `first`), and what the game has of it
+    /// is there only for a moment. It comes through `counts_read` when it is
+    /// found.
+    fn follow_counts(&self, _wanted: crate::Wanted, _first: bool) {}
+    /// Where the player is now, and which way they look, for the map.
+    fn here(&self) -> Option<Here> {
+        None
+    }
+    /// Opens a web page in the user's browser; nothing else goes online.
+    fn open_page(&self, _url: &str) {}
     /// Where notices show: 0 top right, 1 top left, 2 bottom right, 3 bottom left.
     fn set_toast_anchor(&self, anchor: u8);
     /// Shows (or repaints) the notice.

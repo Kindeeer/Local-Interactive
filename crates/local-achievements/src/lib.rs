@@ -7,40 +7,31 @@
 //!
 //! The progress is what the title itself reports before each update to
 //! `achievements.xboxlive.com` (`hook`); nothing is sent anywhere, no
-//! account is used and the game's saves are never opened. Everything lives
-//! in `mods\local-achievements\` beside this DLL (progress, settings, your
-//! own pictures and sounds, a log). Where the build has the achievements
-//! built in (VODKA with them), the mod stands aside.
+//! account is used and the game's saves are never opened. The pictures,
+//! names and sounds are in this DLL; the progress, settings and ticks are in
+//! one file beside it (`local_achievements.txt`). A log of the last run is in
+//! the temporary folder. Where the build has the achievements built in
+//! (VODKA with them), the mod stands aside.
 
+mod here;
 mod hook;
 mod input;
 mod overlay;
+mod pause;
+#[cfg(feature = "pilot")]
+mod pilot;
 mod ps;
+mod stats;
 
-/// Files a private build carries (`build.rs`); none in a plain build.
+/// The pictures and sounds the DLL carries (`build.rs`).
 mod bundle {
     include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 }
 
-/// Puts the files the DLL carries into `folder`, keeping any already there.
-fn unpack(folder: &std::path::Path) {
-    let mut put = 0;
-    for (name, bytes) in bundle::FILES {
-        let path = folder.join(name);
-        if path.exists() {
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::write(&path, bytes) {
-            Ok(()) => put += 1,
-            Err(e) => tracing::warn!(name, error = %e, "could not put a built-in file"),
-        }
-    }
-    if put > 0 {
-        tracing::info!(put, "built-in files put in the folder");
-    }
+/// What the DLL carries under `name`.
+pub(crate) fn carried(name: &str) -> Option<&'static [u8]> {
+    let mut all = bundle::FILES.iter();
+    all.find(|(n, _)| *n == name).map(|(_, bytes)| *bytes)
 }
 
 use std::path::PathBuf;
@@ -65,7 +56,7 @@ pub(crate) fn built_in() -> bool {
     true
 }
 
-/// `mods\local-achievements\` beside this DLL.
+/// The folder this DLL is in.
 fn folder() -> PathBuf {
     use windows_sys::Win32::System::LibraryLoader::{
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -83,15 +74,22 @@ fn folder() -> PathBuf {
         GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32)
     };
     let dll = PathBuf::from(String::from_utf16_lossy(&name[..len as usize]));
-    dll.parent()
-        .map(|p| p.join("local-achievements"))
-        .unwrap_or_else(|| PathBuf::from("local-achievements"))
+    dll.parent().map(PathBuf::from).unwrap_or_default()
 }
+
+/// The mod's own folder, beside the dll: all it writes goes there.
+pub(crate) const HOME: &str = "Local-interactives";
+/// The file of the settings and ticks, in it (and of 3.0's tests, beside the dll).
+pub(crate) const ONE_FILE: &str = "local_achievements.txt";
 
 fn start() {
     let folder = folder();
-    let _ = std::fs::create_dir_all(&folder);
-    if let Ok(log) = std::fs::File::create(folder.join("local-achievements.log")) {
+    let home = folder.join(HOME);
+    let log = match std::fs::create_dir_all(&home) {
+        Ok(()) => home.join("local_achievements.log"),
+        Err(_) => std::env::temp_dir().join("local_achievements.log"),
+    };
+    if let Ok(log) = std::fs::File::create(log) {
         let _ = tracing_subscriber::fmt()
             .with_writer(std::sync::Mutex::new(log))
             .with_ansi(false)
@@ -103,9 +101,16 @@ fn start() {
         folder = %folder.display(),
         "Local Achievements by Kindeeer (github.com/Kindeeer): looking for the game"
     );
-    unpack(&folder);
+    #[cfg(feature = "pilot")]
+    pilot::run(&folder);
     static MOD: std::sync::OnceLock<overlay::Mod> = std::sync::OnceLock::new();
-    larp_achievements::set_host(MOD.get_or_init(|| overlay::Mod { folder }));
+    let host = MOD.get_or_init(|| overlay::Mod { folder });
+    larp_achievements::set_host(host);
+    // The one file of 3.0's tests, beside the dll; else the folder of the
+    // versions before 3.0.
+    let one = host.folder.join(HOME).join(ONE_FILE);
+    larp_achievements::move_file_in(&host.folder.join(ONE_FILE), &one);
+    larp_achievements::move_in(&host.folder.join("local-achievements"));
     // The title is mapped after the mods load: look for it for a while.
     let since = Instant::now();
     let stub = loop {
@@ -148,6 +153,7 @@ fn start() {
         }
     }
     input::hold(stub);
+    here::found(stub);
     ps::run();
     overlay::run();
 }

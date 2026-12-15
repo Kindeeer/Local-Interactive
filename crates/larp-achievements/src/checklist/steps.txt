@@ -1,0 +1,1199 @@
+# The single things under the checklist's lines, in order.
+# [line], then `= a heading` (@...: a word of the languages' files) and, for each,
+# key | J or L: whom it is played as, !: it can be missed, + or -: a large or a small
+# branch | its English name | its Polish one, where it is another | the game's statistic
+# of it: r robbed, g a gang's place cleared, c a course finished, m a mission's names in
+# the game's list of those done (e: all of them), h a challenge, s a row (its name, of what, whose) and
+# how much it is when done, v the vault of a bank emptied, f a kind of vehicle or weapon
+# met, as the game's own list of them in its menu. (The English names of [standout] and
+# [variants] are the game's own labels, by way of NotHGM/gta6-hash-database, MIT.)
+[story]
+= @prologue
+prologue|L|Prologue|Prolog|m98c85f2a,62131f35
+= @chapter 1
+gone-fishing|J|Gone Fishing|Łowienie okazji|m03da4607
+gear-up|J|Gear Up|Doposażenie|m5cb7db5c,cc31ef42
+just-a-scratch|J|Just a Scratch|To się wyklepie|md244cb70,e48c934a,349c946f
+lab-fees|J|Lab Fees|Opłaty laboratoryjne|m2d7d2164
+pipework|J|Pipework|Przepychanie rury|mc8513199
+unwanted-attention|J|Unwanted Attention|Niepotrzebna uwaga|m5ae70594
+hey-arnold|J|Hey Arnold!|Hej, Arnold!|m21d03e4f
+island-dreams|J|Island Dreams|Island Dreams|m617a1865
+feng-shui|J|Feng Shui|Feng Shui|m2f494854
+coming-home|J|Coming Home|Powrót do domu|me5a812fe,97628e9f
+clean-up-after-donnie|J|Clean Up After Donnie|Paczki Donniego|m0094c57a,eab842ac
+buck-me|J|Buck Me|Jak w banku|m07560abe
+down-to-earth||Down to Earth|Przyziemne sprawy|m3aa96629,4cb8cc47
+day-release|L|Day Release|Bez nadzoru|ma4f1724d
+clear-skies|J|Clear Skies|Czyste niebo|mfe5bfe97
+building-a-life||Building a Life|Urządzanie życia|m69342474
+swamped|J|Swamped|Grząski grunt|m30f17e42
+don-gone|J|Don Gone|Don widzenia|m10be4c94
+recalibration|J|Recalibration|Rekalibracja|m420623af
+tourist-trap|J|Tourist Trap|Pułapka na turystów|mbbbbebf6,8b35b6cc
+home-sweet-home|L|Home Sweet Home|Nie ma to jak w domu|m1a05c1ab
+discharge-time|L|Discharge Time|Szybki wypis|mf59bc26a
+= @chapter 2
+whats-in-the-bag|L|What's in the Bag?|Co jest w torbie?|m3c9b93b4
+play-nurse|L|Play Nurse|Zabawa w pielęgniarkę|ma3e62b5f
+overnight-charges|L|Overnight Charges|Taryfa nocna|me5de4b4d,9d45afc5
+behind-on-payments|L|Behind on Payments|Zaległe płatności|mcc9c15c2,0bda9996,7d0390a1,d87e30f8,5c0b9ce8
+ambulance-chaser|L!|Ambulance Chaser|Polowanie na karetkę|m43449fd5
+just-moved-in|L|Just Moved In|Świeżo po przeprowadzce|m145c5b23
+girls-trip|L|Girls' Trip|Babski wypad|m80c53aad
+moses|L|Moses|Moses|m6b92d0ba
+daily-driver|L|Daily Driver|Auto na co dzień|mc834c95a,bcb712d0
+slam-dunk|L|Slam Dunk|Punkt dla Dunka|m91e56ead
+breakfast-run||Breakfast Run|Wypad na śniadanie|m9b42c930
+coffee-break||Coffee Break|Przerwa na kawę|m2c9251ad
+afternoon-delight||Afternoon Delight|Wieczór w Delights|mf7fabd00
+checking-out||Checking Out|Wymeldowanie|m23bf8778,0a2f20f8,e0f59574
+= @chapter 3
+welcome-to-vice-city||Welcome to Vice City|Witamy w Vice City|m44457a80
+dealers-choice|J|Dealer's Choice|Diler wybiera|md1e3e73e
+dubious-provenance||Dubious Provenance|Wątpliwe pochodzenie|m3ad0562c,c90e04b5,ae78970f,5c00d590,f17f1279
+mami-knows-best|L|Mami Knows Best|Mami wie najlepiej|m07134551
+here-kitty-kitty|J|Here, Kitty Kitty|Kici, kici|m04914e8d
+boobie-time|J|Boobie Time|Czas Boobiego|mce6ef82c
+meet-the-heders||Meet the Heders|Spotkanie z Hederami|mb68ccbec
+car-service|L|Car Service|Usługa przewozowa|m2be94893
+first-impressions||First Impressions|Pierwsze wrażenie|me0b68a56
+top-billing||Top Billing|Główna atrakcja|mff79e6ec
+crosstown-traffic||Crosstown Traffic|Przeprawa przez Crosstown|md30cf4ae,8c6fadd2,8d56c37d
+clonin-keys-makin-gs||Clonin' Keys, Makin' Gs|Klonowanie kluczy, trzepanie siana|mdcf9647d
+credit-check||Credit Check|Zdolności kredytowe|m75c603d9
+caught-slipping||Caught Slipping|Na gorącym uczynku|m5c5386eb
+ride-or-die|J|Ride or Die|Wóz albo przewóz|m73bfc775
+sinfrontera-national-bank||Sinfrontera National Bank|Bank Krajowy Sinfrontera|m1fb50a82
+security-expert||Security Expert|Ekspert ds. zabezpieczeń|m5288aa0f
+company-property||Company Property|Własność firmowa|mee41dcf6
+safe-word||Safe Word|Bezpieczne słowo|m2b2ca2c9
+the-missing-link|L|The Missing Link|Brakujące ogniwo|mb9f57af0
+cooties||Cooties|Cooties|mb5c5cbea
+south-leonida-real-estate|L|South Leonida Real Estate|Nieruchomości Południowej Leonidy|m02a29f45
+hidden-charges||Hidden Charges|Lokata materiałów|m6bf5fc36,373641d7
+bricked-up||Bricked Up|Zamurowani|mef2899ea
+the-cartel-heist||The Cartel Heist|Napad na kartel|me9816d77
+= @chapter 4
+ocean-beach||Ocean Beach|Ocean Beach|m32367abd,2625203a
+another-life||Another Life|Inne życie|m0044803f
+pool-day||Pool Day|Dzień na basenie|mb7c4c9dc,41183694
+company-cars||Company Cars|Samochody firmowe|m641c4974
+lawyer-up||Lawyer Up|Porada prawna|m41183694
+heavy-lifting||Heavy Lifting|Przerzucanie ciężarów|mc78679a8
+party-hard||Party Hard|Szklany parkiet|mf8869e20
+photo-shoot||Photo/Shoot|Strzelanie fotek|mb8033a30
+making-gainz|L|Making Gainz|Spore przyrosty|m5184743f
+blood-sweat-and-gear|L|Blood Sweat and Gear|Krew, pot i sterydy|m489055b6
+too-much-baggage|J|Too Much Baggage|Nadmiar bagażu|mc9bb6db9
+watch-it|J|Watch It|Jak w zegarku|md39f75a7
+amateur-hour|L|Amateur Hour|Amatorka|m6fb30a0f
+cash-injections|L|Cash Injections|Zastrzyki gotówki|m1b5b1c56
+dirty-work||Dirty Work|Brudna robota|m6f300b0f
+adventures-in-babysitting|J|Adventures in Babysitting|Ciężka dola opiekuna|m87ea06e1
+fresh-evidence|J|Fresh Evidence|Dowody na Fresha|m71431e6f
+childs-play||Child's Play|Dziecinna zabawa|m766ee092
+power-play|L|Power Play|Gra o władzę|m404ec96f
+close-surveillance|J|Close Surveillance|Ścisły nadzór|m0a980553
+delivery-method|J|Delivery Method|Sposób dostawy|m3d819159
+team-building|L|Team Building|Budowanie zespołu|me3b184f3
+fully-catered||Fully Catered|Pełen catering|maf46f8c6,58fb9d4b
+headliners||Headliners|Gwiazdy wieczoru|m125aa80e
+vcia-takedown||VCIA Takedown|Nalot na LMVC|m360a9f27,37108ffc
+sunset||Sunset|Zachód słońca|m10a6af1b
+starting-from-zero||Starting From Zero|Start od zera|m34a82283
+= @chapter 5
+bird-in-the-hand||Bird in the Hand|Ptaszek w garści|m5f04e6e1
+taking-liberties||Taking Liberties|Kiedy nikogo nie ma w domu...|m74367573
+doggie-bag||Doggie Bag|Psu na budę|m58ca4532
+vc-baby||VC Baby|VC, dziecinko!|mdd0de1f0
+operation-savage-glory||Operation Savage Glory|Operacja Dzika Chwała|m3e56d9e3,050f6e37
+honest-abe||Honest Abe|Uczciwy Abe|mb55619a6
+protective-custody||Protective Custody|Pod ochroną|m7acf21d1
+the-end-of-the-road||The End of the Road|Koniec drogi|m9530ab91,96f9a142,9fd04b65,2ce5451c,070c0c9b
+[tasks]
+= @chapter 1
+get-shirleys-rum|!|Get Shirley's Rum|Zdobądź rum dla Shirley|m1a132d06
+steal-the-scooter|!|Steal the Scooter|Ukradnij skuter|md6b633ab
+pick-up-groceries||Pick Up Groceries|Zrób zakupy spożywcze|m30d513e9
+flowers-for-a-lady||Flowers For a Lady|Kwiaty dla damy|mf51ef13e
+buy-lucia-a-necklace||Buy Lucia a Necklace|Kup Lucii naszyjnik|m64957eea
+get-the-chop||Get the Chop|Ostrzyż się|m55224cae
+if-the-clothes-fit||If the Clothes Fit|Skrojone na miarę|me77dd015
+find-the-lost-drugs||Find the Lost Drugs|Znajdź zaginiony towar|m79e44764
+clock-out|!|Clock Out|Koniec pracy|m5fba7155
+save-for-the-future||Save for the Future|Oszczędzaj na przyszłość|m1bb53970,9d73bcef,e9ced5a4,f618ee38
+= @chapter 2
+hit-avery-pawn||Hit Avery Pawn|Napadnij na lombard Avery|m8d988d0c
+hit-kingpin-bowling||Hit Kingpin Bowling|Obrabuj kręgielnię Kingpin|m1e92251a
+impounded-vehicle||Impounded Vehicle|Odzyskaj skonfiskowany pojazd|s348d8fa4:da9f6448:5b5eeffe:1
+= @chapter 3
+get-your-wheels||Get Your Wheels|Zdobądź środek transportu|mad8c8a22
+yasmanis-jewelry-jobs||Yasmani's Jewelry Jobs|Napady na jubilerów dla Yasmaniego|mc83c8454
+yasmanis-atm-jobs||Yasmani's ATM Jobs|Bankomaty dla Yasmaniego|m583727df
+yasmanis-payday-loan-jobs||Yasmani's Payday Loan Jobs|Chwilówki dla Yasmaniego|e8bc5133b,c1805a52
+yasmanis-bank-jobs||Yasmani's Bank Jobs|Banki dla Yasmaniego|m4929db58
+steal-the-gold-blammer||Steal the Gold Blammer|Ukradnij naszyjnik Złota spluwa|m7491d8e1
+tail-the-security-van||Tail the Security Van|Śledź furgonetkę ochrony|s06907d0c:00000000:5b5eeffe:2
+= @chapter 4
+its-a-date||It's a Date!|Jesteśmy umówieni!|mff9d7107
+bad-driver|!|Bad Driver!|Zły kierowca!|m0aabbf63
+attend-eddie-acostas-party|!|Attend Eddie Acosta's Party|Impreza Eddiego Acosty|m83598d66,6d0ff04b
+drequans-gift||Dre'Quan's Gift|Prezent od Dre'Quana|m5dcd3cd3
+this-is-a-free-call-from|L!|This is a Free Call From...|Darmowe połączenie. Dzwoni...|m4a4d3b03
+thats-where-the-money-is||That's Where The Money Is...|Bo tam są pieniądze...|m56fa677a
+= @other
+go-home-and-sleep||Go Home and Sleep|Idź do domu i połóż się spać|mdd3cb651
+recover-stashed-cocaine||Recover Stashed Cocaine|Odzyskaj schowaną kokainę|mb2ad7e36
+explore-capri-together||Explore Capri Together|Eksploruj Capri z partnerem|m8cfa0575
+collect-felipes-gift||Collect Felipe's Gift|Odbierz prezent od Felipe|m4d41c9ff
+collect-your-55-vapid-stanier||Collect your '55 Vapid Stanier|Odbierz swojego Vapida Staniera '55|m2007429b
+collect-your-dominator-buggy||Collect your Dominator Buggy|Odbierz swojego Dominatora Buggy|m2590efe8
+collect-your-venturas-blvd-elegy||Collect your Venturas BLVD Elegy|Odbierz swoje Elegy Venturas BLVD|m8c9379f4
+[strangers]
+= Kenton
+search-the-dive-sites||Search the Dive Sites|Przeszukaj miejsca nurkowe|eaeea021d,e4ef6e2f
+maritime-disputes||Maritime Disputes|Konflikty morskie|m8acced29
+= Cal
+bigger-fish-emerald-parrotfish||Stoplight Parrotfish, over 0.9 kg|Sparysoma szmaragdowa, ponad 0,9 kg|m19a16c3e
+bigger-fish-hogfish||Atlantic Spadefish, over 2.7 kg|Szpadelek karaibski, ponad 2,7 kg|mb3b6405f
+bigger-fish-channel-catfish||Channel Catfish, over 2.8 kg|Sum kanałowy, ponad 2,8 kg|ma730a754
+bigger-fish-permit||Permit, over 9.1 kg|Sierpik, ponad 9,1 kg|m99028af8
+bigger-fish-cobia||Cobia, over 9.6 kg|Kobia, ponad 9,6 kg|m0ac6ee7f
+= Kirk
+skunk-apeology-101||Skunk Apeology 101|Podstawy małposkunkstwa|mcc35fe30
+search-for-tree-effigies||Search for Tree Effigies|Kukły na drzewach|md5836920
+advanced-skunk-apeonomics||Advanced Skunk Apeonomics|Małposkunkstwo dla zaawansowanych|mcb69e1a3
+= Kyle
+aerial-application||Aerial Application|Agrolotnictwo|m82c3e446,8037df2a,d1d619dd
+hazardous-materials||Hazardous Materials|Niebezpieczne środki|m8037df2a
+buddy||Buddy...?|Kolego...?|md1d619dd
+= Alvan
+gellhorns-missing-tourists||Gellhorn's Missing Tourists|Zaginieni turyści z Gellhorn|m8eac8c4d
+missing-person||Missing Person|Osoba zaginiona|m958c542f,e33d3464
+= Moses
+steal-vehicles-for-moses||Steal Vehicles for Moses|Pojazdy dla Mosesa|m1ed7de6f,d6fcdb62
+collect-moses-gift||Collect Moses' Gift|Odbierz prezent od Mosesa|md6fcdb62
+= Bret Vogel
+veteran-hunted|J|Veteran Hunted|Polowanie na weterana|ma3bc7019
+= Billy
+thrillbillies||Thrillbillies|Wariaty z Thrillbilly|m03cdad54
+twist-wrist-smash-grab||Twist Wrist, Smash, Grab|Napad na pełnym gazie|m94e786df
+mall-rats||Mall Rats|Galerianie|m845ad609
+the-impaler||The Impaler|Impaler|m408331e8
+hometown-heroes||Hometown Heroes|Lokalni bohaterowie|m5efd1f79
+= Yago
+join-a-street-race||Join a Street Race|Dołącz do wyścigu ulicznego|m47dc640a
+bumper-to-bumper|J|Bumper to Bumper|Zderzak w zderzak|m3d8b5d44
+race-against-yago|!|Race Against Yago|Ścigaj się z Yago|m57b4d816
+brother-to-brother|J|Brother to Brother|Brat bratu|m028f9e1c
+see-you-again||See You Again|Do następnego razu|m1ad63200
+= Andy
+climbing-the-cellerichain-1|L|Climbing the Cellerichain 1|Po szczeblach Cellerarchii (część 1)|m5f4ae7b9,c6a4785b
+climbing-the-cellerichain-2|L|Climbing the Cellerichain 2|Po szczeblach Cellerarchii (część 2)|m4d084334,8b8f432d
+climbing-the-cellerichain-3|L|Climbing the Cellerichain 3|Po szczeblach Cellerarchii (część 3)|m0018a952,900bf652
+pay-the-cellerica-fee|L|Pay the Cellerica Fee|Opłać wpisowe Celleriki|m174e9b2c
+peach|L|PEACH!|CZIL!|md06a1205
+read-the-label|L|Read the Label|Przeczytaj etykietę|mcef46b49
+puff-puff-pass|L|Puff Puff Pass|Buch, buch i podaj dalej|mb16a68e5
+= Randy
+randys-wish-list||Randy's Wish List|Lista życzeń Randy'ego|mfc713ce7,17a0e182
+steal-the-coquette-d10||Steal the Coquette D10|Ukradnij Coquette D10|m0d1f3bb2
+dale-mamba||¡Dale Mamba!|¡Dale Mamba!|me3d0f7e5
+mansion-thrax||Mansion Thrax|Rezydencja Thraxa|me8e69f02
+delivery-day||Delivery Day|Dzień dostawy|m69804b7d
+= Tyrone
+take-out-kitty-litter||Take Out Kitty Litter|Sprzątanie żwirku|m0ad0eaab,4fcfbeed
+spin-on-this||Spin on This|Kręci się|m11609837
+= Papa AudaCity
+the-unknown-stuntman||The Unknown Stuntman|Tajemniczy kaskader|me6001b17,a21f22b2,ab1b9db3
+trial-by-tire||Trial by Tire|Chrzest opon|mc8f8c028,ab1b9db3,512baeb5,ec6ad8fd
+quit-your-job-sell-your-house||Quit Your Job, Sell Your House|Rzuć pracę, sprzedaj dom|m512baeb5,ec6ad8fd
+audacity-stunts||AudaCity Stunts|Wyczyny AudaCity|m2f8acfa0,c638c4cf
+catching-a-whale||Catching a Whale|Polowanie na wieloryba|m612225c1
+the-audacity||The AudaCity|AudaCity|m45a85dea
+= Pilot Pete
+the-last-mile-passing-the-torch|J|The Last Mile: Passing the Torch|Ostatnia mila: przekazanie pałeczki|m4ac3eb03
+the-last-mile-backseat-pilot|J|The Last Mile: Backseat Pilot|Ostatnia mila: porady pilota|m8da04fdf
+the-last-mile-stormy-weather|J|The Last Mile: Stormy Weather|Ostatnia mila: burzowa pogoda|m8d14cfe4
+the-last-mile-hostile-takeover|J|The Last Mile: Hostile Takeover|Ostatnia mila: wrogie przejęcie|mee5fe964
+the-last-mile-over-and-out|J|The Last Mile: Over and Out|Ostatnia mila: bez odbioru|m74ed2fe5
+petes-deliveries-southpoint-airfield|J|Pete's Deliveries: Southpoint Airfield|Dostawy Pete'a: lotnisko Southpoint|mee5fe964
+petes-deliveries-avery-allen-co|J|Pete's Deliveries: Avery Allen & Co.|Dostawy Pete'a: Avery Allen & Co.|m8d14cfe4
+= Dr. Merle
+the-final-flush||The Final Flush|Ostatnie spłukanie|md4f31cf4
+= Freddie
+retest-freddies-defenses||Retest Freddie's Defenses|Sprawdź zabezpieczenia Freddiego|m64048fc1
+= Dodos Rising
+bring-out-the-chimp||Bring Out the Chimp|Małpi rozum|mc14e510a
+sisters-of-the-sea||Sisters of the Sea|Siostry morza|mdfdfe85f
+twin-flames||Twin Flames|Bliźniacze płomienie|m143ade4f
+dodo-rise||Dodo, Rise!|Powstań, Dodo!|m42c1fe07
+= Scarlet
+scarlet-sun||Scarlet Sun||m32ec17ab,3b96ea90,1ec55585
+= Dunk
+dunks-robbery-tips||Dunk's Robbery Tips|Cynki od Dunka|m873335fd
+[gangs]
+= Final Chapter
+biker-hideout||Biker Hideout||g06f093e8
+farm-fix-meth-lab||Farm Fix Meth Lab||g43cbea22
+hog-stars-garage||Hog Stars Garage||g9571600d
+irons-building-supply||Irons Building Supply||g7bdf2ca6
+= Guardia Brothers
+casa-guardia||Casa Guardia||g2163727e
+saber-shipping-facility||Saber Shipping Facility||gae6567c4
+saber-shipping-yard||Saber Shipping Yard||gf7cab3c1
+= Kingfishers
+fishing-shacks||Fishing Shacks||g2e7a0f25
+manatee-motel||Manatee Motel||g0043448f
+sunrise-rv-park||Sunrise RV Park||g96c8a5c5
+= Kolt & Associates
+brooks-boatworks||Brooks Boatworks||g56e1500e
+june-warehouse||June Warehouse||g3953cce8
+kingpin-bowling||Kingpin Bowling||gab25ee93
+la-cascara-motel||La Cascara Motel||gd07a0139
+stash-house||Stash House||g4a01380e
+= La Polilla Negra
+palmer-fishing-warehouse||Palmer Fishing Warehouse||gdfbba237
+watson-bay-safehouse||Watson Bay Safehouse||g70e97b95
+= M7
+m7-compound||M7 Compound||g8e304ce4
+weed-grow||Weed Grow||g2c2805fa
+= PTTY
+kamar-devon-community-center||Kamar Devon Community Center||gcbc14f15
+southside-trap-house||Southside Trap House||g889f3695
+= San4San
+illegal-sneaker-trade||Illegal Sneaker Trade||g8d415898
+janjaks-garage||JanJak's Garage||g0199cf00
+la-perle-trap-house||La Perle Trap House||g67370147
+parlor-apartments||Parlor Apartments||g0c5eab74
+sound4sound-studio||Sound4Sound Studio||gae66d898
+= @other
+backroom-weed-front||Backroom Weed Front||g7fc09fac
+carter-mining-boathouse||Carter Mining Boathouse||gd8e66f3b
+chatfield-storage-logistics||Chatfield Storage & Logistics||gc41c3def
+cigar-import-front||Cigar Import Front||gfb08eb6e
+exotic-animals-front||Exotic Animals Front||gca5c31e9
+gas-station-meth-front||Gas Station Meth Front||gaac2bafb
+industrial-weed-grow||Industrial Weed Grow||g4b3cabc3
+leonida-carrier-warehouse||Leonida Carrier Warehouse||g5fe3c3ea
+mill-station-radar-base||Mill Station Radar Base||gc6168629
+ocean-beach-lab||Ocean Beach Lab||g865ff13b
+slator-towing-inc||Slator Towing Inc||g28173bc2
+vespucci-mansion||Vespucci Mansion||g4058221e
+walker-farm||Walker Farm||ge1be0096
+[banks]
+= Fleeca
+fleeca-downtown-large|+|Fleeca - Downtown||rf11a988d
+fleeca-key-lento-small|-|Fleeca - Key Lento||r7766a407
+fleeca-ocean-beach-large|+|Fleeca - Ocean Beach||r6f955edd
+fleeca-ocean-beach-small|-|Fleeca - Ocean Beach||r2b180578
+fleeca-peacock-bay-large|+|Fleeca - Peacock Bay||r0c2f516b
+fleeca-tequesta-small|-|Fleeca - Tequesta||r22c7ce5a
+fleeca-vcia-large|+|Fleeca - VCIA||rb23735cd
+fleeca-washington-beach-large|+|Fleeca - Washington Beach||r1566072a
+= Lombank
+lombank-bayside-large|+|Lombank - Bayside||r7e8e1a62
+lombank-downtown-large|+|Lombank - Downtown||rc55cca6c
+lombank-ocean-beach-1-large|+|Lombank - Ocean Beach (1)||r4e0ef11d
+lombank-ocean-beach-2-large|+|Lombank - Ocean Beach (2)||re9f95df9
+lombank-ocean-beach-small|-|Lombank - Ocean Beach||r1dcac6d7
+lombank-peacock-bay-small|-|Lombank - Peacock Bay||r9daaa2f6
+= ShoreFront
+shorefront-ambrosia-small|-|ShoreFront - Ambrosia||ra1eac464
+shorefront-downtown-small|-|ShoreFront - Downtown||r07b6e194
+shorefront-ocean-beach-large|+|ShoreFront - Ocean Beach||r03aa7058
+shorefront-ocean-beach-small|-|ShoreFront - Ocean Beach||re5ca5fc6
+shorefront-rockridge-small|-|ShoreFront - Rockridge||r2b79e9b6
+shorefront-watson-bay-small|-|ShoreFront - Watson Bay||red362a35
+= @other
+druthers-state-bank-large|+|Druthers State Bank||ra973392d
+gibson-brothers-bank-large|+|Gibson Brothers Bank||r9b0e2588
+[payday]
+=
+cash-flow||Cash Flow||rb0246bc1
+payday-loans-store-little-cuba||Payday Loans Store - Little Cuba||rd5b94534
+payday-loans-store-rockridge||Payday Loans Store - Rockridge||redde6d45
+payday-loans-store-southside||Payday Loans Store - Southside||rbf67d280
+payline-loans-247||Payline Loans 247||r0f8eecb0
+quick-buck-hamlet||Quick Buck - Hamlet||rf81da5ed
+quick-buck-la-perle||Quick Buck - La Perle||rc3119f9e
+[smash]
+= @jewelers
+all-that-glitters||All That Glitters||rbecb39d8
+ayoka-jewelers||Ayoka Jewelers||r58cf004b
+blanc-giroux||Blanc & Giroux||r0179139d
+brilliant-cuts||Brilliant Cuts||rffb6d4a4
+covgari||Covgari||r89602855
+crown-jewels||Crown Jewels||r47cc4c94
+donovan-banks-co||Donovan Banks & Co.||rcbac4a98
+icegem-diamonds-watches||ICEGEM Diamonds & Watches||rb349f375
+kowalski||Kowalski||r16ac21b3
+legendary-custom-jewelry||Legendary Custom Jewelry||r32ebec61
+marshals||Marshal's||r66a032cd
+peacock||Peacock||rcaa6518e
+plush||Plush||rbc9492c2
+richardson-jewelry-diamonds||Richardson Jewelry & Diamonds||r6a9ef610
+rococo-rich||Rococo Rich||rf9dbbf07
+roval-jewelry||Roval Jewelry||r428c8127
+skala||Skala||r827f773c
+the-jewelry-place||The Jewelry Place||rdf2db5c7
+the-sirens-chest||The Siren's Chest||ra392952e
+victoria-lee-jeweler||Victoria Lee Jeweler||rf96c2437
+= @pawn
+avery-pawn||Avery Pawn||r623f0093
+bucks-jewelry-pawn||Buck's Jewelry & Pawn||rb57115fe
+casa-de-empeno||Casa de Empeño||r76ec4459
+dorado-pawn-shop||Dorado Pawn Shop||r37e744ca
+down-town-pawn||Down Town Pawn||r2d638f9a
+ernestos-pawn||Ernesto's Pawn||re5454bee
+fast-cash||Fast Cash||rd28cd5fa
+florence-co||Florence & Co.||rb2660dd9
+hamlet-pawn||Hamlet Pawn||r21d99007
+joyeria-empenos||Joyeria Empeños||re88ce2b2
+pawn-city||Pawn City||r77f44c32
+pawn-stash||Pawn Stash||r3f25767f
+timeless-peculiars||Timeless Peculiars||r20d8b5db
+vice-city-pawn||Vice City Pawn||rffe1c6ce
+white-sand-jewelry-pawn||White Sand Jewelry Pawn||r4d08abbc
+[stickups]
+= @stores
+a-l-surf-mart||A&L Surf Mart||reb2dff92
+247-bayside||247 - Bayside||r59124834
+247-belville||247 - Belville||re60a0b3d
+247-downtown||247 - Downtown||r0bab32ce
+247-emerald-springs||247 - Emerald Springs||r45bb24f9
+247-hamlet||247 - Hamlet||r31211e9a
+247-key-lento||247 - Key Lento||raee411c4
+247-millport||247 - Millport||r02ac6134
+247-ocean-beach||247 - Ocean Beach||r6b1d9c99
+247-port-gellhorn||247 - Port Gellhorn||rffb926cb
+247-waning-sands||247 - Waning Sands||rcb1a5297
+247-washington-beach||247 - Washington Beach||rb250c982
+247-west-kalaga||247 - West Kalaga||r2b95adf0
+247-west-vice-dale-county||247 - West Vice-Dale County||rfaec63b5
+alpha-convenience-store-belville||Alpha Convenience Store - Belville||r779f8d42
+alpha-convenience-store-gellhorn||Alpha Convenience Store - Gellhorn||rb1b87b00
+blessed-food-market||Blessed Food Market||rf2f92fff
+bunch-farms-country-store||Bunch Farms Country Store||rd62ec2ce
+cane-grocery||Cane Grocery||r22a6e5a1
+dales-shopwell||Dale's Shopwell||rd146b65b
+delgado-sons||Delgado & Sons||rd8e7cb0b
+eager-beaver-express||Eager Beaver Express||r69fddb54
+emerald-springs-country-store||Emerald Springs Country Store||r90c3765c
+emilios-auto-center-food-store||Emilio's Auto Center Food Store||r9adfda57
+globe-oil-food-center-crosstown||Globe Oil Food Center - Crosstown||r975d27c5
+globe-oil-food-center-hamlet||Globe Oil Food Center - Hamlet||rd55baccd
+hucks-pump-n-go||Huck's Pump N Go||r4ce53748
+hugos-quick-mart||Hugo's Quick-Mart||rc79987f5
+jims-mini-mart||Jim's Mini Mart||r63149819
+ltd-food-mart-capri||LTD Food Mart - Capri||r4647837b
+ltd-food-mart-hamlet||LTD Food Mart - Hamlet||r9b4c698d
+ltd-food-mart-ocean-beach||LTD Food Mart - Ocean Beach||r6f2e2636
+leonida-key-lento-mini-mart||Leonida Key Lento Mini Mart||r5ff9fcd3
+leonida-truck-stop||Leonida Truck Stop||r9d630954
+poppers-convenience-store||Poppers Convenience Store||r7f6f79ad
+quick-picks-mini-mart||Quick Picks Mini Mart||r440c291e
+ron-stopnsnack-balsero-1||RON Stop'N'Snack - Balsero (1)||r4b7f9792
+ron-stopnsnack-balsero-2||RON Stop'N'Snack - Balsero (2)||ra8f78a48
+ron-stopnsnack-bayside||RON Stop'N'Snack - Bayside||r59e19801
+ron-stopnsnack-little-cuba||RON Stop'N'Snack - Little Cuba||rc7abe44a
+ron-stopnsnack-salton||RON Stop'N'Snack - Salton||rdeaf37ba
+ron-stopnsnack-southside||RON Stop'N'Snack - Southside||r79eca914
+ron-stopnsnack-washington-beach||RON Stop'N'Snack - Washington Beach||rd9e40fe7
+ramons-groceries||Ramon's Groceries||r590f5f17
+randys-big-gas-mart||Randy's Big Gas Mart||raa369fcc
+redshaws-general-store||Redshaw's General Store||rb4138891
+ricos-convenience-store||Rico's Convenience Store||r2e364eaa
+righto-cash-carry||Righto Cash & Carry||r863e76c7
+sarenas-bargain-store||Sarena's Bargain Store||r2ed3e69d
+sugar-shack||Sugar Shack||red282625
+trotmans-supermarket||Trotman's Supermarket||ref5c3bd1
+tuckers-citrus-farms||Tucker's Citrus Farms||r73d254b9
+vetiver-minimarket||Vetiver Minimarket||raa24df40
+wells-rosa||Wells Rosa||r76e8aa7a
+xyz-market||XYZ Market||r65689e79
+xero-food-mart-ambrosia||Xero Food Mart - Ambrosia||r59e0db98
+xero-food-mart-belville||Xero Food Mart - Belville||rf3c726b7
+xero-food-mart-buckskin-swamp-1||Xero Food Mart - Buckskin Swamp (1)||r7563e914
+xero-food-mart-buckskin-swamp-2||Xero Food Mart - Buckskin Swamp (2)||rcf3fa435
+xero-food-mart-capri||Xero Food Mart - Capri||r1bbcb6f3
+xero-food-mart-crosstown||Xero Food Mart - Crosstown||rba991f38
+xero-food-mart-grassrivers-1||Xero Food Mart - Grassrivers (1)||r1d4eb308
+xero-food-mart-grassrivers-2||Xero Food Mart - Grassrivers (2)||rb36c8845
+xero-food-mart-la-perle||Xero Food Mart - La Perle||r16942e4a
+xero-food-mart-millport||Xero Food Mart - Millport||rd1c33c01
+xero-food-mart-rockridge||Xero Food Mart - Rockridge||r242b298c
+xero-food-mart-salton||Xero Food Mart - Salton||r83fed7a1
+xero-food-mart-south-kelly-county||Xero Food Mart - South Kelly County||r8c147a96
+xero-food-mart-southside||Xero Food Mart - Southside||rd6034104
+xero-food-mart-southwind||Xero Food Mart - Southwind||r5dbc7382
+xero-food-mart-tequesta||Xero Food Mart - Tequesta||rec919f83
+xero-food-mart-waning-sands||Xero Food Mart - Waning Sands||rdfb782a4
+superprecios-market||¡Superprecios! Market||r16703b0b
+= @liquor
+ambrosia-liquors||Ambrosia Liquors||re84c867e
+corked-wine-bank||Corked Wine Bank||rc36b9e22
+discount-liquors||Discount Liquors||rada38d42
+dutch-courage||Dutch Courage||rcbcf59dd
+liquor-store||Liquor Store||r66766cdb
+ocean-beach-liquor||Ocean Beach Liquor||r7927fc97
+one-stop-liquor-key-lento||One Stop Liquor - Key Lento||r7ce0aade
+one-stop-liquor-ocean-beach||One Stop Liquor - Ocean Beach||r03040242
+palmis-liquor||Palmis Liquor||r74b5f13b
+three-sheets-liquor||Three Sheets Liquor||ra6bc8c2f
+uncle-jacks-liquor-bayside||Uncle Jack's Liquor - Bayside||rd51cefaa
+uncle-jacks-liquor-port-gellhorn||Uncle Jack's Liquor - Port Gellhorn||r6f11c9d9
+uncle-jacks-liquor-tequesta||Uncle Jack's Liquor - Tequesta||r75489175
+zaks-liquor||Zak's Liquor||rd8d1e843
+= @food
+burger-shot-ocean-beach||Burger Shot - Ocean Beach||rfea7bb55
+chaceys-ocean-beach||Chacey's - Ocean Beach||rebde8fce
+chaceys-salton||Chacey's - Salton||rd4764cc9
+chaceys-southside||Chacey's - Southside||r6376511e
+franks-waffles||Frank's Waffles||re94367ce
+hanks-waffles||Hank's Waffles||r04ceda3c
+marbles-ambrosia||Marbles - Ambrosia||r3f25a897
+marbles-key-lento||Marbles - Key Lento||rbc291d78
+marbles-salton||Marbles - Salton||r40133175
+marbles-west-vice-dale-county||Marbles - West Vice-Dale County||r1a6ee210
+peewees-belville||Peewees - Belville||r91475d35
+peewees-rockridge||Peewees - Rockridge||r677722e1
+peewees-southside||Peewees - Southside||r3ab1ff72
+pollo-diablo-hamlet||Pollo Diablo - Hamlet||r69f05d99
+pollo-diablo-millport||Pollo Diablo - Millport||r09a89abc
+pollo-diablo-ocean-beach||Pollo Diablo - Ocean Beach||rb11f8471
+pollo-diablo-vcia||Pollo Diablo - VCIA||rc6160d96
+pollo-diablo-waning-sands||Pollo Diablo - Waning Sands||r973c2c49
+taco-bomb-belville||Taco Bomb - Belville||rb2d46cfc
+taco-bomb-gellhorn||Taco Bomb - Gellhorn||r4cb2501f
+taco-bomb-waning-sands||Taco Bomb - Waning Sands||rb6f080e3
+taco-bomb-west-kalaga||Taco Bomb - West Kalaga||rd6237945
+asian-fusion||Asian Fusion||r9da91dea
+la-madre-cafeteria||La Madre Cafeteria||r155acc78
+brodies-snack-bar-waning-sands||Brodies Snack Bar - Waning Sands||r4694facc
+= @other
+pawn-gun-port-gellhorn||Pawn & Gun - Port Gellhorn||r685c3489
+vice-city-gun-pawn||Vice City Gun & Pawn||rb489bb73
+[golf]
+=
+dino-golf||Dino Golf||cdb75c0b2
+frontier-adventure-golf||Frontier Adventure Golf||c0dfcae47
+king-gator-adventure-golf||King Gator Adventure Golf||cd4ccf765
+[meditation]
+=
+learn||Learn to Meditate|Naucz się medytować|sa74bee3d:8335543e:5b5eeffe:1
+swamp-jason||Swamp (Jason)|Bagna (Jason)|sa74bee3d:ba2d8fce:5b5eeffe:1
+swamp-lucia||Swamp (Lucia)|Bagna (Lucia)|sa74bee3d:ea10142f:5b5eeffe:1
+water-wheel-jason||Water Wheel (Jason)|Koło wodne (Jason)|sa74bee3d:c37fa272:5b5eeffe:1
+water-wheel-lucia||Water Wheel (Lucia)|Koło wodne (Lucia)|sa74bee3d:b448a8a1:5b5eeffe:1
+waterfall-jason||Waterfall (Jason)|Wodospad (Jason)|sa74bee3d:8c9bb4ab:5b5eeffe:1
+waterfall-lucia||Waterfall (Lucia)|Wodospad (Lucia)|sa74bee3d:c7a54f5a:5b5eeffe:1
+seaside-jason||Seaside (Jason)|Nad brzegiem (Jason)|sa74bee3d:e7db6b29:5b5eeffe:1
+seaside-lucia||Seaside (Lucia)|Nad brzegiem (Lucia)|sa74bee3d:9132e266:5b5eeffe:1
+red-rocks-jason||Red Rocks (Jason)|Czerwone skały (Jason)|sa74bee3d:aaacf0cd:5b5eeffe:1
+red-rocks-lucia||Red Rocks (Lucia)|Czerwone skały (Lucia)|sa74bee3d:a3088621:5b5eeffe:1
+jutting-cliff-jason||Jutting Cliff (Jason)|Klif Jutting (Jason)|sa74bee3d:7c6a1448:5b5eeffe:1
+jutting-cliff-lucia||Jutting Cliff (Lucia)|Klif Jutting (Lucia)|sa74bee3d:555feac5:5b5eeffe:1
+worn-stone-jason||Worn Stone (Jason)|Wytarta skała (Jason)|sa74bee3d:4e7cb866:5b5eeffe:1
+worn-stone-lucia||Worn Stone (Lucia)|Wytarta skała (Lucia)|sa74bee3d:67c08f86:5b5eeffe:1
+smooth-sand-jason||Smooth Sand (Jason)|Na piasku (Jason)|sa74bee3d:a0cfdd13:5b5eeffe:1
+smooth-sand-lucia||Smooth Sand (Lucia)|Na piasku (Lucia)|sa74bee3d:2eeb9ddd:5b5eeffe:1
+ascent||Ascent|Uniosła medytacja|sa74bee3d:64a7f37a:5b5eeffe:1
+[races]
+= Hit 'n' Run VC
+shoreline||Shoreline||w566092368577751366:5d32a699:c85c8052
+freeway-run||Freeway Run|Autostrada|w6317117338289436623:5d32a699:ba1e9b50
+airport-run||Airport Run|Odlotowa jazda|w6334385001094751131:5d32a699:3cb1207f
+little-cuba-run||Little Cuba Run|Rajd po Małej Kubie|w3380810845478347079:5d32a699
+mural-tour||Mural Tour|Muralowy objazd|w521774534752102351:5d32a699
+rialto-run||Rialto Run|Tour de Rialto|w3450806930772571095:5d32a699
+beach-blast||Beach Blast|Plażowa Petarda|w5902656830207047447:5d32a699
+port-cruise||Port Cruise|Wokół portu|w2413104552787650522:5d32a699
+the-tunnel||The Tunnel|Tunel|w373054022393986083:5d32a699
+= Gellhorn Raceway
+rallycross-loop||Rallycross Loop|Pętla rallycross|w17840055136248928344:feb8ff99
+basic-loop||Basic Loop|Podstawowa pętla|w17261886506930777255:feb8ff99
+short-loop||Short Loop|Krótka pętla|w7660754032274180637:feb8ff99
+intermediate-loop-ccw||Intermediate Loop CCW|Średnia pętla pod prąd|w18147016645745410066:feb8ff99
+long-loop||Long Loop|Długa pętla|w9957873496586276405:feb8ff99
+short-loop-ccw||Short Loop CCW|Krótka pętla pod prąd|w1055918245373025402:feb8ff99
+long-loop-ccw||Long Loop CCW|Długa pętla pod prąd|w13025858227868371125:feb8ff99
+full-loop-ccw||Full Loop CCW|Pełna pętla pod prąd|w12782810242465819753:feb8ff99
+basic-loop-ccw||Basic Loop CCW|Podstawowa pętla pod prąd|w10369173055453853368:feb8ff99
+intermediate-loop||Intermediate Loop|Średnia pętla|w7835001531331106742:feb8ff99
+full-loop||Full Loop|Pełna pętla|w9575171683640795916:feb8ff99
+= Thrillbilly Mud Club
+trash-dash||Trash Dash|Śmieciowisko|w2039622518256011525:f45d9cda:ff7f818a
+sludge-rush||Sludge Rush|Jazda w brei|w14320664996387376458:f45d9cda
+dirt-slam||Dirt Slam|Błotna batalia|w16784166808144382910:f45d9cda
+muck-scramble||Muck Scramble|Zawody w błocisku|w4811724570658957761:f45d9cda
+hog-hustle||Hog Hustle|Świński tor|w2239388264970363519:f45d9cda
+big-mud||Big Mud|Ciężkie błoto|w10185257648005578806:f45d9cda
+skid-loop||Skid Loop|Błotna pętla|w15059952780815541214:f45d9cda
+figure-8-blitz||Figure 8 Blitz|Szybka ósemka|w17599838790851741887:f45d9cda
+= Animal Crackers
+farm-tour||Farm Tour|Objazd Farmy|w1094681648421568734:3dd1f261
+red-canyon-run||Red Canyon Run|Przez Czerwony Kanion|w17826950485965497026:3dd1f261
+golf-tour||Golf Tour|Objazd Golfowy|w16619870802636057607:3dd1f261
+log-jam||Log Jam|Zator z Kłód|w4803756959253002185:3dd1f261
+wetlands-circuit||Wetlands Circuit|Objazd Mokradła|w14923257305148517583:3dd1f261
+landfill||Landfill|Wysypisko|w8723286411736757189:3dd1f261
+strip-mine||Strip Mine|Kopalniana odkrywka|w6334154882373750684:3dd1f261
+mountainside||Mountainside|Górskie Zbocze|w12844785222174220682:3dd1f261
+= Boone Speedway
+boone-track-1||Boone Speedway: track 1|Tor Boone: trasa 1|w15138881205248943165:688c41e4
+boone-track-2||Boone Speedway: track 2|Tor Boone: trasa 2|w17791781650385063227:688c41e4
+= Ambrosia Raceway
+oval-demolition||Oval Demolition|Owal|w13390334994304345520:0afacab5
+figure-8-demolition||Figure 8 Demolition|Ósemka|w4507775264382761673:0afacab5
+[medals]
+=
+thrillbilly-mud-club-air-time-stunt-run||Air Time Stunt Run: Mud Club|Loty: Thrillbilly|s88b7a27f:1dcf1743:5b5eeffe:4
+thrillbilly-mud-club-drag-trial||Drag Trial: Mud Club|Wyścig równoległy: Thrillbilly|s88b7a27f:90bfb16a:5b5eeffe:4
+thrillbilly-mud-club-hill-climb-trial||Hill Climb Trial: Mud Club|Wspinaczka: Thrillbilly|s88b7a27f:db9cc39d:5b5eeffe:4
+thrillbilly-mud-club-oval-trial||Oval Trial: Mud Club|Tor owalny: Thrillbilly|s88b7a27f:5f1c728d:5b5eeffe:4
+thrillbilly-mud-club-dirt-track-trial||Dirt Track Trial: Mud Club|Tor ziemny: Thrillbilly|s88b7a27f:9caae678:5b5eeffe:4
+thrillbilly-mud-club-swamp-run-trial||Swamp Run Trial: Mud Club|Bagienny rajd: Thrillbilly|s88b7a27f:51fbd5e3:5b5eeffe:4
+ambrosia-raceway-raceway-trial||Raceway Trial: Ambrosia|Wyścig na torze: Ambrosia|s88b7a27f:83bc934e:5b5eeffe:4
+gellhorn-raceway-dragway-trial||Dragway Trial: Gellhorn|Wyścig równoległy: Gellhorn|s88b7a27f:ac802adf:5b5eeffe:4
+gellhorn-raceway-raceway-trial||Raceway Trial: Gellhorn|Wyścig na torze: Gellhorn|s88b7a27f:f1ce4060:5b5eeffe:4
+hamlet-bmx-stunt-run||BMX Stunt Run: Hamlet|Kaskaderka BMX: Hamlet|s88b7a27f:4f1f599e:5b5eeffe:4
+boone-speedway-speedway-trial||Speedway Trial: Boone|Próba żużlowa: Boone|s88b7a27f:751cc590:5b5eeffe:4
+mount-kalaga-cycling-trial||Cycling Trial: Mount Kalaga|Zjazd rowerem: Góra Kalaga|s88b7a27f:e656ded1:5b5eeffe:4
+waning-sands-motocross-stunt-run||Motocross Stunt Run: Waning Sands|Motocross: Waning Sands|s88b7a27f:5d16f293:5b5eeffe:4
+[range]
+= @rodgers
+saloon-beginner||Saloon: Beginner|Saloon: początkujący|s88b7a27f:51af2b7e:ab5f3da1:4
+saloon-intermediate||Saloon: Intermediate|Saloon: średni|s88b7a27f:f2be5437:ab5f3da1:4
+saloon-advanced||Saloon: Advanced|Saloon: zaawansowany|s88b7a27f:0b71a8a7:ab5f3da1:4
+saloon-master||Saloon: Master|Saloon: mistrz|s88b7a27f:f21da8b2:ab5f3da1:4
+copsandrobbers-beginner||Cops & Robbers: Beginner|Policjanci i złodzieje: początkujący|s88b7a27f:51af2b7e:4f07285c:4
+copsandrobbers-intermediate||Cops & Robbers: Intermediate|Policjanci i złodzieje: średni|s88b7a27f:f2be5437:4f07285c:4
+copsandrobbers-advanced||Cops & Robbers: Advanced|Policjanci i złodzieje: zaawansowany|s88b7a27f:0b71a8a7:4f07285c:4
+copsandrobbers-master||Cops & Robbers: Master|Policjanci i złodzieje: mistrz|s88b7a27f:f21da8b2:4f07285c:4
+hunting-beginner||Hunting: Beginner|Polowanie: początkujący|s88b7a27f:51af2b7e:39c71eea:4
+hunting-intermediate||Hunting: Intermediate|Polowanie: średni|s88b7a27f:f2be5437:39c71eea:4
+hunting-advanced||Hunting: Advanced|Polowanie: zaawansowany|s88b7a27f:0b71a8a7:39c71eea:4
+hunting-master||Hunting: Master|Polowanie: mistrz|s88b7a27f:f21da8b2:39c71eea:4
+alien-beginner||Alien: Beginner|Kosmici: początkujący|s88b7a27f:51af2b7e:646a68fc:4
+alien-intermediate||Alien: Intermediate|Kosmici: średni|s88b7a27f:f2be5437:646a68fc:4
+alien-advanced||Alien: Advanced|Kosmici: zaawansowany|s88b7a27f:0b71a8a7:646a68fc:4
+alien-master||Alien: Master|Kosmici: mistrz|s88b7a27f:f21da8b2:646a68fc:4
+market-beginner||Market: Beginner|Targ: początkujący|s88b7a27f:51af2b7e:c74f6967:4
+market-intermediate||Market: Intermediate|Targ: średni|s88b7a27f:f2be5437:c74f6967:4
+market-advanced||Market: Advanced|Targ: zaawansowany|s88b7a27f:0b71a8a7:c74f6967:4
+market-master||Market: Master|Targ: mistrz|s88b7a27f:f21da8b2:c74f6967:4
+undead-beginner||Zombie: Beginner|Zombie: początkujący|s88b7a27f:51af2b7e:8e14fb43:4
+undead-intermediate||Zombie: Intermediate|Zombie: średni|s88b7a27f:f2be5437:8e14fb43:4
+undead-advanced||Zombie: Advanced|Zombie: zaawansowany|s88b7a27f:0b71a8a7:8e14fb43:4
+undead-master||Zombie: Master|Zombie: mistrz|s88b7a27f:f21da8b2:8e14fb43:4
+= @griffin
+3point-beginner||3-Point: Beginner|Trzy pozycje: początkujący|s88b7a27f:51af2b7e:2da06564:4
+3point-intermediate||3-Point: Intermediate|Trzy pozycje: średni|s88b7a27f:f2be5437:2da06564:4
+3point-advanced||3-Point: Advanced|Trzy pozycje: zaawansowany|s88b7a27f:0b71a8a7:2da06564:4
+hook-beginner||Hook: Beginner|Haczyk: początkujący|s88b7a27f:51af2b7e:00167f88:4
+hook-intermediate||Hook: Intermediate|Haczyk: średni|s88b7a27f:f2be5437:00167f88:4
+hook-advanced||Hook: Advanced|Haczyk: zaawansowany|s88b7a27f:0b71a8a7:00167f88:4
+loop-beginner||Loop: Beginner|Oczko: początkujący|s88b7a27f:51af2b7e:e93f1518:4
+loop-intermediate||Loop: Intermediate|Oczko: średni|s88b7a27f:f2be5437:e93f1518:4
+loop-advanced||Loop: Advanced|Oczko: zaawansowany|s88b7a27f:0b71a8a7:e93f1518:4
+compound-intermediate||Compound: Intermediate|Siedziba: średni|s88b7a27f:f2be5437:9d80e001:4
+compound-advanced||Compound: Advanced|Siedziba: zaawansowany|s88b7a27f:0b71a8a7:9d80e001:4
+compound-master||Compound: Master|Siedziba: mistrz|s88b7a27f:f21da8b2:9d80e001:4
+maze-intermediate||Maze: Intermediate|Labirynt: średni|s88b7a27f:f2be5437:d7e7a910:4
+maze-advanced||Maze: Advanced|Labirynt: zaawansowany|s88b7a27f:0b71a8a7:d7e7a910:4
+maze-master||Maze: Master|Labirynt: mistrz|s88b7a27f:f21da8b2:d7e7a910:4
+villa-intermediate||Villa: Intermediate|Willa: średni|s88b7a27f:f2be5437:29e41e4c:4
+villa-advanced||Villa: Advanced|Willa: zaawansowany|s88b7a27f:0b71a8a7:29e41e4c:4
+villa-master||Villa: Master|Willa: mistrz|s88b7a27f:f21da8b2:29e41e4c:4
+[arcade]
+=
+bang-for-your-buck||Bang For Your Buck||sd7a1767d:00000000:898af4d3:1
+survivor||Survivor||sd7a1767d:00000000:c8a2cac4:1
+tenebrae||Tenebrae||sd7a1767d:00000000:8186e29e:1
+time-jackers-rewind||Time Jackers Rewind||sd7a1767d:00000000:7143df04:1
+[pool]
+=
+jacobs-tavern||Jacob's Tavern|Karczma Jacoba|s68ea5b9f:02ee1e5a:5b5eeffe:1
+rusty-anchor||Rusty Anchor||s68ea5b9f:0e97d8b9:5b5eeffe:1
+delights||Delights||s68ea5b9f:b7b737ec:5b5eeffe:1
+kowaachobee||Kowaachobee||s68ea5b9f:d1fa6148:5b5eeffe:1
+skeeters-bar||Skeeter's Bar|Bar Skeeter's|s68ea5b9f:c2f6715e:5b5eeffe:1
+the-thirsty-wolf||The Thirsty Wolf|Thirsty Wolf|s68ea5b9f:ebaf2acb:5b5eeffe:1
+zoticos||Zotico's||s68ea5b9f:2219eac0:5b5eeffe:1
+[drones]
+=
+draperisland-a||Draper Island: route A|Wyspa Draper: trasa A|s9164bfef:1f0298ab:085bcaec:2
+draperisland-b||Draper Island: route B|Wyspa Draper: trasa B|s9164bfef:89ecee7e:085bcaec:2
+draperisland-c||Draper Island: route C|Wyspa Draper: trasa C|s9164bfef:739ec1e2:085bcaec:2
+watsonbay-a||Watson Bay: route A|Watson Bay: trasa A|s9164bfef:1f0298ab:787e4c22:2
+watsonbay-b||Watson Bay: route B|Watson Bay: trasa B|s9164bfef:89ecee7e:787e4c22:2
+watsonbay-c||Watson Bay: route C|Watson Bay: trasa C|s9164bfef:739ec1e2:787e4c22:2
+vicebeach-a||Vice Beach: route A|Vice Beach: trasa A|s9164bfef:1f0298ab:db188b8a:2
+vicebeach-b||Vice Beach: route B|Vice Beach: trasa B|s9164bfef:89ecee7e:db188b8a:2
+vicebeach-c||Vice Beach: route C|Vice Beach: trasa C|s9164bfef:739ec1e2:db188b8a:2
+capri-a||Capri: route A|Capri: trasa A|s9164bfef:1f0298ab:deb3e8b0:2
+capri-b||Capri: route B|Capri: trasa B|s9164bfef:89ecee7e:deb3e8b0:2
+capri-c||Capri: route C|Capri: trasa C|s9164bfef:739ec1e2:deb3e8b0:2
+ambrosia-a||Ambrosia: route A|Ambrosia: trasa A|s9164bfef:1f0298ab:3cd82f9f:2
+ambrosia-b||Ambrosia: route B|Ambrosia: trasa B|s9164bfef:89ecee7e:3cd82f9f:2
+ambrosia-c||Ambrosia: route C|Ambrosia: trasa C|s9164bfef:739ec1e2:3cd82f9f:2
+downtown-a||Downtown: route A|Centrum: trasa A|s9164bfef:1f0298ab:1fc6d6c0:2
+downtown-b||Downtown: route B|Centrum: trasa B|s9164bfef:89ecee7e:1fc6d6c0:2
+downtown-c||Downtown: route C|Centrum: trasa C|s9164bfef:739ec1e2:1fc6d6c0:2
+balsero-a||Balsero: route A|Balsero: trasa A|s9164bfef:1f0298ab:51c2e05b:2
+balsero-b||Balsero: route B|Balsero: trasa B|s9164bfef:89ecee7e:51c2e05b:2
+balsero-c||Balsero: route C|Balsero: trasa C|s9164bfef:739ec1e2:51c2e05b:2
+waningsands-a||Waning Sands: route A|Waning Sands: trasa A|s9164bfef:1f0298ab:928f6272:2
+waningsands-b||Waning Sands: route B|Waning Sands: trasa B|s9164bfef:89ecee7e:928f6272:2
+waningsands-c||Waning Sands: route C|Waning Sands: trasa C|s9164bfef:739ec1e2:928f6272:2
+moreausawmill-a||Moreau: route A|Moreau: trasa A|s9164bfef:1f0298ab:7ac3c89b:2
+moreausawmill-b||Moreau: route B|Moreau: trasa B|s9164bfef:89ecee7e:7ac3c89b:2
+moreausawmill-c||Moreau: route C|Moreau: trasa C|s9164bfef:739ec1e2:7ac3c89b:2
+millport-a||Millport: route A|Millport: trasa A|s9164bfef:1f0298ab:174fba75:2
+millport-b||Millport: route B|Millport: trasa B|s9164bfef:89ecee7e:174fba75:2
+millport-c||Millport: route C|Millport: trasa C|s9164bfef:739ec1e2:174fba75:2
+buckskinswamp-a||Buckskin Swamp: route A|Bagna Buckskin: trasa A|s9164bfef:1f0298ab:b9685140:2
+buckskinswamp-b||Buckskin Swamp: route B|Bagna Buckskin: trasa B|s9164bfef:89ecee7e:b9685140:2
+buckskinswamp-c||Buckskin Swamp: route C|Bagna Buckskin: trasa C|s9164bfef:739ec1e2:b9685140:2
+portgellhorn-a||Port Gellhorn: route A|Port Gellhorn: trasa A|s9164bfef:1f0298ab:6f6a1339:2
+portgellhorn-b||Port Gellhorn: route B|Port Gellhorn: trasa B|s9164bfef:89ecee7e:6f6a1339:2
+portgellhorn-c||Port Gellhorn: route C|Port Gellhorn: trasa C|s9164bfef:739ec1e2:6f6a1339:2
+daltonisland-a||Dalton Island: route A|Wyspa Dalton: trasa A|s9164bfef:1f0298ab:bacbf749:2
+daltonisland-b||Dalton Island: route B|Wyspa Dalton: trasa B|s9164bfef:89ecee7e:bacbf749:2
+daltonisland-c||Dalton Island: route C|Wyspa Dalton: trasa C|s9164bfef:739ec1e2:bacbf749:2
+hamlet-a||Hamlet: route A|Hamlet: trasa A|s9164bfef:1f0298ab:46fd1bd8:2
+hamlet-b||Hamlet: route B|Hamlet: trasa B|s9164bfef:89ecee7e:46fd1bd8:2
+hamlet-c||Hamlet: route C|Hamlet: trasa C|s9164bfef:739ec1e2:46fd1bd8:2
+[challenges]
+= @c_combat
+speed-kills||Speed Kills: 3 enemies in 30 s|Szybka śmierć: 3 wrogów w 30 s|h624b005d
+melee-combat||Melee Combat: 5 enemies in a row, melee only|Walka wręcz: 5 wrogów z rzędu bronią białą|h726a4cf5
+explosive-combat||Explosive Combat: 3 enemies with one explosive|Wybuchowa walka: 3 wrogów jednym ładunkiem|h5f886578
+headshots||Headshots: 4 in one use of focus|Strzały w głowę: 4 w jednym skupieniu|ha6abcdba
+drive-bys||Drive-Bys: 5 kills in 1 min|Strzelanie z auta: 5 zabitych w 1 min|hb929673a
+stealth-sniping||Stealth Sniping: 7 unaware enemies|Cichy snajper: 7 nieświadomych wrogów|h43854504
+incendiary||Incendiary: 5 enemies on fire in 15 s|Podpalacz: 5 wrogów ogniem w 15 s|hb2e700a1
+revolver-headshots||Revolver Headshots: 6 headshots, no reload|Rewolwerowiec: 6 w głowę bez przeładowania|hf8dcbde9
+long-range-sniping||Long-Range Sniping: 3 from 91.5 m in 10 s|Daleki strzał: 3 z 91,5 m w 10 s|hb64b6fce
+high-explosive||High Explosive: 8 enemies in 20 s, unhurt|Wielki wybuch: 8 wrogów w 20 s bez obrażeń|h64931d58
+= @c_criminal
+mugging||Mugging: rob 5 pedestrians|Kieszonkowiec: okradnij 5 przechodniów|h9cc2329b
+stick-ups||Stick Ups: 3 stores in a day|Napady: 3 sklepy w jeden dzień|h341ae274
+carjacking||Carjacking: 3 to a Pay 'n' Spray in a day|Kradzież aut: 3 do Pay 'n' Spray w jeden dzień|hf3b67054
+mugging-spree||Mugging Spree: $500 from pedestrians in a day|Seria kradzieży: 500 $ od przechodniów w dzień|h0066eb23
+cop-car-theft||Cop Car Theft: 5 min wanted in one|Kradziony radiowóz: 5 min pościgu w radiowozie|h80d469b2
+cop-weapon-theft||Cop Weapon Theft: from 5 trunks|Broń z radiowozu: z 5 bagażników|h0a14d084
+stick-up-spree||Stick Up Spree: 2 stores in each county in 20 min|Seria napadów: 2 sklepy w każdym hrabstwie w 20 min|h91cbb130
+cop-tow||Cop Tow: 1 mile with a cop inside|Holowanie glin: 1,6 km z policjantem w środku|h87336139
+carjacking-spree||Carjacking Spree: 10 makes resprayed in 30 min|Seria aut: 10 marek przemalowanych w 30 min|h1ff400b2
+carjacking-pro||Carjacking Pro: $100,000 of cars sold in a day|Złodziej zawodowiec: auta za 100 000 $ w jeden dzień|h78548c10
+= @c_exploration
+waink-locations||WAiNK Locations: scan any 4|Miejsca WAiNK: zeskanuj dowolne 4|h8244cf1e
+skyscrapers||Skyscrapers: top of the 5 tallest|Wieżowce: szczyty 5 najwyższych|h51084c2d
+collectible-cards||Collectible Cards: 3 in each county|Karty kolekcjonerskie: 3 w każdym hrabstwie|h8de0c3a5
+encyclopedia||Encyclopedia: 100 animals, vehicles, weapons|Encyklopedia: 100 zwierząt, pojazdów i broni|h0147271e
+underwater-discoveries||Underwater Discoveries: any 25|Podwodne odkrycia: dowolne 25|he64060c8
+rail-tour||Rail Tour: 1 mile by train in each county|Podróż koleją: 1,6 km pociągiem w każdym hrabstwie|hb16dd145
+underwater-treasures||Underwater Treasures: find 85|Podwodne skarby: znajdź 85|h8def09a8
+black-hole-wrecks||Black Hole Wrecks: all 11|Wraki w czarnych dziurach: wszystkie 11|h50c27cf9
+road-trip||Road Trip: every town in a day, in one vehicle|Wycieczka: każde miasto w jeden dzień jednym autem|hc9a86291
+helipad-flyovers||Helipad Flyovers: all 41 in 10 min|Przeloty nad lądowiskami: wszystkie 41 w 10 min|h9c598532
+= @c_fitness
+gym-member||Gym Member: join any gym|Członek siłowni: zapisz się do dowolnej|hd5dae49d
+foot-travel||Foot Travel: 5 miles in a day|Pieszo: 8 km w jeden dzień|h59608f0f
+pro-cyclist||Pro Cyclist: 15 miles in a day|Kolarz: 24 km w jeden dzień|he81c5dc9
+pro-swimmer||Pro Swimmer: 3 miles in a day|Pływak: 4,9 km w jeden dzień|h6083a6d9
+balanced-workout||Balanced Workout: each kind of equipment in a day|Pełny trening: każdy sprzęt w jeden dzień|h070eb8fb
+strength-regime||Strength Regime: level 4 for both, 5 days|Siła: poziom 4 u obojga przez 5 dni|hd23b086d
+cardio-regime||Cardio Regime: level 4 for both, 5 days|Kondycja: poziom 4 u obojga przez 5 dni|h9bdb2031
+waning-sands-run||Waning Sands Run: from The Tip in 13 min|Bieg do Waning Sands: z The Tip w 13 min|h7ff7fb02
+tequesta-swim||Tequesta Swim: Retreat to Starfish Island in 15 min|Tequesta wpław: z Retreat na Starfish Island w 15 min|ha793efe7
+southwind-cycle||Southwind Cycle: from Grayson in 22 min|Rowerem do Southwind: z Grayson w 22 min|hfa52daca
+= @c_shopping
+vehicle-modder||Vehicle Modder: 5 modifications|Tuner: 5 modyfikacji|hc58c59c7
+grocery-shopper||Grocery Shopper: $250 in a day|Zakupy spożywcze: 250 $ w jeden dzień|h941836cd
+well-armed||Well Armed: 3 sidearms, 3 longarms|Dobrze uzbrojeni: 3 krótkie i 3 długie bronie|h393bf588
+well-groomed||Well Groomed: $1,000 on hair|Zadbani: 1000 $ u fryzjera|h550fb604
+stylishly-armed||Stylishly Armed: cosmetics for 5 + 5 guns|Broń ze stylem: ozdoby do 5 + 5 broni|h3bdf17a0
+well-dressed||Well Dressed: $5,000 on clothing|Dobrze ubrani: 5000 $ na ubrania|h170d6062
+custom-ride||Custom Ride: $20,000 in one mod shop visit|Auto na miarę: 20 000 $ na jednej wizycie|h7a352a80
+heavily-armed||Heavily Armed: $50,000 at Ammu-Nation|Uzbrojeni po zęby: 50 000 $ w Ammu-Nation|h74a66fa1
+serious-modder||Serious Modder: $125,000 at mod shops|Zawodowy tuner: 125 000 $ w warsztatach|h2903af4e
+nest-egg||Nest Egg: $1,500,000 in BuckMe|Oszczędności: 1 500 000 $ w BuckMe|hdc60d2e9
+= @c_sports
+basketball-rookie||Basketball Rookie: 3 hoops in a day|Koszykarz: 3 kosze w jeden dzień|ha3649639
+golf-rookie||Golf Rookie: 18 holes at 3 under par in 30 min|Golfista: 18 dołków 3 poniżej par w 30 min|h1e06cdf5
+basketball-streak||Basketball Streak: 10 in a row in 2 min|Seria koszy: 10 z rzędu w 2 min|h2364960b
+pool-streak||Pool Streak: 3 places in a day|Seria w bilard: 3 miejsca w jeden dzień|hc553eeb4
+basketball-tour||Basketball Tour: a hoop in every county|Koszykarska trasa: kosz w każdym hrabstwie|h9f75f7b8
+golf-pro||Golf Pro: both courses at par in a day|Golfista zawodowiec: oba pola w par w jeden dzień|h839ce7f5
+triple-bank||Triple Bank: 3 rails before potting|Trzy bandy: 3 bandy przed wbiciem|hbb624e8f
+basketball-pro||Basketball Pro: all 100 hoops|Koszykarz zawodowiec: wszystkie 100 koszy|hd63524c0
+8-ball-break||8-Ball Break: sink the 8-ball on the break|Ósemka z rozbicia: wbij ósemkę z rozbicia|h2bc7eeb2
+double-hole-in-one||Double Hole In One: twice in a row in one game|Dwa razy za jednym: dwa razy z rzędu w jednej grze|h0075d078
+= @c_survival
+alligator-kills||Alligator Kills: kill 3 wild ones|Aligatory: zabij 3 dzikie|h2621d002
+big-fish||Big Fish: 20 pounds or more|Gruba ryba: co najmniej 9 kg|h42a0430b
+marksman||Marksman: a medal at both ranges in a day|Strzelec: medal na obu strzelnicach w dzień|hdb113ef9
+catch-of-the-day||Catch of the Day: 3 fish with each lure in a day|Połów dnia: 3 ryby na każdą przynętę w dzień|h52484a84
+zoologist||Zoologist: study 20 species|Zoolog: zbadaj 20 gatunków|h1862fa69
+angler||Angler: 4 species in 6 min|Wędkarz: 4 gatunki w 6 min|h54ba88c9
+pro-marksman||Pro Marksman: 3 Master golds in a row|Strzelec zawodowiec: 3 złota z rzędu na poziomie Mistrz|h0588acf9
+hunting-spree||Hunting Spree: boar, rattlesnake, panther in 15 min|Seria łowów: dzik, grzechotnik i pantera w 15 min|h1d8a2302
+pro-angler||Pro Angler: every species of fish|Wędkarz zawodowiec: każdy gatunek ryb|h5559283c
+legendary-hunter||Legendary Hunter: all 8 unique animals|Legendarny łowca: wszystkie 8 unikalnych zwierząt|h64f04359
+= @c_vehicle
+vehicle-discovery||Vehicle Discovery: examine 6|Odkrywanie pojazdów: obejrzyj 6|h450d7231
+wheelie||Wheelie: 0.25 miles|Jazda na kole: 0,4 km|h7c793100
+winning-streak||Winning Streak: muscle, sports and supercar|Seria zwycięstw: muscle car, sportowe i supersamochód|h9ca97a70
+throttled||Throttled: over 100 mph for 2 miles|Gaz do dechy: ponad 161 km/h przez 3,2 km|h93abfedb
+drawbridge-jump||Drawbridge Jump: 100 feet, 3 times|Skok przez most: 31 m, 3 razy|h7229b536
+top-speed||Top Speed: 175 mph|Prędkość maksymalna: 282 km/h|h3421d80f
+train-landing||Train Landing: a plane on a moving train|Lądowanie na pociągu: samolotem na jadący pociąg|hc923cbcc
+oceanarium-jump||Oceanarium Jump: parachute into a tank|Skok do oceanarium: ze spadochronem do basenu|h572fd17e
+rally-winner||Rally Winner: 3 tracks in a day|Zwycięzca rajdów: 3 tory w jeden dzień|h4f076ffa
+train-jump||Train Jump: motorcycle, twice in 20 min|Skok na pociąg: motocyklem, 2 razy w 20 min|h02cabaef
+[decks]
+=
+adrenals-and-venison||Adrenals and Venison|Nadnercza i dziczyzna|mf2045e41
+hog-scent-glands||Hog Scent Glands|Gruczoły dokrewne świni|m95463fc5
+cane-toad-venom-glands||Cane Toad Venom Glands|Gruczoły jadowe ropuchy olbrzymiej|md5dace3b
+rattlesnake-venom-and-armadillo-shell||Rattlesnake Venom and Armadillo Shell|Jad grzechotnika i skorupa pancernika|m5a4f945e
+black-fur-and-predator-glands||Black Fur and Predator Glands|Czarne futro i gruczoły drapieżnika|m88ad3c46
+crocodile-meat-and-cottonmouth-glands||Crocodile Meat and Cottonmouth Glands|Mięso krokodyla i gruczoły mokasyna błotnego|m58ccf915
+white-fur-and-feathers||White Fur and Feathers|Białe futro i pióra|m02905077
+boar-meat-and-bear-meat||Boar Meat and Bear Meat|Mięso dzika i mięso niedźwiedzia|mc7f145b7
+turtle-shells-and-iguana-genes||Turtle Shells and Iguana Genes|Skorupy żółwia i geny iguany|m9549652c
+musk-glands-and-alligator-skin||Musk Glands and Alligator Skin|Gruczoły piżmowe i skóra aligatora|m33ff3889
+iguana-glands-and-turtle-meat||Iguana Glands and Turtle Meat|Gruczoły iguany i mięso żółwia|me144e151
+rare-skins-and-rarer-glands||Rare Skins and Rarer Glands|Rzadkie skóry i rzadsze gruczoły|maeb2b8db
+snapmatic-panther||Snapmatic Panther|Pantera ze Snapmatica|mffba60d2
+snapmatic-coyote||Snapmatic Coyote|Kojot ze Snapmatica|m15648c26
+snapmatic-white-fox||Snapmatic White Fox|Biały lis ze Snapmatica|m241e2999
+[vaults]
+=
+fleeca-downtown-large||Fleeca - Downtown||vf11a988d
+fleeca-ocean-beach-large||Fleeca - Ocean Beach||v6f955edd
+fleeca-tequesta-small||Fleeca - Tequesta||v22c7ce5a
+fleeca-vcia-large||Fleeca - VCIA||vb23735cd
+lombank-downtown-large||Lombank - Downtown||vc55cca6c
+lombank-ocean-beach-1-large||Lombank - Ocean Beach (1)||v4e0ef11d
+lombank-ocean-beach-2-large||Lombank - Ocean Beach (2)||ve9f95df9
+shorefront-ocean-beach-large||ShoreFront - Ocean Beach||v03aa7058
+[standout]
+=
+1776-phantom||1776 Phantom|Phantom 1776|f255b1ccd
+acid-youga||Acid Youga|Youga Kwas|fdce8433f
+ahol-blista||Ahol Blista|Blista Ahola|fa703f269
+allegiance-dorado||Allegiance Dorado|Dorado Przysięga|f037446ba
+alpha-bison||Alpha Bison|Bison Alfa|fd0a2e0e5
+ambergris-torlan||Ambergris Torlan|Ambrowy Torlan|f568917c0
+anarchist-dominator||Anarchist Dominator|Anarchistyczny Dominator|fb28a4ecb
+andrew-nodes-thrax||Andrew Node's Thrax|Thrax Andrew Node'a|f2ae05daa
+apocalypse-stallion||Apocalypse Stallion|Apokaliptyczny Stallion|f2a62bcd3
+applesauce-bobcat||Applesauce Bobcat|Jabłkowy Bobcat|fec0dafbb
+atlantic-volatus||Atlantic Volatus|Atlantycki Volatus|f770c2153
+audacity-sanchez||AudaCity Sanchez|Sanchez AudaCity|f4c7a1b5c
+audacity-sandking||AudaCity Sandking|Sandking AudaCity|f711b5b31
+avalanche-supervolito||Avalanche Supervolito|Lawinowy SuperVolito|f045e00fa
+axanthic-transgressor||Axanthic Transgressor|Transgressor Axanthic|f0e5cef56
+azalea-street-blazer||Azalea Street Blazer|Azaliowy Street Blazer|f8c15816f
+bareback-cypher||Bareback Cypher|Cypher Topless|f3f707695
+battler-picador||Battler Picador|Bojowy Picador|fd4e77e1f
+beach-candy-bobcat||Beach Candy Bobcat|Plażowy Bobcat|f9f0fc47c
+beast-chino||Beast Chino|Chino Bestia|feeb29300
+beer-buggy-bandito||Beer Buggy Bandito|Piwny Buggy Bandito|f10c74479
+beer-monster-marshall||Beer Monster Marshall|Marshall Piwny Potwór|f421c7c91
+beer-nuts-yosemite||Beer Nuts Yosemite|Jajcarski Yosemite|f36e73a73
+berserker-sanchez||Berserker Sanchez|Sanchez Berserker|f1e6617ad
+big-cat-furia||Big Cat Furia|Kocia Furia|f537ee853
+big-game-airboat||Big Game Airboat|Łowiecka Łódź Śmigłowa|f21de78c4
+big-shot-baller-std||Big Shot Baller-STD|Kozacki Baller-STD|f0e48c701
+black-dragon-mallard||Black Dragon Mallard|Mallard Black Dragon|f10ae2625
+black-dragon-maverick||Black Dragon Maverick|Maverick Black Dragon|f5ba71c65
+black-moth-kamacho||Black Moth Kamacho|Kamacho Czarna Ćma|f13bbf564
+black-widow-emerus||Black Widow Emerus|Emerus Czarna Wdowa|f632f5612
+blazin-phoenix||Blazin' Phoenix|Płonący Phoenix|f2ef0fa20
+blazing-mallard||Blazing Mallard|Płonący Mallard|f7b889598
+blood-fever-sovereign||Blood Fever Sovereign|Sovereign Krwawa Gorączka|fb8530947
+blood-moon-bandito||Blood Moon Bandito|Bandito Krwawy Księżyc|fe1ff54ec
+bloodbath-phoenix||Bloodbath Phoenix|Krwawy Phoenix|f4c1ed648
+bloodless-jugular||Bloodless Jugular|Bezkrwawy Jugular|f8300a562
+blue-drake-penumbra||Blue Drake Penumbra|Penumbra Niebieski Smok|fa1613b42
+blue-silk-walton||Blue Silk Walton|Walton Niebieski Jedwab|fc5c83d4d
+bogskimmer-sea-sparrow||Bogskimmer Sea Sparrow|Sea Sparrow Bagnolot|f45cac0f8
+booty-bang-cavalcade||Booty Bang Cavalcade|Cavalcade Booty Bang|fcb3a9fd8
+booty-bang-nimbus||Booty Bang Nimbus|Nimbus Booty Bang|fe4a8586c
+booty-fcr-1000||Booty FCR 1000|Kosztowny FCR 1000|f018cb956
+born-free-deviant||Born Free Deviant|Niepodległy Deviant|f1655a778
+bourbon-windsor||Bourbon Windsor|Windsor Bourbon|fa3c0b63c
+brets-rebel||Bret's Rebel|Rebel Breta|f0f51f064
+brimstone-golfer||Brimstone Golfer|Piekielny Golfer|f534c361a
+broken-oak-bobcat||Broken Oak Bobcat|Bobcat Broken Oak|f4ebcb975
+bubblegum-growler||Bubblegum Growler|Growler Guma Balonowa|f2f6c8b92
+bugstars-burrito||Bugstars Burrito|Burrito Bugstars|f7eeb6ce1
+bullion-gauntlet||Bullion Gauntlet|Złotawy Gauntlet|fe95c6021
+burning-cypher||Burning Cypher|Płonący Cypher|f9129d639
+burnished-alvino||Burnished Alvino|Polerowane Alvino|f4c11961c
+busted-cheater-rebel||Busted Cheater Rebel|Rebel niewiernego partnera|f3a637067
+buttermilk-comet-retro||Buttermilk Comet Retro|Śmietankowy Comet Retro|f56cefbb3
+caliente-picador||Caliente Picador|Picador Caliente|f9daf7626
+camo-caddy||Camo Caddy|Zakamuflowany wózek|f6d2f22dc
+candyman-scorcher||Candyman Scorcher|Cukierkowy Scorcher|fca7bc3d0
+celebration-caddy||Celebration Caddy|Uroczysty wózek|f3f82b740
+cellerica-caddy||Cellerica Caddy|Wózek Celleriki|fd7c5bf8c
+cellerica-shamal||Cellerica Shamal|Shamal Celleriki|f46f03f68
+cereza-manana||Cereza Manana||f79d10781
+chameleon-elegy||Chameleon Elegy|Elegy Kameleon|fbf432176
+charred-toros||Charred Toros|Przypalony Toros|f6229af54
+cheetah-1010||Cheetah 1010||f35b11e27
+cherry-bomb-chino||Cherry Bomb Chino|Chino Petarda|fa2af9359
+cherry-popper-boxville||Cherry Popper Boxville|Boxville Cherry Popper|fa6678999
+cheshire-rebel||Cheshire Rebel||f8a5430cf
+chrome-street-blazer||Chrome Street Blazer|Chromowany Street Blazer|f7b053f0a
+circles-of-hell-youga||Circles of Hell Youga|Youga Circles of Hell|fa83da106
+citrus-ganado||Citrus Ganado|Cytrusowe Ganado|ff13a3748
+class-act-comet||Class Act Comet|Stylowy Comet|f5cc52481
+cold-case-l35p||Cold Case L35P|L35P Zamknięta Sprawa|f5146cde3
+copperheads-gauntlet||Copperheads Gauntlet|Gauntlet Copperheadsów|f1b5129ee
+cotton-candy-devanity||Cotton Candy Devanity|Cukrowe Devanity|f9fbb8d0f
+cousin-carlos-akane||Cousin Carlo's Akane|Akane pizzerii U kuzyna Carlo|fc67f51f8
+cuban-hermes||Cuban Hermes|Kubański Hermes|f006160b4
+cultist-nightblade||Cultist Nightblade|Sekciarski Nightblade|f46d98aa4
+cultivator-sandking||Cultivator Sandking|Sandking Kultywator|f2c01994c
+dantes-vitello||Dante's Vitello|Vitello Dantego|f9d2d2556
+darkling-dominator||Darkling Dominator|Mrocznolśniący Dominator|ff55db7a2
+devils-rope-gauntlet||Devil's Rope Gauntlet|Gauntlet Diabelski Sznur|f9ba7d70c
+diamond-jubilee||Diamond Jubilee|Diamentowy Jubilee|f837e43b6
+dirt-rocket-zombie-bobber||Dirt Rocket Zombie Bobber|Zombie Bobber Kurzowa Rakieta|f8f842006
+diy-chavos||DIY Chavos|Chavos DIY|feb5090fa
+dogfight-fcr||Dogfight FCR|Pojedynkowy FCR|f7ec36336
+dolce-vita-rsx||Dolce Vita RSX|RSX Dolce Vita|f094d3020
+donk-boomazoom||Donk Boomazoom|Boomazoom Donk|f9bf8f077
+donk-caddy||Donk Caddy|Wózek Donk|f16238411
+donk-verus||Donk Verus||fc83e9fc3
+dot-matrix-dibnah||Dot Matrix Dibnah|Kropkowany Dibnah|fd8fb92df
+double-t||Double T|Double-T Gnieciony Aksamit|f61b99994
+dr-sheehans-airboat||Dr Sheehan's Airboat|Łódź śmigłowa Dr Sheehan|f3f2a0cf3
+dragon-gate-furia||Dragon Gate Furia|Furia Smocza Brama|f7f7dc726
+dragonfly-volatus||Dragonfly Volatus|Volatus Ważka|feb73d48f
+drifter-elegy||Drifter Elegy|Driftujące Elegy|fc1642d0e
+driveshaft-banshee||DriveShaft Banshee|Banshee z DriveShafta|ffef736ed
+driveshaft-devanity||DriveShaft Devanity|Devanity z DriveShafta|f70df9e28
+driveshaft-gauntlet||DriveShaft Gauntlet|Gauntlet z DriveShafta|ffaba755b
+driveshaft-hustler||DriveShaft Hustler|Hustler z DriveShafta|f298d53dc
+driveshaft-journey||DriveShaft Journey|Journey z DriveShafta|f312775e1
+driveshaft-marshall||DriveShaft Marshall|Marshall z DriveShafta|f6f1efbd7
+driveshaft-sovereign||DriveShaft Sovereign|Sovereign z DriveShafta|f2f046a07
+driveshaft-youga||DriveShaft Youga|Youga z DriveShafta|f8749544a
+dwnplys-schutzen||DWNPLY's Schutzen|Schutzen DWNPLYA|f0dcae5d1
+elven-queen-youga||Elven Queen Youga|Youga Elficka Królowa|fb5fbda3e
+emancipator-stallion||Emancipator Stallion|Stallion Emancypator|f3bc3e9f7
+emerald-zombie-bobber||Emerald Zombie Bobber|Szmaragdowy Zombie Bobber|ffd08fdf5
+emilios-lectro||Emilio's Lectro|Lectro Emilio|f6e42f79b
+endurance-mamba-gt||Endurance Mamba GT|Długodystansowa Mamba GT|fa6dcc57b
+enforcer-coquette||Enforcer Coquette|Coquette Egzekutorka|f230ecc8d
+erotic-journey||Erotic Journey|Erotyczny Journey|f38db3490
+fatstaks-dubsta||Fatstaks Dubsta|Dubsta Fatstaks|f9789190a
+final-chapter-avarus||Final Chapter Avarus|Avarus Ostatniego Oddziału|f483cd1d0
+finns-reclaimer||Finns Reclaimer|Reclaimer Finna|fae2f6d34
+firebug-dominator||Firebug Dominator|Ogniowy Dominator|fc36803f9
+flamingo-bobcat||Flamingo Bobcat|Bobcat Flaming|fc4513279
+flipside-enduro||Flipside Enduro|Enduro Flipside|f0bd5f6b7
+flower-child-woodland||Flower Child Woodland|Hipisowski Woodland|ff8b13f4b
+flower-powered-rancher||Flower Powered Rancher|Kwiatowy Rancher|fa80211b2
+freddies-dubsta||Freddie's Dubsta|Dubsta Freddiego|f0ddac988
+fruit-outlet-walton||Fruit Outlet Walton|Owocowy Walton|fa01e3b91
+gator-shack-bison||Gator Shack Bison|Bison Gator Shack|fd693412e
+gentrifier-comet||Gentrifier Comet|Comet Gentryfikatora|f1fb5686c
+getaway-grouse||Getaway Grouse|Ucieczkowy Grouse|ff3939953
+ghost-cruiser||Ghost Cruiser|Duchowy Cruiser|fe1a4f886
+ghosts-exposed-parkland||Ghosts Exposed Parkland|Parkland Ghosts Exposed|fb275fd85
+gilded-dubsta||Gilded Dubsta|Pozłacana Dubsta|f80255e69
+gilf-windsor||GILF Windsor|Windsor GILF|fb7c942f8
+glacier-erode||Glacier Erode|Lodowy Erode|fcd3a5d4b
+glamor-caddy||Glamor Caddy|Elegancki wózek|f735ec08d
+glitterbomb-apoc||Glitterbomb APOC|Brokatowy APOC|ffd0d78a2
+gold-rope-infernus||Gold Rope Infernus|Infernus Złoty Sznur|f969dfe31
+gold-rush-tempesta||Gold Rush Tempesta|Tempesta Gorączka Złota|f55d2367e
+gold-scarab-windsor||Gold Scarab Windsor|Windsor Złoty Skarabeusz|fa8afbecf
+gradys-slamvan||Grady's Slamvan|Slamvan Grady'ego|f130f3f5a
+gravekeeper-walton||Gravekeeper Walton|Cmentarny Walton|f619d1f5c
+gunrunner-kamacho||Gunrunner Kamacho|Kamacho Przemytnik|f8367f319
+hellraiser-avarus||Hellraiser Avarus|Piekielny Avarus|f46dfa44f
+henshaw-rhode||Henshaw Rhode|Rhode Henshaw|f7e7c4236
+highwayman-sanchez||Highwayman Sanchez|Bandycki Sanchez|f836ba642
+holdout-sungrazer||Holdout Sungrazer|Ukryty Sungrazer|fac584927
+honeycomb-emerus||Honeycomb Emerus|Miodowy Emerus|f92772724
+hornet-growler||Hornet Growler|Growler Szerszeń|f37b4d614
+hung-carbon-rs||Hung Carbon RS|Powieszony Carbon RS|fc60d5f39
+immortal-bmx||Immortal BMX|Nieśmiertelny BMX|faf71f266
+independence-boomazoom||Independence Boomazoom|Boomazoom Niepodległości|f044a4c13
+interdimensional-youga||Interdimensional Youga|Międzywymiarowa Youga|f74d4c27a
+jackals-caracara||Jackals Caracara|Caracara Jackalsów|f0816baf4
+jackals-sanchez||Jackals Sanchez|Sanchez Jackalsów|f0b360851
+kds-sfb-1000||KD's SFB 1000|SFB 1000 KD|fde08b098
+kinetic-dominator||Kinetic Dominator|Kinetyczny Dominator|f36d6adbb
+king-of-swing-youga||King of Swing Youga|Youga Król Swingu|f65ef5216
+kowaachobee-airboat||Kowaachobee Airboat|Łódź śmigłowa Kowaachobee|f7f3252b7
+kyles-mallard||Kyle's Mallard|Mallard Kyle'a|f3cb4ba66
+lacewing-maverick||Lacewing Maverick|Maverick Sieciarka|f63a09d9a
+lagoon-schafter||Lagoon Schafter|Schafter Laguna|f74fc6096
+lipgloss-vitello||Lipgloss Vitello|Vitello Błyszczyk|f2202e671
+love-buggy-outlaw||Love Buggy Outlaw|Miłosny Buggy Outlaw|f03fe242c
+love-fist-shamal||Love Fist Shamal|Shamal Love Fist|f712b218c
+love-fist-youga||Love Fist Youga|Youga Love Fist|f1cbc0434
+lowrider-boomazoom||Lowrider Boomazoom|Boomazoom Lowrider|f0ecd7e0d
+lowrider-caddy||Lowrider Caddy|Wózek lowrider|fc46acf92
+lustrous-toros||Lustrous Toros|Błyszczący Toros|f1e5f29dd
+magma-cliffhanger||Magma Cliffhanger|Magmowy Cliffhanger|f87501c2a
+malibu-zombie-bobber||Malibu Zombie Bobber|Zombie Bobber Malibu|f7721af4b
+marthas-vamos||Martha's Vamos|Vamos Marthy|f79e2877b
+memorial-sanchez||Memorial Sanchez|Pamiątkowy Sanchez|f5c2da8fa
+meteor-duster||Meteor Duster|Meteorytowy Duster|fa1fa81f9
+midnight-sun-avarus||Midnight Sun Avarus|Avarus Biała Noc|f811407e3
+midsummer-erode||Midsummer Erode|Erode Nocy Letniej|f396e7a82
+millionaire-bmx||Millionaire BMX|BMX milionera|fec6dd54a
+mojito-tempesta||Mojito Tempesta|Tempesta Mojito|fe3229ce3
+monarch-avarus||Monarch Avarus|Królewski Avarus|ff631d500
+monster-futo||Monster Futo|Potworny Futo|fc7833a34
+mosaic-dibnah||Mosaic Dibnah|Mozaikowy Dibnah|f50883601
+moses-sultan||Moses' Sultan|Sultan Mosesa|f94c11633
+mountain-yosemite||Mountain Yosemite|Górski Yosemite|f446e4517
+muckspreader-bandito||Muckspreader Bandito|Bandito Błotniak|fabdc7b7b
+mud-crasher-rancher||Mud Crasher Rancher|Błotnisty Rancher|ffff5c79a
+murica-dominator||Murica Dominator|Dominator Hameryka|f7bad172a
+myways-manchez||MyWays Manchez|Manchez Moja Droga|fe083e71f
+nancys-crawler||Nancy's Crawler|Crawler Nancy|f35dfc5af
+narcos-cavalcade||Narcos Cavalcade|Cavalcade Narcosów|f062f893b
+naughty-boy-airboat||Naughty Boy Airboat|Łódź śmigłowa Łobuz|fb852dc90
+nightlight-schafter||Nightlight Schafter|Nocny Schafter|f05cec17e
+nugget-boomazoom||Nugget Boomazoom|Złotonośny Boomazoom|fc2f60698
+obsidian-sovereign||Obsidian Sovereign|Obsydianowy Sovereign|fa15322a7
+ocean-pearl-cb69||Ocean Pearl CB69|Perłowy CB69|f9cfd1970
+old-glory-caracara||Old Glory Caracara|Caracara Dawna Chwała|f1e4e69fa
+oubliette-coquette||Oubliette Coquette|Pogrzebana Coquette|fa5fc669a
+oxygen-zombie-bobber||Oxygen Zombie Bobber|Błękitny Zombie Bobber|f069139f3
+pacific-manchez||Pacific Manchez|Pacyficzny Manchez|f7ff6b297
+party-girl-penumbra||Party Girl Penumbra|Imprezowa Penumbra|ff47383d1
+partytime-caddy||Partytime Caddy|Imprezowy wózek|fe5f6cd18
+peacock-sovereign||Peacock Sovereign|Pawi Sovereign|fba8c8e0e
+peppermint-stanier||Peppermint Stanier|Miętowy Stanier|f2ed87c6a
+pharaoh-sanchez||Pharaoh Sanchez|Sanchez Faraon|fee05b1a1
+pink-champagne-caddy||Pink Champagne Caddy|Wózek Różowy Szampan|f18032f0f
+pink-gin-tulip||Pink Gin Tulip|Tulip Różowy Gin|fb7f4eb23
+pink-licorice-astron||Pink Licorice Astron|Astron Różowa Lukrecja|fc6b07af5
+pink-sunset-baller||Pink Sunset Baller|Baller Różowy Zachód|f314067ea
+pixel-elegy||Pixel Elegy|Pikselowe Elegy|fc91a1358
+pop-art-cypher||Pop Art Cypher|Cypher Pop Art|fd915651a
+preachers-moocher||Preacher's Moocher|Moocher Kaznodziei|f0a5e975a
+preziosa-cheetah||Preziosa Cheetah|Cheetah Preziosa|f5c07a028
+princess-jubilee||Princess Jubilee|Jubilee Księżniczki|f1f2c2272
+punk-putter-caddy||Punk Putter Caddy|Zbuntowany wózek|fb18f7182
+purple-drank-emerus||Purple Drank Emerus|Fioletowy Emerus|f6ee4bce0
+pussycat-mammatus||Pussycat Mammatus|Koci Mammatus|fb1315f87
+queen-bee-paragon||Queen Bee Paragon|Paragon Królowej|f403b6182
+rainbow-ripple-l20s||Rainbow Ripple L20S|L20S Falująca Tęcza|f19d2340d
+rampant-stallion||Rampant Stallion|Szalejący Stallion|f72c66294
+rauls-coquette-classic||Raul's Coquette Classic|Coquette Classic Raula|f5f1b3379
+rauls-tempesta||Raul's Tempesta|Tempesta Raula|f19fdb62c
+red-apple-orchard-rancher||Red Apple Orchard Rancher|Sadowniczy Rancher|f51f511dc
+red-hot-hustler||Red Hot Hustler|Ostry Hustler|ff1508669
+red-queen-dubsta||Red Queen Dubsta|Dubsta Czerwona Królowa|f82271314
+revenant-gauntlet||Revenant Gauntlet|Upiorny Gauntlet|f05695c09
+revival-kit-car||Revival Kit Car|Wskrzeszony Kit Car|fba742ef3
+revolutionary-azure||Revolutionary Azure|Rewolucyjny Azure|fb637068f
+rocket-slamvan||Rocket Slamvan|Rakietowy Slamvan|fe911179b
+royal-ruby-emerus||Royal Ruby Emerus|Rubinowy Emerus|f4e34a0d5
+royal-sanchez||Royal Sanchez|Królewski Sanchez|fe45b9e4d
+rudolph-tao||Rudolph Tao|Tao Rudolf|faa87c1c9
+sals-chino||Sal's Chino|Chino Sala|f9a6fa054
+sandblasted-cliffhanger||Sandblasted Cliffhanger|Piaskowany Cliffhanger|fc55a915d
+seafoam-picador||Seafoam Picador|Morski Picador|fc80b936b
+searing-zombie-bobber||Searing Zombie Bobber|Spieczony Zombie Bobber|f82641850
+seashell-boomazoom||Seashell Boomazoom|Muszlowy Boomazoom|f6d686ade
+seaspray-emerus||Seaspray Emerus|Morski Emerus|f418215c2
+shes-all-that-blista||She's All That Blista|Idealna Blista|f8e6abbbe
+shining-sea-squalo||Shining Sea Squalo|Squalo Skrzące Morze|f6a8f503d
+shrimp-and-save-shifter||Shrimp and Save Shifter|Shifter Shrimp & Save|faa2412b9
+silver-bullet-mallard||Silver Bullet Mallard|Mallard Srebrna Kula|fc7f161b9
+sludge-wraith-injection||Sludge Wraith Injection|Injection Ściekowy Upiór|fdcc88d7b
+smokescreen-carbon-rs||Smokescreen Carbon RS|Carbon RS Zasłona Dymna|f2cedefad
+smuggler-caracara||Smuggler Caracara|Przemytnicza Caracara|f9ddd0a6e
+smush-ganado||Smush! Ganado|Ganado Smush!|f8765a4a1
+soaring-phoenix||Soaring Phoenix|Wzlatujący Phoenix|fd50f585e
+spec-ops-boomazoom||Spec Ops Boomazoom|Boomazoom Sił Specjalnych|f79cbf7c9
+speedy-boomazoom||Speedy Boomazoom|Śmigający Boomazoom|fb5185308
+spiderweb-coquette||Spiderweb Coquette|Pajęcza Coquette|fa2181f36
+splattered-vitello||Splattered Vitello|Pomazane Vitello|f6f2b0961
+springtime-sungrazer||Springtime Sungrazer|Wiosenny Sungrazer|f669d46bc
+status-rsx||Status RSX|RSX Status|f38dbf713
+stolen-valor-300-h||Stolen Valor 300-H|300-H Skradziona Chwała|fff57b260
+street-art-squalo||Street Art Squalo|Squalo Street Art|fc9ff270b
+sunrise-emperor||Sunrise Emperor|Słoneczny Emperor|fb5e2a933
+sunset-sanchez||Sunset Sanchez|Słoneczny Sanchez|f7a73e6ea
+survivor-riata||Survivor Riata|Niezłomna Riata|f4a48c34c
+swampy-sals-caddy||Swampy Sal's Caddy|Wózek Swampy Sal's|f53f706eb
+sweet-land-caddy||Sweet Land Caddy|Wózek Kraina Wolności|f37a43daf
+tactical-caddy||Tactical Caddy|Taktyczny wózek|f867e1133
+tap-tap-walton||Tap-Tap Walton|Walton Tap-Tap|ffb625129
+teniente-manana||Teniente Manana||f5e8ef6cd
+thicc-esskey||Thicc Esskey|Tłusty Esskey|f65ac24f1
+third-eye-youga||Third Eye Youga|Youga Trzecie Oko|fc1c1e7e8
+thirsty-grouse||Thirsty Grouse|Napalony Grouse|f25047c34
+tormentor-street-blazer||Tormentor Street Blazer|Street Blazer Dręczyciel|ff6a84189
+trash-rebel||Trash Rebel|Śmieciowy Rebel|f5c1e5464
+trippin-picador||Trippin' Picador|Sfazowany Picador|f490c0408
+tropic-dawn-youga||Tropic Dawn Youga|Youga Tropikalny Świt|f2def85d3
+tropical-manchez||Tropical Manchez|Tropikalny Manchez|fde18c1db
+truth-and-justice-caracara||Truth & Justice Caracara|Caracara Prawda i Sprawiedliwość|f60193dde
+truther-burrito||Truther Burrito|Burrito głosiciela prawdy|ff2bf23cd
+tsunami-zorrusso||Tsunami Zorrusso|Zorrusso Tsunami|f4b2d2d9d
+turbo-ruiner||Turbo Ruiner|Ruiner Turbo|f526c57b9
+twinstripe-vigero||Twinstripe Vigero|Vigero z dwoma paskami|f77b518f2
+typhoon-squalo||Typhoon Squalo|Squalo Tajfun|f1139bfbd
+valiant-tempesta||Valiant Tempesta|Dzielna Tempesta|f1a685b97
+vanessas-growler||Vanessa's Growler|Growler Vanessy|ffd35e4aa
+vapid-dominator-buggy||Vapid Dominator Buggy|Dominator Buggy '67 Wymana|ffbc312fd
+venomous-marshall||Venomous Marshall|Jadowity Marshall|fc1c2b33a
+venturas-blvd-elegy||Venturas BLVD Elegy|Elegy Venturas BLVD|ffdc63d86
+verdant-buccaneer||Verdant Buccaneer|Zielonkawy Buccaneer|f32237d9f
+vice-vinyl-coquette||Vice Vinyl Coquette|Coquette Vice Vinyl|f0fd3ce15
+westbound-azure||Westbound Azure|Zachodni Azure|fb7ef1a57
+will-o-the-wisp-airboat||Will O' The Wisp Airboat|Łódź śmigłowa Ognik|f099b081e
+yagos-elegy||Yago's Elegy|Elegy Yago|fc5541dcf
+yesteryear-boomazoom||Yesteryear Boomazoom|Boomazoom Czasów Minionych|f3fdae70e
+[variants]
+=
+assassin-nipper-38||Assassin Nipper .38|Nipper .38 Zamachowiec|fb1ac303b
+backdoor-hobo||Backdoor Hobo|Rezerwowy Hobo|f8be3aa44
+bae-luxes-bat||Bae-Luxe's Bat|Kij Bae-Luxe|f65761b58
+bae-luxes-w-10||Bae-Luxe's W-10|W-10 Bae-Luxe|f9b775a81
+basher-gorse-425||Basher Gorse 425|Gorse 425 Miażdżyciel|f6dbbea37
+black-eagle-import-kalinga-50||Black Eagle Import Kalinga .50|Kalinga .50 Import Black Eagle|f9d09b5d0
+black-eagle-import-m306-tmr||Black Eagle Import M306 TMR|M306 TMR Import Black Eagle|fd6856f41
+brainwasher-1922||Brainwasher 1922|1922 Mózgotrzep|f5a297b68
+brians-1922||Brian's 1922|1922 Briana|fda248785
+bruiser-super400||Bruiser Super400|Super400 Twardziel|f4024a027
+buntosaurus-bat||Buntosaurus Bat|Pałkozaur|fdb02c2bc
+caminos-signature-k17||Caminos Signature K17|Osobisty K17 Caminos|f818f19bc
+candy-suxxx-bat||Candy Suxxx Bat|Kij Candy Suxxx|f6267136c
+cargo-h-l-38||Cargo H&L .38|Towarowy H&L .38|f24708d4a
+chromium-w-10||Chromium W-10|Chromowany W-10|f38065d83
+chronic-vatra||Chronic Vatra|Nałogowa Vatra|f7ac01354
+clunker-556||Clunker 556|556 Blaszak|f2f1c94e7
+cockroach-xtreme-556||Cockroach Xtreme 556|556 Ekstremalny karaluch|fd127a8df
+cold-war-556||Cold War 556|556 z zimnej wojny|f62dd0d81
+conspiracist-type-9||Conspiracist Type 9|Type 9 Foliarz|ff7d3f9b2
+convict-kalinga-50||Convict Kalinga .50|Kalinga .50 Skazaniec|f51d3a2e9
+copperheads-w-14||Copperheads W-14|W-14 Copperheadsów|f5e50e4e2
+couch-potato-mustang-357||Couch Potato Mustang .357|Mustang .357 Kanapowiec|f56d31b70
+cpd-moreland-850||CPD Moreland 850|Moreland 850 DPC|fa9d4522f
+crabshack-vf5||Crabshack VF5|VF5 Zemsta krabów|f9da186b7
+cruel-huntsmans-sm-69||Cruel Huntsman's SM-69|SM-69 okrutnego łowcy|fd1f59b29
+cursed-knife||Cursed Knife|Przeklęty nóż|fb8c92e0f
+darknite-drifter||Darknite Drifter|Drifter Całun nocy|f80cdcb78
+dazzler-dw-9||Dazzler DW-9|DW-9 Oszałamiacz|f53371ed1
+deadringer-1922||Deadringer 1922|1922 Sobowtór|fa8151ff9
+dirty-drifter||Dirty Drifter|Brudny Drifter|f11a1b24a
+donnies-h-l-38||Donnie's H&L .38|H&L .38 Donniego|fd6587a06
+donnies-knife||Donnie's Knife|Nóż Donniego|f50f88a6e
+double-cross-vatra||Double Cross Vatra|Zdradliwa Vatra|fc40f3ec4
+drug-mule-kz-59||Drug Mule KZ-59|KZ-59 muła narkotykowego|fec0bdc6a
+dumpster-k17-mcd||Dumpster K17 MCD|Śmietnikowy K17 MCD|f9e7557a0
+duval-signature-es9||Duval Signature ES9|Osobisty ES9 Duvala|f599a84fe
+dwnplys-k17||DWNPLY's K17|K17 DWNPLYA|f520e3438
+ejs-k17||EJ's K17|K17 EJ-a|f4e1ccd51
+eris-fresh-dsg||Eris Fresh DSG|DSG Eris Fresh|f0bfab262
+explorers-knife||Explorer's Knife|Nóż odkrywcy|f02679e44
+fib-sm-69||FIB SM-69|SM-69 FIB|f73196453
+final-chapter-kvga-12||Final Chapter KVGA-12|KVGA-12 Ostatniego Oddziału|f79e5735b
+final-chapter-shortstraw||Final Chapter Shortstraw|Shortstraw Ostatniego Oddziału|fe6e3a4e2
+fincredible-laird-350||Fincredible Laird 350|Laird 350 Płetwór|f0369e5c7
+firebreak-sm-69||Firebreak SM-69|SM-69 Wygaszacz|f1d0118bb
+franciscos-lmg-6||Francisco's LMG 6|LMG 6 Francisco|f9c1bf672
+furry-dw-9||Furry DW-9|DW-9 Futrzak|f879291fc
+gils-kalinga-50||Gil's Kalinga .50|Kalinga .50 Gila|f64572c77
+grx-556||GRX 556|556 GRX|f00e292b5
+guardia-brothers-fra||Guardia Brothers FRA|FRA Braci Guardia|fe2d331af
+guardia-brothers-vf5||Guardia Brothers VF5|VF5 Braci Guardia|f6856d78e
+gun-nut-sms-01||Gun Nut SMS-01|SMS-01 entuzjasty broni|f9ba43839
+gutterball-moreland-850||Gutterball Moreland 850|Moreland 850 Rynna|fa0bb0fa6
+hellspawn-comshot-12||Hellspawn Comshot 12|Piekielny Comshot 12|fec552a26
+honky-tonk-mustang-357||Honky Tonk Mustang .357|Mustang .357 Honky Tonk|f1fff4d15
+hostile-super400||Hostile Super400|Super400 Wróg|f0d6f81ae
+hunters-laird-350||Hunter's Laird 350|Myśliwski Laird 350|f50b817d4
+iaa-sms-01||IAA SMS-01|SMS-01 IAA|ff80bfc1e
+internal-affairs-ff-sr||Internal Affairs FF-SR|FF-SR Sprawy wewnętrzne|fe96513dc
+iron-oak-wcr1||Iron & Oak WCR1|WCR1 Iron & Oak|f3761eb13
+island-poacher-ff-50||Island Poacher FF-50|FF-50 Wyspiarski kłusownik|f811509a3
+jack-sheepe-h-l-38||Jack Sheepe H&L .38|H&L .38 Jack Sheepe|fe7a27cdf
+killtelligence-sm-69||Killtelligence SM-69|SM-69 Killtelligence|ff2abae5d
+kingfishers-akulus||Kingfishers Akulus|Akulus Łowców|fcfe4614a
+kingfishers-laird-350||Kingfishers Laird 350|Laird 350 Łowców|f639ca278
+kingfishers-w-22||Kingfishers W-22|W-22 Łowców|f0cb1ac53
+kingpin-heathen||Kingpin Heathen|Heathen Boss|f4cd636ac
+kolt-associates-556||Kolt & Associates 556|556 Kolta i Spółki|f60daf863
+kolt-associates-vatra||Kolt & Associates Vatra|Vatra Kolta i Spółki|f2734929a
+la-polilla-negra-kz-59||La Polilla Negra KZ-59|KZ-59 La Polilla Negra|fc487db86
+la-polilla-negra-vf-g1||La Polilla Negra VF-G1|VF-G1 La Polilla Negra|f9f65abb0
+little-cuba-hind||Little Cuba Hind|Hind Mała Kuba|fdae3171d
+little-friend-w-10||Little Friend W-10|W-10 Mały przyjaciel|f555e2464
+low-point-nipper-38||Low Point Nipper .38|Nipper .38 Najgorszy dzień|ff71dd6de
+lyles-h-l-38||Lyle's H&L .38|H&L .38 Lyle'a|fb45b016e
+mahi-nipper-38||Mahi Nipper .38|Nipper .38 Mahi|f3a6bbcfc
+marabunta-grande-hobo||Marabunta Grande Hobo|Hobo Marabunta Grande|fd7979f08
+marabunta-grande-kz-59||Marabunta Grande KZ-59|KZ-59 Marabunta Grande|f6ff3db61
+marabunta-grande-type-9||Marabunta Grande Type 9|Type 9 Marabunta Grande|fffb3151d
+marthas-1922||Martha's 1922|1922 Marthy|f017f9fed
+mercenary-lmg-6||Mercenary LMG 6|LMG 6 Najemnik|f0dcc553c
+midlife-crisis-vf5||Midlife Crisis VF5|VF5 Kryzys wieku średniego|fe0fb4976
+mister-mangrove-laird-350||Mister Mangrove Laird 350|Laird 350 Pana Bagniaka|f9d587f85
+money-bag-1922||Money Bag 1922|1922 Trzos|f95ce7b6c
+moneymaker-w-10||Moneymaker W-10|W-10 Fundator|f7334a196
+montys-1922||Monty's 1922|1922 Monty'ego|f95587c52
+mossy-mediator||Mossy Mediator|Leśny Mediator|f0616263a
+neon-sunset-type-9||Neon Sunset Type 9|Type 9 Neonowy zachód słońca|f4c727943
+nightmare-kz-59||Nightmare KZ-59|Koszmarny KZ-59|f619a96e0
+nite-raptor-k17||Nite Raptor K17|K17 Nocny drapieżca|f64c5a615
+nitepower-az1200||Nitepower AZ1200|AZ1200 Nocne uderzenie|ffe7650ac
+petes-kz-59||Pete's KZ-59|KZ-59 Pete'a|f2c65966e
+pocketblast-dsg||Pocketblast DSG|DSG Kieszonkowa petarda|f21c5830f
+ptt-youngin-k17||PTT Youngin$ K17|K17 Młodych $pluw|f97e22c2f
+quarter-mile-es9||Quarter Mile ES9|ES9 Ćwierć mili|ff823d5f4
+rauls-1922||Raul's 1922|1922 Raula|f70c4d65d
+rauls-cqb-556||Raul's CQB 556|CQB 556 Raula|f2d4b3165
+rauls-heist-556||Raul's Heist 556|556 z napadu Raula|f8af6ecb7
+redneck-w-22||Redneck W-22|W-22 Wieśniak|fdbcadd80
+ride-free-h-l-38||Ride Free H&L .38|H&L .38 Wolna jazda|fdd6a1fb3
+rogue-alpha-drx||Rogue Alpha DRX|DRX Rogue Alpha|f20f85842
+roxys-w-10||Roxy's W-10|W-10 Roxy|f71500633
+russos-1922||Russo's 1922|1922 Russo|fe60b1c1f
+san4san-gorse-425||San4San Gorse 425|Gorse 425 San4San|f1eac0ce3
+san4san-k17||San4San K17|K17 San4San|fc8db537a
+san4san-kz-59||San4San KZ-59|KZ-59 San4San|fe4e24e72
+sand-storm-es9||Sand Storm ES9|ES9 Burza piaskowa|f026f10c5
+scrapper-vf5c||Scrapper VF5C|VF5C Złomiarz|fe2e00556
+shack-attack-w-14||Shack Attack W-14|W-14 Tropikalny szok|f6980d289
+shark-knife||Shark Knife|Nóż na rekiny|f8d73e454
+smuggler-gorse-425||Smuggler Gorse 425|Gorse 425 Przemytnik|ff1652289
+soldiers-combat-knife||Soldier's Combat Knife|Wojskowy nóż bojowy|f6e8770ba
+spangled-vatra||Spangled Vatra|Amerykańska Vatra|f0a9f3c6b
+star-spangled-556||Star Spangled 556|Amerykański 556|f5f754aa1
+stoner-k17-mcd||Stoner K17 MCD|K17 MCD Ćpun|f0eb9aede
+swamp-bait-akulus||Swamp Bait Akulus|Akulus Bagienna przynęta|f4b9fc780
+tallaloko-knife||Tallaloko Knife|Nóż Tallaloko|f83c4ecc5
+the-guardian-es18||The Guardian ES18|ES18 Strażnik|fab657cd9
+the-patriarch-drx||The Patriarch DRX|DRX Patriarch|ffa45f3cf
+the-silver-1922||The Silver 1922|Srebrny 1922|f0094be96
+throttler-verro||Throttler Verro|Verro Dusiciel|f92ac39dc
+turnt-nipper-38||Turnt Nipper .38|Nipper .38 Turnt|fe467d276
+twins-laird-350||Twin's Laird 350|Laird 350 bliźniaka|fb042ca80
+tyrones-w-10||Tyrone's W-10|W-10 Tyrone'a|f71ce2f14
+unpacked-comshot-12||Unpacked Comshot 12|Rozpakowany Comshot 12|fa634a68b
+vice-city-heathen||Vice City Heathen|Heathen Vice City|f1cdb2cbb
+watcher-pro-moreland-850||Watcher Pro Moreland 850|Moreland 850 Obserwator Pro|ffc3c459d
+woodhatch-longshot||Woodhatch Longshot|Longshot Woodhatch|fd93f5080
+zodiac-nipper-38||Zodiac Nipper .38|Zodiakalny Nipper .38|f4b76ed28

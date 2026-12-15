@@ -31,20 +31,35 @@
 //! - `achievements-names.txt`: names of the user's own, `<id>=<name>`, shown
 //!   in place of the numbers. VODKA ships no names, descriptions or icons.
 //! - `achievement.wav`: played in place of the built-in chime, if present.
+//!
+//! A host may keep them all in one file instead (`store`), as the mod does:
+//! its pictures and sounds are its own, and nothing else is looked for.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use welcome::Welcome;
 
+mod checklist;
+mod checklist_page;
+mod guide;
 mod host;
 pub mod keys;
+mod map;
+mod map_page;
 mod paint;
+mod store;
+mod welcome;
 
+pub use checklist::{Counts, Missions, Single, Wanted, counts_gone, counts_read};
+pub use guide::{Arrow, guide_now, guide_picture, guiding};
 use host::host;
-pub use host::{Host, Image, LastInput, Painter, SLIDE_GONE, set_host};
+pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, set_host};
+pub use map::{map_focused, map_moves};
+pub use store::{kept_file, move_file_in, move_in};
 
 /// A program with the achievements built in (VODKA) creates a named event
 /// of this name and its process id (`Local\\LocalAchievementsHost-1234`),
@@ -520,10 +535,14 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// Reads a progress file: missing is empty. An error for a file that
-/// cannot be read or has no valid line.
-pub(crate) fn read_file(path: &Path) -> std::io::Result<Progress> {
-    let bytes = match std::fs::read(path) {
+/// The progress kept as `name`: missing is empty. An error for what cannot
+/// be read or has no valid line.
+pub(crate) fn read_kept(name: &str) -> std::io::Result<Progress> {
+    progress_in(store::read(name), name)
+}
+
+fn progress_in(read: std::io::Result<Vec<u8>>, name: &str) -> std::io::Result<Progress> {
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Progress::new()),
         Err(e) => return Err(e),
@@ -531,7 +550,11 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Progress> {
     let (progress, skipped) = parse_file(&decode(&bytes))
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "no valid line"))?;
     if skipped > 0 {
-        tracing::warn!(path = %path.display(), skipped, "achievements: lines not understood, dropped at the next write");
+        tracing::warn!(
+            name,
+            skipped,
+            "achievements: lines not understood, dropped at the next write"
+        );
     }
     Ok(progress)
 }
@@ -553,9 +576,9 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     written
 }
 
-/// Writes `progress` to `path` whole.
-pub(crate) fn write_file(path: &Path, progress: &Progress) -> std::io::Result<()> {
-    write_whole(path, &format_file(progress))
+/// Keeps `progress` as `name`.
+pub(crate) fn write_kept(name: &str, progress: &Progress) -> std::io::Result<()> {
+    store::write(name, &format_file(progress))
 }
 
 /// The copies of the progress kept beside it: `achievements.backup-<date>.txt`.
@@ -564,25 +587,15 @@ const BACKUP_PREFIX: &str = "achievements.backup-";
 const BACKUPS_KEPT: usize = 10;
 
 /// The copies of the progress, oldest first.
-fn backups() -> Vec<PathBuf> {
-    let Some(dir) = path_of(FILE).and_then(|p| p.parent().map(Path::to_path_buf)) else {
-        return Vec::new();
-    };
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| backup_time(p).is_some())
-        .collect();
-    found.sort();
+fn backups() -> Vec<String> {
+    let mut found = store::names(BACKUP_PREFIX);
+    found.retain(|name| backup_time(name).is_some());
     found
 }
 
 /// When a copy was made, from its name (`...backup-20261211-105100.txt`),
 /// as a Unix time read as UTC.
-fn backup_time(path: &Path) -> Option<u64> {
-    let name = path.file_name()?.to_str()?;
+fn backup_time(name: &str) -> Option<u64> {
     let stamp = name.strip_prefix(BACKUP_PREFIX)?.strip_suffix(".txt")?;
     let (date, time) = stamp.split_once('-')?;
     if date.len() != 8 || time.len() != 6 {
@@ -595,38 +608,34 @@ fn backup_time(path: &Path) -> Option<u64> {
 }
 
 /// A copy of the progress as it is now, named by the local time; the
-/// oldest beyond `BACKUPS_KEPT` are removed. Its path, if written.
-fn back_up() -> Option<PathBuf> {
+/// oldest beyond `BACKUPS_KEPT` are removed. Its name, if written.
+fn back_up() -> Option<String> {
     let progress = progress();
-    let dir = path_of(FILE)?.parent()?.to_path_buf();
     let local = now() as i64 + local_offset();
     let (y, m, d) = civil_from_days(local.div_euclid(86_400));
     let t = local.rem_euclid(86_400);
-    let mut path = dir.join(format!(
-        "{BACKUP_PREFIX}{y:04}{m:02}{d:02}-{:02}{:02}{:02}.txt",
-        t / 3600,
-        t / 60 % 60,
-        t % 60
-    ));
-    // Two in one second: the later one a second on.
-    if path.exists() {
-        path = dir.join(format!(
-            "{BACKUP_PREFIX}{y:04}{m:02}{d:02}-{:02}{:02}{:02}.txt",
+    let named = |second: i64| {
+        format!(
+            "{BACKUP_PREFIX}{y:04}{m:02}{d:02}-{:02}{:02}{second:02}.txt",
             t / 3600,
             t / 60 % 60,
-            (t % 60 + 1).min(59)
-        ));
+        )
+    };
+    let mut name = named(t % 60);
+    // Two in one second: the later one a second on.
+    if backups().contains(&name) {
+        name = named((t % 60 + 1).min(59));
     }
-    if let Err(e) = write_file(&path, &progress) {
-        tracing::warn!(path = %path.display(), "achievements: no copy made: {e}");
+    if let Err(e) = write_kept(&name, &progress) {
+        tracing::warn!(name, "achievements: no copy made: {e}");
         return None;
     }
     let all = backups();
     for old in all.iter().take(all.len().saturating_sub(BACKUPS_KEPT)) {
-        let _ = std::fs::remove_file(old);
+        store::remove(old);
     }
-    tracing::info!(path = %path.display(), "achievements: progress copied");
-    Some(path)
+    tracing::info!(name, "achievements: progress copied");
+    Some(name)
 }
 
 /// A copy at the start, when the progress differs from the newest copy.
@@ -635,7 +644,7 @@ fn back_up_if_changed(progress: &Progress) {
     if progress.is_empty() {
         return;
     }
-    let newest = backups().last().and_then(|p| read_file(p).ok());
+    let newest = backups().last().and_then(|p| read_kept(p).ok());
     if newest.as_ref() != Some(progress) {
         back_up();
     }
@@ -647,23 +656,20 @@ fn restore_newest() -> bool {
     let Some(newest) = backups().last().cloned() else {
         return false;
     };
-    let Ok(restored) = read_file(&newest) else {
+    let Ok(restored) = read_kept(&newest) else {
         return false;
     };
     if progress() != restored && back_up().is_none() {
         return false;
     }
-    let Some(path) = path_of(FILE) else {
-        return false;
-    };
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Err(e) = write_file(&path, &restored) {
-        tracing::warn!(path = %path.display(), "achievements: the copy not restored: {e}");
+    if let Err(e) = write_kept(FILE, &restored) {
+        tracing::warn!("achievements: the copy not restored: {e}");
         return false;
     }
     state.kept = Some(restored);
     state.frozen = false;
-    tracing::info!(from = %newest.display(), "achievements: progress restored");
+    tracing::info!(from = newest, "achievements: progress restored");
     true
 }
 
@@ -700,14 +706,11 @@ static STATE: Mutex<State> = Mutex::new(State {
 /// Reads the file into `state` the first time.
 fn loaded(state: &mut State) -> &mut Progress {
     if state.kept.is_none() {
-        let read = match path_of(FILE) {
-            Some(path) => read_file(&path).unwrap_or_else(|e| {
-                state.frozen = true;
-                tracing::warn!(path = %path.display(), "achievements: could not read, progress kept for this run only: {e}");
-                Progress::new()
-            }),
-            None => Progress::new(),
-        };
+        let read = read_kept(FILE).unwrap_or_else(|e| {
+            state.frozen = true;
+            tracing::warn!("achievements: could not read, progress kept for this run only: {e}");
+            Progress::new()
+        });
         // A copy as the run starts, if the progress changed since the last.
         #[cfg(not(test))]
         if !state.frozen {
@@ -736,23 +739,20 @@ pub fn noted_update(body: &[u8]) {
         );
         return;
     };
+    checklist::follow(config());
     if update.is_empty() {
         return;
     }
     tracing::info!(?update, "achievements: the title reported progress");
-    let path = path_of(FILE);
     let raised = {
         let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut *state;
         let raised = merge(loaded(state), &update, now());
-        if let Some(path) = &path
-            && !state.frozen
-            && (state.unsaved || !raised.is_empty())
-        {
+        if !state.frozen && (state.unsaved || !raised.is_empty()) {
             state.unsaved = false;
-            if let Err(e) = write_file(path, state.kept.as_ref().unwrap_or(&Progress::new())) {
+            if let Err(e) = write_kept(FILE, state.kept.as_ref().unwrap_or(&Progress::new())) {
                 state.unsaved = true;
-                tracing::warn!(path = %path.display(), "achievements: could not write, will try again: {e}");
+                tracing::warn!("achievements: could not write, will try again: {e}");
             }
         }
         raised
@@ -889,6 +889,79 @@ pub(crate) enum LangFrom {
     Chosen,
 }
 
+/// Which sounds a notice plays: the built-in chime, or one console's or
+/// store's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SoundStyle {
+    Chime,
+    Xbox,
+    Ps4,
+    Ps5,
+    Steam,
+    SteamDeck,
+}
+
+impl SoundStyle {
+    pub(crate) const ALL: [SoundStyle; 6] = [
+        SoundStyle::Chime,
+        SoundStyle::Xbox,
+        SoundStyle::Ps4,
+        SoundStyle::Ps5,
+        SoundStyle::Steam,
+        SoundStyle::SteamDeck,
+    ];
+
+    /// As the settings' file names it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SoundStyle::Chime => "chime",
+            SoundStyle::Xbox => "xbox",
+            SoundStyle::Ps4 => "ps4",
+            SoundStyle::Ps5 => "ps5",
+            SoundStyle::Steam => "steam",
+            SoundStyle::SteamDeck => "steam2",
+        }
+    }
+
+    /// As the settings show it (the chime's in the page's language).
+    pub(crate) fn label(self, lang: Lang) -> &'static str {
+        match self {
+            SoundStyle::Chime => checklist::word(lang, "@sound_chime"),
+            SoundStyle::Xbox => "Xbox style",
+            SoundStyle::Ps4 => "PS4 style",
+            SoundStyle::Ps5 => "PS5 style",
+            SoundStyle::Steam => "Steam style",
+            SoundStyle::SteamDeck => "Steam style 2",
+        }
+    }
+
+    fn named(name: &str) -> Option<SoundStyle> {
+        let name = name.trim().to_ascii_lowercase();
+        SoundStyle::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Which of a style's sounds an unlock plays: by its points, as consoles
+/// do (under 20, 20 to 39, 40 and more), and the last one's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Normal,
+    Rare,
+    Mythic,
+    Platinum,
+}
+
+impl Tone {
+    pub(crate) fn of(points: Option<u32>, platinum: bool) -> Tone {
+        match points.unwrap_or(0) {
+            _ if platinum => Tone::Platinum,
+            40.. => Tone::Mythic,
+            20.. => Tone::Rare,
+            _ => Tone::Normal,
+        }
+    }
+}
+
 /// What on the pad shows the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PadOpen {
@@ -967,6 +1040,8 @@ pub(crate) struct Config {
     /// Whether an unlock shows a notice, and plays its sound.
     pub(crate) popup: bool,
     pub(crate) sound: bool,
+    /// Which sounds.
+    pub(crate) sound_style: SoundStyle,
     /// The sound's volume, in percent (10 to 100).
     pub(crate) volume: u8,
     /// How long a notice stays.
@@ -1004,6 +1079,18 @@ pub(crate) struct Config {
     pub(crate) pad_open: PadOpen,
     /// On the page, the key that shows the hidden achievements.
     pub(crate) reveal_key: Option<u8>,
+    /// Where the checklist takes its counts from.
+    pub(crate) checklist: checklist::Source,
+    /// Whether the checklist keeps a mission's name back until the one
+    /// before is ticked.
+    pub(crate) veil: bool,
+    /// Whether the game stands still, and what is behind the page is
+    /// blurred, while it shows.
+    pub(crate) pause: bool,
+    /// The play recorder (`rejestrator`); None: on in a test version.
+    pub(crate) recorder: Option<bool>,
+    /// Whether the welcome window shows at the next start.
+    pub(crate) tutorial: bool,
 }
 
 impl Default for Config {
@@ -1014,6 +1101,7 @@ impl Default for Config {
             lang_from: LangFrom::Game,
             popup: true,
             sound: true,
+            sound_style: SoundStyle::Chime,
             volume: 100,
             seconds: 6,
             position: host().default_position(),
@@ -1033,9 +1121,23 @@ impl Default for Config {
             key_mods: 0,
             pad_open: PadOpen::Guide,
             reveal_key: None,
+            checklist: checklist::Source::Auto,
+            veil: true,
+            pause: true,
+            recorder: None,
+            tutorial: true,
         }
     }
 }
+
+/// The lines of the settings' text that name the user's own files.
+const CONFIG_FILES: &str = "\
+; Progress is in achievements.txt; your own names for them go in achievements-names.txt.
+";
+const CONFIG_SOUND: &str = "\
+; A notice when one unlocks, with a sound
+; (achievement.wav beside this file if there is one, else a short chime).
+";
 
 const CONFIG_TEXT: &str = "\
 ; VODKA achievements: kept on this PC only. Nothing is sent anywhere and no account is used.
@@ -1052,6 +1154,10 @@ language = auto
 ; (achievement.wav beside this file if there is one, else a short chime).
 popup = on
 sound = on
+; Which sounds: chime (the built-in one), xbox, ps4, ps5, steam or steam2.
+; Xbox's go by the points (under 20, 20 to 39, 40 and more); PS5 has its
+; own for the last one.
+sound_style = chime
 ; The sound's volume in percent, 10 to 100.
 volume = 100
 ; Seconds a notice stays.
@@ -1088,28 +1194,46 @@ pad_button = on
 ; On the page, a key that shows or hides the hidden achievements (off: none;
 ; a letter or digit types into the search instead).
 reveal_key = off
+; Where the 100% checklist takes its counts from: auto (the running game, each
+; time the list is opened), button (only when asked) or manual (only your ticks).
+checklist = auto
+; Whether the checklist hides a mission's name until the one before is ticked (no
+; spoilers): on or off.
+hide_missions = on
+; Whether the game stands still, blurred, while the list shows: on or off.
+pause_game = on
+; Whether the welcome window (the tutorial) shows at the next start; it turns itself
+; off once closed, and the last row of the page's gear shows it again: on or off.
+tutorial = on
 ";
 
 /// The settings' file as first written, for the program around them (its
 /// name, its key).
 fn config_text() -> String {
     let host = host();
-    CONFIG_TEXT
-        .replace(
-            "; VODKA achievements:",
-            &format!("; {} achievements:", host.name()),
-        )
-        .replace(
-            "key = F4",
-            &format!("key = {}", host.key_name(host.default_key())),
-        )
-        .replace(
-            "popup_position = top-right",
-            &format!(
-                "popup_position = {}",
-                POSITION_NAMES[usize::from(host.default_position().min(5))]
-            ),
-        )
+    let text = if host.one_file().is_some() {
+        // (Nothing of the user's beside it to speak of.)
+        CONFIG_TEXT
+            .replace(CONFIG_FILES, "")
+            .replace(CONFIG_SOUND, "; A notice when one unlocks, with a sound.\n")
+    } else {
+        CONFIG_TEXT.to_owned()
+    };
+    text.replace(
+        "; VODKA achievements:",
+        &format!("; {} achievements:", host.name()),
+    )
+    .replace(
+        "key = F4",
+        &format!("key = {}", host.key_name(host.default_key())),
+    )
+    .replace(
+        "popup_position = top-right",
+        &format!(
+            "popup_position = {}",
+            POSITION_NAMES[usize::from(host.default_position().min(5))]
+        ),
+    )
 }
 
 /// A percentage from `low` to `high` ("80" or "80%").
@@ -1199,6 +1323,9 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             .is_some(),
             "popup" => switch(value).map(|v| c.popup = v).is_some(),
             "sound" => switch(value).map(|v| c.sound = v).is_some(),
+            "sound_style" => SoundStyle::named(value)
+                .map(|v| c.sound_style = v)
+                .is_some(),
             "volume" => value
                 .trim_end_matches('%')
                 .trim()
@@ -1264,6 +1391,13 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             "list_opacity" => percent(value, 50, 100)
                 .map(|v| c.list_opacity = v)
                 .is_some(),
+            "checklist" => checklist::Source::parse(value)
+                .map(|v| c.checklist = v)
+                .is_some(),
+            "hide_missions" => switch(value).map(|v| c.veil = v).is_some(),
+            "pause_game" => switch(value).map(|v| c.pause = v).is_some(),
+            "tutorial" => switch(value).map(|v| c.tutorial = v).is_some(),
+            "rejestrator" => switch(value).map(|v| c.recorder = Some(v)).is_some(),
             "list_side" => match value.to_ascii_lowercase().as_str() {
                 "middle" | "center" | "centre" => Some(0),
                 "left" => Some(1),
@@ -1337,15 +1471,24 @@ fn change_config(change: impl FnOnce(&mut Config), name: &str, value: &str) {
     change(&mut c);
     host().set_toast_anchor(c.position);
     CHANGED.store(Box::into_raw(Box::new(c)), Ordering::Release);
-    let Some(path) = path_of(CONFIG_FILE) else {
-        return;
-    };
-    let text = std::fs::read(&path)
+    let text = store::read(CONFIG_FILE)
         .map(|bytes| decode(&bytes))
         .unwrap_or_else(|_| config_text());
-    if let Err(e) = write_whole(&path, &with_setting(&text, name, value)) {
-        tracing::warn!(path = %path.display(), "achievements: settings not written: {e}");
+    if let Err(e) = store::write(CONFIG_FILE, &with_setting(&text, name, value)) {
+        tracing::warn!("achievements: settings not written: {e}");
     }
+}
+
+/// The settings as first written, with the values `old` has.
+fn settings_of(old: &str) -> String {
+    let set = old.lines().filter_map(|l| {
+        let l = l.trim();
+        let (name, value) = l.split_once('=')?;
+        (!l.starts_with([';', '#'])).then_some((name.trim(), value.trim()))
+    });
+    set.fold(config_text(), |text, (name, value)| {
+        with_setting(&text, name, value)
+    })
 }
 
 /// `text` with the setting `name` set to `value`: its line replaced,
@@ -1392,14 +1535,16 @@ fn write_theme_example() {
 fn read_config() -> &'static Config {
     static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(|| {
-        let Some(path) = path_of(CONFIG_FILE) else {
+        if host().one_file().is_none() && path_of(CONFIG_FILE).is_none() {
             return Config::default();
-        };
-        let text = match std::fs::read(&path) {
+        }
+        let text = match store::read(CONFIG_FILE) {
             Ok(bytes) => decode(&bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if let Err(e) = write_whole(&path, &config_text()) {
-                    tracing::warn!(path = %path.display(), "achievements: settings not written ({e}), the defaults are used");
+                if let Err(e) = store::write(CONFIG_FILE, &config_text()) {
+                    tracing::warn!(
+                        "achievements: settings not written ({e}), the defaults are used"
+                    );
                 }
                 if let Some(names) = path_of(NAMES_FILE)
                     && !names.exists()
@@ -1410,7 +1555,7 @@ fn read_config() -> &'static Config {
                 config_text()
             }
             Err(e) => {
-                tracing::warn!(path = %path.display(), "achievements: settings not read ({e}), the defaults are used");
+                tracing::warn!("achievements: settings not read ({e}), the defaults are used");
                 String::new()
             }
         };
@@ -1420,7 +1565,7 @@ fn read_config() -> &'static Config {
                 .map_or(0, |list| parse_names(list).len() as u32);
         }
         for line in bad {
-            tracing::warn!(path = %path.display(), line, "achievements: setting not understood, ignored");
+            tracing::warn!(line, "achievements: setting not understood, ignored");
         }
         tracing::info!(?config, "achievements: settings");
         host().set_toast_anchor(config.position);
@@ -1588,7 +1733,6 @@ struct Words {
     points: &'static str,
     kept: &'static str,
     nothing: &'static str,
-    names_hint: &'static str,
     filters: [&'static str; 3],
     find: &'static str,
     type_key: &'static str,
@@ -1616,7 +1760,6 @@ struct Words {
     set_key: &'static str,
     set_key_detail: &'static str,
     set_pad: &'static str,
-    set_pad_detail: &'static str,
     set_position: &'static str,
     set_position_detail: &'static str,
     set_sound: &'static str,
@@ -1662,7 +1805,6 @@ struct Words {
     set_theme_detail: &'static str,
     /// By `NoticeTheme::ALL`.
     themes: [&'static str; 5],
-    pad_guide: &'static str,
     off: &'static str,
     /// By `Config::position`.
     positions: [&'static str; 6],
@@ -1697,9 +1839,8 @@ const EN: Words = Words {
     page_jump: "scroll",
     close: "close",
     points: "pts",
-    kept: "Kept on this PC only (achievements.txt). No account, no network.",
+    kept: "Kept on this PC only. No account, no network.",
     nothing: "Nothing unlocked yet.",
-    names_hint: "Names and descriptions: achievements-names.txt (12=Name | Description | 20)",
     filters: ["All", "Unlocked", "Locked"],
     find: "search",
     type_key: "type",
@@ -1725,11 +1866,10 @@ const EN: Words = Words {
     set_key: "Open with a key",
     set_key_detail: "Shows and hides this list",
     set_pad: "Open with the pad",
-    set_pad_detail: "The Xbox / PS button, or 2-3 buttons held together",
     set_position: "Where notices show",
     set_position_detail: "The unlock notices' place on the screen",
-    set_sound: "Notice sound",
-    set_sound_detail: "A sound with each unlock",
+    set_sound: "Volume",
+    set_sound_detail: "How loud the sound is, or off",
     set_lang: "Language",
     set_lang_detail: "Of the list and the notices",
     lang_game: "Game",
@@ -1751,7 +1891,7 @@ const EN: Words = Words {
     no: "No",
     default: "Default",
     set_backup: "Back up progress",
-    set_backup_detail: "A copy of achievements.txt now; one is also made at start when it changed",
+    set_backup_detail: "A copy of the progress now; one is also made at start when it changed",
     set_restore: "Restore the last copy",
     set_restore_detail: "The progress now is copied first",
     backup_none: "No copy yet",
@@ -1771,7 +1911,6 @@ const EN: Words = Words {
         "Minimal",
         "Glass",
     ],
-    pad_guide: "Xbox / PS button",
     off: "Off",
     positions: [
         "Top right",
@@ -1812,9 +1951,8 @@ const PL: Words = Words {
     page_jump: "przewiń",
     close: "zamknij",
     points: "pkt",
-    kept: "Zapisane tylko na tym PC (achievements.txt). Bez konta i sieci.",
+    kept: "Zapisane tylko na tym PC. Bez konta i sieci.",
     nothing: "Nic jeszcze nie odblokowano.",
-    names_hint: "Nazwy i opisy: achievements-names.txt (12=Nazwa | Opis | 20)",
     filters: ["Wszystkie", "Zdobyte", "Niezdobyte"],
     find: "szukaj",
     type_key: "wpisz",
@@ -1840,11 +1978,10 @@ const PL: Words = Words {
     set_key: "Otwieranie klawiszem",
     set_key_detail: "Pokazuje i chowa tę listę",
     set_pad: "Otwieranie padem",
-    set_pad_detail: "Przycisk Xbox / PS albo 2-3 przyciski naraz",
     set_position: "Miejsce powiadomień",
     set_position_detail: "Gdzie na ekranie pokazują się powiadomienia",
-    set_sound: "Dźwięk powiadomień",
-    set_sound_detail: "Dźwięk przy każdym odblokowaniu",
+    set_sound: "Głośność",
+    set_sound_detail: "Jak głośny jest dźwięk, albo wyłączony",
     set_lang: "Język",
     set_lang_detail: "Listy i powiadomień",
     lang_game: "Gra",
@@ -1866,7 +2003,7 @@ const PL: Words = Words {
     no: "Nie",
     default: "Domyślny",
     set_backup: "Kopia postępu",
-    set_backup_detail: "Kopia achievements.txt teraz; sama robi się też przy starcie, gdy postęp się zmienił",
+    set_backup_detail: "Kopiuje postęp teraz; sama robi się też przy starcie, gdy postęp się zmienił",
     set_restore: "Przywróć ostatnią kopię",
     set_restore_detail: "Obecny postęp najpierw trafia do kopii",
     backup_none: "Brak kopii",
@@ -1886,7 +2023,6 @@ const PL: Words = Words {
         "Minimalny",
         "Szkło",
     ],
-    pad_guide: "Przycisk Xbox / PS",
     off: "Wyłączone",
     positions: [
         "Prawy górny róg",
@@ -1927,9 +2063,8 @@ const DE: Words = Words {
     page_jump: "blättern",
     close: "schließen",
     points: "Pkt.",
-    kept: "Nur auf diesem PC gespeichert (achievements.txt). Kein Konto, kein Netz.",
+    kept: "Nur auf diesem PC gespeichert. Kein Konto, kein Netz.",
     nothing: "Noch nichts freigeschaltet.",
-    names_hint: "Namen und Beschreibungen: achievements-names.txt (12=Name | Beschreibung | 20)",
     filters: ["Alle", "Freigeschaltet", "Gesperrt"],
     find: "suchen",
     type_key: "tippen",
@@ -1955,11 +2090,10 @@ const DE: Words = Words {
     set_key: "Mit einer Taste öffnen",
     set_key_detail: "Zeigt und verbirgt diese Liste",
     set_pad: "Mit dem Pad öffnen",
-    set_pad_detail: "Die Xbox-/PS-Taste oder 2-3 Tasten zusammen",
     set_position: "Ort der Meldungen",
     set_position_detail: "Wo die Meldungen auf dem Bildschirm erscheinen",
-    set_sound: "Meldungston",
-    set_sound_detail: "Ein Ton bei jedem Freischalten",
+    set_sound: "Lautstärke",
+    set_sound_detail: "Wie laut der Ton ist, oder aus",
     set_lang: "Sprache",
     set_lang_detail: "Der Liste und der Meldungen",
     lang_game: "Spiel",
@@ -1981,7 +2115,7 @@ const DE: Words = Words {
     no: "Nein",
     default: "Standard",
     set_backup: "Fortschritt sichern",
-    set_backup_detail: "Kopiert achievements.txt daneben (auch bei jedem Start)",
+    set_backup_detail: "Kopiert den Fortschritt jetzt (auch bei jedem Start)",
     set_restore: "Letzte Kopie wiederherstellen",
     set_restore_detail: "Der jetzige Fortschritt wird vorher gesichert",
     backup_none: "Noch keine Kopie",
@@ -2001,7 +2135,6 @@ const DE: Words = Words {
         "Minimal",
         "Glas",
     ],
-    pad_guide: "Xbox-/PS-Taste",
     off: "Aus",
     positions: [
         "Oben rechts",
@@ -2043,9 +2176,8 @@ const FR: Words = Words {
     page_jump: "défiler",
     close: "fermer",
     points: "pts",
-    kept: "Gardé sur ce PC uniquement (achievements.txt). Sans compte ni réseau.",
+    kept: "Gardé sur ce PC uniquement. Sans compte ni réseau.",
     nothing: "Rien de déverrouillé pour l'instant.",
-    names_hint: "Noms et descriptions : achievements-names.txt (12=Nom | Description | 20)",
     filters: ["Tous", "Déverrouillés", "Verrouillés"],
     find: "rechercher",
     type_key: "saisir",
@@ -2071,11 +2203,10 @@ const FR: Words = Words {
     set_key: "Ouvrir avec une touche",
     set_key_detail: "Affiche et masque cette liste",
     set_pad: "Ouvrir avec la manette",
-    set_pad_detail: "Le bouton Xbox / PS, ou 2-3 boutons maintenus ensemble",
     set_position: "Position des notifications",
     set_position_detail: "L'endroit de l'écran où elles apparaissent",
-    set_sound: "Son des notifications",
-    set_sound_detail: "Un son à chaque déverrouillage",
+    set_sound: "Volume",
+    set_sound_detail: "Le volume du son, ou coupé",
     set_lang: "Langue",
     set_lang_detail: "De la liste et des notifications",
     lang_game: "Jeu",
@@ -2097,7 +2228,7 @@ const FR: Words = Words {
     no: "Non",
     default: "Par défaut",
     set_backup: "Sauvegarder la progression",
-    set_backup_detail: "Copie achievements.txt à côté (aussi à chaque démarrage)",
+    set_backup_detail: "Copie la progression maintenant (aussi à chaque démarrage)",
     set_restore: "Restaurer la dernière copie",
     set_restore_detail: "La progression actuelle est d'abord copiée",
     backup_none: "Aucune copie",
@@ -2117,7 +2248,6 @@ const FR: Words = Words {
         "Minimal",
         "Verre",
     ],
-    pad_guide: "Bouton Xbox / PS",
     off: "Désactivé",
     positions: [
         "En haut à droite",
@@ -2159,9 +2289,8 @@ const IT: Words = Words {
     page_jump: "scorri",
     close: "chiudi",
     points: "pt",
-    kept: "Salvato solo su questo PC (achievements.txt). Nessun account, nessuna rete.",
+    kept: "Salvato solo su questo PC. Nessun account, nessuna rete.",
     nothing: "Ancora nulla di sbloccato.",
-    names_hint: "Nomi e descrizioni: achievements-names.txt (12=Nome | Descrizione | 20)",
     filters: ["Tutti", "Sbloccati", "Bloccati"],
     find: "cerca",
     type_key: "scrivi",
@@ -2186,11 +2315,10 @@ const IT: Words = Words {
     set_key: "Apri con un tasto",
     set_key_detail: "Mostra e nasconde questa lista",
     set_pad: "Apri con il pad",
-    set_pad_detail: "Il tasto Xbox / PS, o 2-3 tasti premuti insieme",
     set_position: "Posizione delle notifiche",
     set_position_detail: "Dove compaiono sullo schermo le notifiche",
-    set_sound: "Suono delle notifiche",
-    set_sound_detail: "Un suono a ogni sblocco",
+    set_sound: "Volume",
+    set_sound_detail: "Quanto è forte il suono, o spento",
     set_lang: "Lingua",
     set_lang_detail: "Della lista e delle notifiche",
     lang_game: "Gioco",
@@ -2212,7 +2340,7 @@ const IT: Words = Words {
     no: "No",
     default: "Predefinito",
     set_backup: "Copia dei progressi",
-    set_backup_detail: "Copia achievements.txt accanto (anche a ogni avvio)",
+    set_backup_detail: "Copia ora i progressi (anche a ogni avvio)",
     set_restore: "Ripristina l'ultima copia",
     set_restore_detail: "I progressi attuali vengono prima copiati",
     backup_none: "Nessuna copia",
@@ -2232,7 +2360,6 @@ const IT: Words = Words {
         "Minimale",
         "Vetro",
     ],
-    pad_guide: "Tasto Xbox / PS",
     off: "Disattivato",
     positions: [
         "In alto a destra",
@@ -2274,9 +2401,8 @@ const ES: Words = Words {
     page_jump: "desplazar",
     close: "cerrar",
     points: "pts",
-    kept: "Guardado solo en este PC (achievements.txt). Sin cuenta ni red.",
+    kept: "Guardado solo en este PC. Sin cuenta ni red.",
     nothing: "Aún no hay nada desbloqueado.",
-    names_hint: "Nombres y descripciones: achievements-names.txt (12=Nombre | Descripción | 20)",
     filters: ["Todos", "Desbloqueados", "Bloqueados"],
     find: "buscar",
     type_key: "escribir",
@@ -2301,11 +2427,10 @@ const ES: Words = Words {
     set_key: "Abrir con una tecla",
     set_key_detail: "Muestra y oculta esta lista",
     set_pad: "Abrir con el mando",
-    set_pad_detail: "El botón Xbox / PS, o 2-3 botones a la vez",
     set_position: "Posición de los avisos",
     set_position_detail: "Dónde aparecen los avisos en la pantalla",
-    set_sound: "Sonido de los avisos",
-    set_sound_detail: "Un sonido con cada desbloqueo",
+    set_sound: "Volumen",
+    set_sound_detail: "Lo fuerte que suena, o apagado",
     set_lang: "Idioma",
     set_lang_detail: "De la lista y los avisos",
     lang_game: "Juego",
@@ -2327,7 +2452,7 @@ const ES: Words = Words {
     no: "No",
     default: "Predeterminado",
     set_backup: "Copia del progreso",
-    set_backup_detail: "Copia achievements.txt al lado (también en cada inicio)",
+    set_backup_detail: "Copia el progreso ahora (también en cada inicio)",
     set_restore: "Restaurar la última copia",
     set_restore_detail: "El progreso actual se copia antes",
     backup_none: "Sin copias",
@@ -2347,7 +2472,6 @@ const ES: Words = Words {
         "Mínimo",
         "Cristal",
     ],
-    pad_guide: "Botón Xbox / PS",
     off: "Desactivado",
     positions: [
         "Arriba a la derecha",
@@ -2389,9 +2513,8 @@ const PT: Words = Words {
     page_jump: "rolar",
     close: "fechar",
     points: "pts",
-    kept: "Salvo só neste PC (achievements.txt). Sem conta, sem rede.",
+    kept: "Salvo só neste PC. Sem conta, sem rede.",
     nothing: "Nada desbloqueado ainda.",
-    names_hint: "Nomes e descrições: achievements-names.txt (12=Nome | Descrição | 20)",
     filters: ["Todas", "Desbloqueadas", "Bloqueadas"],
     find: "buscar",
     type_key: "digitar",
@@ -2416,11 +2539,10 @@ const PT: Words = Words {
     set_key: "Abrir com uma tecla",
     set_key_detail: "Mostra e esconde esta lista",
     set_pad: "Abrir com o controle",
-    set_pad_detail: "O botão Xbox / PS, ou 2-3 botões juntos",
     set_position: "Posição dos avisos",
     set_position_detail: "Onde os avisos aparecem na tela",
-    set_sound: "Som dos avisos",
-    set_sound_detail: "Um som a cada desbloqueio",
+    set_sound: "Volume",
+    set_sound_detail: "A altura do som, ou desligado",
     set_lang: "Idioma",
     set_lang_detail: "Da lista e dos avisos",
     lang_game: "Jogo",
@@ -2442,7 +2564,7 @@ const PT: Words = Words {
     no: "Não",
     default: "Padrão",
     set_backup: "Backup do progresso",
-    set_backup_detail: "Copia achievements.txt ao lado (também a cada início)",
+    set_backup_detail: "Copia o progresso agora (também a cada início)",
     set_restore: "Restaurar a última cópia",
     set_restore_detail: "O progresso atual é copiado antes",
     backup_none: "Nenhuma cópia",
@@ -2462,7 +2584,6 @@ const PT: Words = Words {
         "Mínimo",
         "Vidro",
     ],
-    pad_guide: "Botão Xbox / PS",
     off: "Desligado",
     positions: [
         "Canto superior direito",
@@ -2504,9 +2625,8 @@ const RU: Words = Words {
     page_jump: "листать",
     close: "закрыть",
     points: "очк.",
-    kept: "Хранится только на этом ПК (achievements.txt). Без аккаунта и сети.",
+    kept: "Хранится только на этом ПК. Без аккаунта и сети.",
     nothing: "Пока ничего не получено.",
-    names_hint: "Названия и описания: achievements-names.txt (12=Название | Описание | 20)",
     filters: ["Все", "Полученные", "Неполученные"],
     find: "поиск",
     type_key: "ввод",
@@ -2531,11 +2651,10 @@ const RU: Words = Words {
     set_key: "Открывать клавишей",
     set_key_detail: "Показывает и скрывает этот список",
     set_pad: "Открывать геймпадом",
-    set_pad_detail: "Кнопка Xbox / PS или 2-3 кнопки вместе",
     set_position: "Место уведомлений",
     set_position_detail: "Где на экране появляются уведомления",
-    set_sound: "Звук уведомлений",
-    set_sound_detail: "Звук при каждом получении",
+    set_sound: "Громкость",
+    set_sound_detail: "Насколько громко, или без звука",
     set_lang: "Язык",
     set_lang_detail: "Списка и уведомлений",
     lang_game: "Игра",
@@ -2557,7 +2676,7 @@ const RU: Words = Words {
     no: "Нет",
     default: "По умолчанию",
     set_backup: "Копия прогресса",
-    set_backup_detail: "Копирует achievements.txt рядом (и при каждом запуске)",
+    set_backup_detail: "Копирует прогресс сейчас (и при каждом запуске)",
     set_restore: "Восстановить последнюю копию",
     set_restore_detail: "Текущий прогресс сначала копируется",
     backup_none: "Копий нет",
@@ -2577,7 +2696,6 @@ const RU: Words = Words {
         "Минимальный",
         "Стекло",
     ],
-    pad_guide: "Кнопка Xbox / PS",
     off: "Выкл.",
     positions: [
         "Справа сверху",
@@ -2624,9 +2742,8 @@ const JA: Words = Words {
     page_jump: "スクロール",
     close: "閉じる",
     points: "pt",
-    kept: "このPCにのみ保存 (achievements.txt)。アカウントもネットワークも使いません。",
+    kept: "このPCにのみ保存。アカウントもネットワークも使いません。",
     nothing: "まだ何も解除されていません。",
-    names_hint: "名前と説明: achievements-names.txt (12=名前 | 説明 | 20)",
     filters: ["すべて", "解除済み", "未解除"],
     find: "検索",
     type_key: "入力",
@@ -2649,11 +2766,10 @@ const JA: Words = Words {
     set_key: "キーで開く",
     set_key_detail: "このリストを表示・非表示にします",
     set_pad: "パッドで開く",
-    set_pad_detail: "Xbox / PS ボタン、または 2〜3 個のボタンの同時押し",
     set_position: "通知の位置",
     set_position_detail: "解除通知を画面のどこに出すか",
-    set_sound: "通知音",
-    set_sound_detail: "解除のたびに音を鳴らします",
+    set_sound: "音量",
+    set_sound_detail: "音の大きさ、またはオフ",
     set_lang: "言語",
     set_lang_detail: "リストと通知の言語",
     lang_game: "ゲーム",
@@ -2675,7 +2791,7 @@ const JA: Words = Words {
     no: "いいえ",
     default: "デフォルト",
     set_backup: "進行状況のバックアップ",
-    set_backup_detail: "achievements.txt を隣にコピー (起動時にも)",
+    set_backup_detail: "進行状況を今コピー (起動時にも)",
     set_restore: "最新のコピーを復元",
     set_restore_detail: "現在の進行状況は先にコピーされます",
     backup_none: "コピーなし",
@@ -2695,7 +2811,6 @@ const JA: Words = Words {
         "ミニマル",
         "ガラス",
     ],
-    pad_guide: "Xbox / PS ボタン",
     off: "オフ",
     positions: ["右上", "上・中央", "下・中央", "右下", "左上", "左下"],
     press_key: "キーを押してください (Ctrl / Shift / Alt との組み合わせも可)...",
@@ -2730,9 +2845,8 @@ const KO: Words = Words {
     page_jump: "스크롤",
     close: "닫기",
     points: "점",
-    kept: "이 PC에만 저장됨 (achievements.txt). 계정도 네트워크도 쓰지 않습니다.",
+    kept: "이 PC에만 저장됨. 계정도 네트워크도 쓰지 않습니다.",
     nothing: "아직 달성한 도전 과제가 없습니다.",
-    names_hint: "이름과 설명: achievements-names.txt (12=이름 | 설명 | 20)",
     filters: ["전체", "달성", "잠김"],
     find: "검색",
     type_key: "입력",
@@ -2755,11 +2869,10 @@ const KO: Words = Words {
     set_key: "키로 열기",
     set_key_detail: "이 목록을 보이거나 숨깁니다",
     set_pad: "패드로 열기",
-    set_pad_detail: "Xbox / PS 버튼 또는 2~3개 버튼 동시 누르기",
     set_position: "알림 위치",
     set_position_detail: "달성 알림이 화면에 나타나는 곳",
-    set_sound: "알림 소리",
-    set_sound_detail: "달성할 때마다 소리를 냅니다",
+    set_sound: "음량",
+    set_sound_detail: "소리의 크기 또는 끔",
     set_lang: "언어",
     set_lang_detail: "목록과 알림의 언어",
     lang_game: "게임",
@@ -2781,7 +2894,7 @@ const KO: Words = Words {
     no: "아니요",
     default: "기본값",
     set_backup: "진행 상황 백업",
-    set_backup_detail: "achievements.txt를 옆에 복사 (시작할 때마다도)",
+    set_backup_detail: "진행 상황을 지금 복사 (시작할 때마다도)",
     set_restore: "마지막 사본 복원",
     set_restore_detail: "현재 진행 상황을 먼저 복사합니다",
     backup_none: "사본 없음",
@@ -2801,7 +2914,6 @@ const KO: Words = Words {
         "미니멀",
         "유리",
     ],
-    pad_guide: "Xbox / PS 버튼",
     off: "끔",
     positions: [
         "오른쪽 위",
@@ -2843,9 +2955,8 @@ const ZH_HANS: Words = Words {
     page_jump: "滚动",
     close: "关闭",
     points: "分",
-    kept: "仅保存在此电脑上 (achievements.txt)。无账户，无网络。",
+    kept: "仅保存在此电脑上。无账户，无网络。",
     nothing: "尚未解锁任何成就。",
-    names_hint: "名称和描述：achievements-names.txt (12=名称 | 描述 | 20)",
     filters: ["全部", "已解锁", "未解锁"],
     find: "搜索",
     type_key: "输入",
@@ -2868,11 +2979,10 @@ const ZH_HANS: Words = Words {
     set_key: "用按键打开",
     set_key_detail: "显示或隐藏此列表",
     set_pad: "用手柄打开",
-    set_pad_detail: "Xbox / PS 按钮，或同时按住 2-3 个按钮",
     set_position: "通知位置",
     set_position_detail: "解锁通知在屏幕上的位置",
-    set_sound: "通知音效",
-    set_sound_detail: "每次解锁时播放音效",
+    set_sound: "音量",
+    set_sound_detail: "声音大小，或关闭",
     set_lang: "语言",
     set_lang_detail: "列表和通知的语言",
     lang_game: "游戏",
@@ -2894,7 +3004,7 @@ const ZH_HANS: Words = Words {
     no: "否",
     default: "默认",
     set_backup: "备份进度",
-    set_backup_detail: "将 achievements.txt 复制到旁边（每次启动时也会）",
+    set_backup_detail: "立即复制进度（每次启动时也会）",
     set_restore: "恢复最近的副本",
     set_restore_detail: "会先复制当前进度",
     backup_none: "暂无副本",
@@ -2908,7 +3018,6 @@ const ZH_HANS: Words = Words {
     set_theme: "通知样式",
     set_theme_detail: "解锁通知的外观",
     themes: ["原版", "Xbox 风格", "PlayStation 风格", "简约", "玻璃"],
-    pad_guide: "Xbox / PS 按钮",
     off: "关",
     positions: ["右上", "顶部居中", "底部居中", "右下", "左上", "左下"],
     press_key: "请按一个键（可配合 Ctrl / Shift / Alt）...",
@@ -2943,9 +3052,8 @@ const ZH_HANT: Words = Words {
     page_jump: "捲動",
     close: "關閉",
     points: "分",
-    kept: "僅儲存在這台電腦上 (achievements.txt)。無帳號，無網路。",
+    kept: "僅儲存在這台電腦上。無帳號，無網路。",
     nothing: "尚未解鎖任何成就。",
-    names_hint: "名稱與說明：achievements-names.txt (12=名稱 | 說明 | 20)",
     filters: ["全部", "已解鎖", "未解鎖"],
     find: "搜尋",
     type_key: "輸入",
@@ -2968,11 +3076,10 @@ const ZH_HANT: Words = Words {
     set_key: "用按鍵開啟",
     set_key_detail: "顯示或隱藏此清單",
     set_pad: "用控制器開啟",
-    set_pad_detail: "Xbox / PS 按鈕，或同時按住 2-3 個按鈕",
     set_position: "通知位置",
     set_position_detail: "解鎖通知在畫面上的位置",
-    set_sound: "通知音效",
-    set_sound_detail: "每次解鎖時播放音效",
+    set_sound: "音量",
+    set_sound_detail: "聲音大小，或關閉",
     set_lang: "語言",
     set_lang_detail: "清單與通知的語言",
     lang_game: "遊戲",
@@ -2994,7 +3101,7 @@ const ZH_HANT: Words = Words {
     no: "否",
     default: "預設",
     set_backup: "備份進度",
-    set_backup_detail: "將 achievements.txt 複製到旁邊（每次啟動時也會）",
+    set_backup_detail: "立即複製進度（每次啟動時也會）",
     set_restore: "還原最近的副本",
     set_restore_detail: "會先複製目前進度",
     backup_none: "尚無副本",
@@ -3008,7 +3115,6 @@ const ZH_HANT: Words = Words {
     set_theme: "通知樣式",
     set_theme_detail: "解鎖通知的外觀",
     themes: ["原版", "Xbox 風格", "PlayStation 風格", "簡約", "玻璃"],
-    pad_guide: "Xbox / PS 按鈕",
     off: "關",
     positions: ["右上", "頂部置中", "底部置中", "右下", "左上", "左下"],
     press_key: "請按一個鍵（可搭配 Ctrl / Shift / Alt）...",
@@ -3043,9 +3149,8 @@ const TR: Words = Words {
     page_jump: "kaydır",
     close: "kapat",
     points: "puan",
-    kept: "Yalnızca bu bilgisayarda tutulur (achievements.txt). Hesap yok, ağ yok.",
+    kept: "Yalnızca bu bilgisayarda tutulur. Hesap yok, ağ yok.",
     nothing: "Henüz açılan bir başarım yok.",
-    names_hint: "Adlar ve açıklamalar: achievements-names.txt (12=Ad | Açıklama | 20)",
     filters: ["Tümü", "Açılan", "Kilitli"],
     find: "ara",
     type_key: "yaz",
@@ -3070,11 +3175,10 @@ const TR: Words = Words {
     set_key: "Tuşla aç",
     set_key_detail: "Bu listeyi gösterir ve gizler",
     set_pad: "Kumandayla aç",
-    set_pad_detail: "Xbox / PS tuşu ya da birlikte basılan 2-3 tuş",
     set_position: "Bildirim konumu",
     set_position_detail: "Bildirimlerin ekrandaki yeri",
-    set_sound: "Bildirim sesi",
-    set_sound_detail: "Her açılışta bir ses",
+    set_sound: "Ses düzeyi",
+    set_sound_detail: "Sesin ne kadar yüksek olduğu ya da kapalı",
     set_lang: "Dil",
     set_lang_detail: "Liste ve bildirimlerin dili",
     lang_game: "Oyun",
@@ -3096,7 +3200,7 @@ const TR: Words = Words {
     no: "Hayır",
     default: "Varsayılan",
     set_backup: "İlerlemeyi yedekle",
-    set_backup_detail: "achievements.txt dosyasını yanına kopyalar (her açılışta da)",
+    set_backup_detail: "İlerlemeyi şimdi kopyalar (her açılışta da)",
     set_restore: "Son kopyayı geri yükle",
     set_restore_detail: "Mevcut ilerleme önce kopyalanır",
     backup_none: "Henüz kopya yok",
@@ -3110,7 +3214,6 @@ const TR: Words = Words {
     set_theme: "Bildirim stili",
     set_theme_detail: "Bildirimlerin görünümü",
     themes: ["Orijinal", "Xbox tarzı", "PlayStation tarzı", "Sade", "Cam"],
-    pad_guide: "Xbox / PS tuşu",
     off: "Kapalı",
     positions: [
         "Sağ üst",
@@ -3710,13 +3813,18 @@ fn scale(h: u32) -> f32 {
 /// The mask of a rectangle with corners rounded by `r`, `w` x `h`.
 fn rounded_mask(w: u32, h: u32, r: f32) -> Vec<bool> {
     let (fw, fh) = (w as f32, h as f32);
-    (0..h)
-        .flat_map(|y| {
-            (0..w).map(move |x| {
-                paint::rounded_distance(0.0, 0.0, fw, fh, r, x as f32 + 0.5, y as f32 + 0.5) <= 0.0
-            })
-        })
-        .collect()
+    let mut mask = vec![true; (w * h) as usize];
+    // Only the corners have anything out of it.
+    let bow = r.ceil().max(0.0) as u32;
+    let near = |at: u32, end: u32| at < bow || at + bow >= end;
+    for y in (0..h).filter(|&y| near(y, h)) {
+        for x in (0..w).filter(|&x| near(x, w)) {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            mask[(y * w + x) as usize] =
+                paint::rounded_distance(0.0, 0.0, fw, fh, r, px, py) <= 0.0;
+        }
+    }
+    mask
 }
 
 // ------------------------------------------------------------ the notice
@@ -3944,7 +4052,7 @@ fn caps_top(cy: f32, f: paint::Font) -> f32 {
 }
 
 /// Where text in `f` starts so that its small letters' middle is at `cy`.
-fn small_top(cy: f32, f: paint::Font) -> f32 {
+pub(crate) fn small_top(cy: f32, f: paint::Font) -> f32 {
     cy - 0.623 * f.1 as f32
 }
 
@@ -4561,6 +4669,16 @@ enum Action {
     Reveal(u32),
     /// A revealed one is masked again.
     Conceal(u32),
+    /// The checklist's counts are read from the running game.
+    Read,
+    /// The checklist's line is gone into: the right column.
+    Enter,
+    /// A mission's name is shown before its turn.
+    Unveil,
+    /// Something shows on the map, or no more.
+    Show(bool),
+    /// Something on the checklist is ticked, or its tick taken back.
+    Tick(checklist::Tick),
 }
 
 /// One line of the page.
@@ -4584,6 +4702,34 @@ enum Item {
     Nothing,
     /// Nothing matches the search.
     NoMatch,
+    /// The checklist's row that reads the counts from the running game.
+    Reading(checklist::Reading),
+    /// The heading over the checklist's parts, which unfolds them all (when
+    /// one is folded) or folds them.
+    Unfold(bool),
+    /// One of the checklist's parts, folded or with its lines under it: how
+    /// many of them are done of how many, and how far it is in all.
+    Part {
+        part: checklist::Part,
+        done: usize,
+        n: usize,
+        far: f32,
+        open: bool,
+    },
+    /// A line of the checklist.
+    Goal(checklist::Goal),
+    /// In the right column: the line's number, one more or one less.
+    Count(checklist::Goal),
+    /// A row about the map: a layer, a heat map, a place.
+    Map(map::Row),
+    /// A box for each of them, as many ticked as there are.
+    Dots { have: u32, need: u32, all: u32 },
+    /// A heading over steps, which folds them or ticks them all.
+    Head(checklist::Head),
+    /// Under one that folds: ticks them all.
+    Every(checklist::Head),
+    /// A single mission, place or task.
+    Step(checklist::Shown),
 }
 
 /// The gap under a card, at 1080 rows.
@@ -4594,12 +4740,39 @@ impl Item {
     fn height(&self) -> f32 {
         match self {
             Item::Heading(..) => 46.0,
+            Item::Map(row) => row.height(),
+            Item::Reading(_) | Item::Part { .. } => 64.0,
+            Item::Unfold(_) => 40.0,
+            Item::Goal(_) => 44.0,
+            Item::Count(_) => 70.0,
+            Item::Dots { all, .. } => {
+                all.div_ceil(checklist_page::DOTS) as f32 * checklist_page::DOT + 2.0 * GAP
+            }
+            Item::Head(_) | Item::Step(_) => 48.0,
+            Item::Every(_) => 38.0,
             _ => 90.0,
         }
     }
 
     fn selectable(&self) -> bool {
-        !matches!(self, Item::Heading(..))
+        !matches!(self, Item::Heading(..) | Item::Dots { .. })
+    }
+
+    /// Which card it is, whatever it shows: to find it again when the list
+    /// is made anew.
+    fn ident(&self) -> Option<String> {
+        Some(match self {
+            Item::One { id, .. } | Item::Masked { id, .. } => format!("one {id}"),
+            Item::Reading(_) => "reading".into(),
+            Item::Unfold(_) => "unfold".into(),
+            Item::Part { part, .. } => format!("part {part:?}"),
+            Item::Goal(goal) => format!("line {}", goal.line.key),
+            Item::Count(goal) => format!("count {}", goal.line.key),
+            Item::Head(head) => format!("head {}", head.title),
+            Item::Every(head) => format!("every {}", head.title),
+            Item::Step(step) => format!("step {}", step.place_key()),
+            _ => return None,
+        })
     }
 
     /// What choosing it does.
@@ -4613,6 +4786,48 @@ impl Item {
             {
                 Some(Action::Conceal(*id))
             }
+            Item::Reading(reading) if *reading != checklist::Reading::Busy => Some(Action::Read),
+            Item::Part { open: true, .. } => Some(Action::Collapse),
+            Item::Part { .. } => Some(Action::Expand),
+            Item::Unfold(true) => Some(Action::Expand),
+            Item::Unfold(false) => Some(Action::Collapse),
+            Item::Goal(_) => Some(Action::Enter),
+            Item::Map(row) => Some(match (row, row.unfolded()) {
+                (_, Some(true)) => Action::Collapse,
+                (_, Some(false)) => Action::Expand,
+                (map::Row::Whole { on, .. }, _) => Action::Show(*on),
+                (map::Row::Counted, _) => Action::Show(true),
+                (map::Row::HideDone(on), _) => Action::Show(*on),
+                (map::Row::Place { .. } | map::Row::Species { switch: false, .. }, _) => {
+                    let can = match row {
+                        map::Row::Place { place, .. } => map::can_tick_now(*place),
+                        map::Row::Species { species, .. } => map::can_tick_met(*species),
+                        _ => None,
+                    };
+                    return can.map(|on| {
+                        Action::Tick(if on {
+                            checklist::Tick::Need
+                        } else {
+                            checklist::Tick::Off
+                        })
+                    });
+                }
+                (
+                    map::Row::Layer { on, .. }
+                    | map::Row::Species {
+                        on, switch: true, ..
+                    },
+                    _,
+                ) => Action::Show(!on),
+                _ => Action::Enter,
+            }),
+            Item::Count(goal) => goal.tick().map(Action::Tick),
+            Item::Head(checklist::Head { open: Some(o), .. }) => {
+                Some(if *o { Action::Collapse } else { Action::Expand })
+            }
+            Item::Head(head) | Item::Every(head) => head.tick().map(Action::Tick),
+            Item::Step(step) if step.veiled => Some(Action::Unveil),
+            Item::Step(step) => step.tick().map(Action::Tick),
             _ => None,
         }
     }
@@ -4702,27 +4917,37 @@ fn items(
     out
 }
 
-/// Which achievements the page lists.
+/// Which achievements the page lists, or that it shows the checklist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Filter {
     All,
     Unlocked,
     Locked,
+    Checklist,
+    Map,
 }
 
 impl Filter {
-    const ALL: [Filter; 3] = [Filter::All, Filter::Unlocked, Filter::Locked];
+    const ALL: [Filter; 5] = [
+        Filter::All,
+        Filter::Unlocked,
+        Filter::Locked,
+        Filter::Checklist,
+        Filter::Map,
+    ];
 
     fn next(self) -> Filter {
         match self {
             Filter::All => Filter::Unlocked,
             Filter::Unlocked => Filter::Locked,
-            Filter::Locked => Filter::All,
+            Filter::Locked => Filter::Checklist,
+            Filter::Checklist => Filter::Map,
+            Filter::Map => Filter::All,
         }
     }
 
     fn prev(self) -> Filter {
-        self.next().next()
+        self.next().next().next().next()
     }
 
     fn keeps(self, section: Section) -> bool {
@@ -4730,6 +4955,7 @@ impl Filter {
             Filter::All => true,
             Filter::Unlocked => section == Section::Unlocked,
             Filter::Locked => section != Section::Unlocked,
+            Filter::Checklist | Filter::Map => false,
         }
     }
 }
@@ -4756,6 +4982,31 @@ fn folded(text: &str) -> String {
         })
         .filter(|c| *c != '\u{307}')
         .collect()
+}
+
+/// The unfolded heading (a set of cards, a chapter, a part) that what is
+/// chosen on the checklist lies under: where Back goes first, folding it.
+fn heading_back(items: &[Item], selected: usize, filter: Filter) -> Option<usize> {
+    if filter != Filter::Checklist {
+        return None;
+    }
+    // Whether it is a heading, and whether it is unfolded.
+    let heading = |item: &Item| match item {
+        Item::Head(head) => Some(head.open == Some(true)),
+        Item::Map(row) => row.unfolded(),
+        Item::Part { open, .. } => Some(*open),
+        _ => None,
+    };
+    if heading(items.get(selected)?).is_some() {
+        return None;
+    }
+    let up = (0..selected)
+        .rev()
+        .find_map(|i| Some((i, heading(&items[i])?)));
+    match up {
+        Some((at, true)) => Some(at),
+        _ => None,
+    }
 }
 
 /// `items` narrowed to the parts `filter` keeps and, with a `query`, to the
@@ -4828,11 +5079,56 @@ struct Layout {
     total: f32,
 }
 
+/// Which list of the page: the achievements', or the checklist's lines or
+/// what is in the one chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    List,
+    Left,
+    Right,
+    /// The map's list.
+    Layers,
+}
+
+/// Where what is in `line` of the checklist is listed: in the right column,
+/// or, with a map there, in the left one's place once it is gone into.
+fn inner_place(line: &str) -> Place {
+    if map::has(line) {
+        Place::Left
+    } else {
+        Place::Right
+    }
+}
+
+/// Where the map is on a page `(bw, bh)` large, if what `filter` shows has
+/// one.
+fn map_rect(filter: Filter, line: &str, (bw, bh): (f32, f32)) -> Option<map_page::Rect> {
+    match filter {
+        Filter::Map => Some(map_page::tab_rect(bw, bh)),
+        Filter::Checklist if map::has(line) => {
+            let (_, (x0, x1)) = checklist_page::spans(bw);
+            Some((x0, checklist_page::TOP, x1, bh - 62.0))
+        }
+        _ => None,
+    }
+}
+
+/// Lines of the page, the one chosen and how far they are scrolled.
+#[derive(Debug, Clone, Default)]
+struct Column {
+    items: Vec<Item>,
+    selected: usize,
+    scroll: f32,
+}
+
 /// The layout for an output `size` (at 1080 rows).
-fn layout(items: &[Item], (wk, hk): (f32, f32)) -> Layout {
+fn layout(items: &[Item], (wk, hk): (f32, f32), place: Place) -> Layout {
     let bw = 1240f32.min(wk - 40.0).max(600.0);
     let bh = 1010f32.min(hk - 70.0).max(400.0);
-    let top = 196.0;
+    let top = match place {
+        Place::List | Place::Layers => 196.0,
+        _ => checklist_page::TOP,
+    };
     let mut ys = Vec::with_capacity(items.len());
     let mut y = 0.0;
     for item in items {
@@ -4849,7 +5145,44 @@ fn layout(items: &[Item], (wk, hk): (f32, f32)) -> Layout {
     }
 }
 
+/// How far from its list a scroll bar is, and how wide.
+const BAR_GAP: f32 = 8.0;
+const BAR_WIDE: f32 = 7.0;
+
+/// The scroll bar held with the mouse: whether it is the other column's, and
+/// how far into its thumb.
+static BAR: Mutex<Option<(bool, f32)>> = Mutex::new(None);
+
+/// Paints the scroll bar of a list at `x` on the page (at 1080 rows).
+fn scroll_bar(c: &mut paint::Canvas, l: &Layout, x: f32, scroll: f32, k: f32) {
+    let Some((at, long)) = l.thumb(scroll) else {
+        return;
+    };
+    let (x, x1, r) = (x * k, (x + BAR_WIDE) * k, BAR_WIDE / 2.0 * k);
+    let (top, bottom) = (l.top * k, (l.top + l.view) * k);
+    c.rounded(x, top, x1, bottom, r, pal().track);
+    c.rounded(x, at * k, x1, (at + long) * k, r, pal().muted);
+}
+
 impl Layout {
+    /// The scroll bar's thumb: its top on the page and how long it is; None
+    /// when all of the list shows.
+    fn thumb(&self, scroll: f32) -> Option<(f32, f32)> {
+        let max = self.max_scroll();
+        (max > 0.0).then(|| {
+            let long = (self.view * self.view / (self.total - GAP)).max(34.0);
+            let part = (scroll / max).clamp(0.0, 1.0);
+            (self.top + (self.view - long) * part, long)
+        })
+    }
+
+    /// How far the list is scrolled with the thumb's top at `top`.
+    fn scrolled(&self, top: f32) -> f32 {
+        let long = self.thumb(0.0).map_or(0.0, |t| t.1);
+        let part = (top - self.top) / (self.view - long).max(1.0);
+        part.clamp(0.0, 1.0) * self.max_scroll()
+    }
+
     fn max_scroll(&self) -> f32 {
         (self.total - GAP - self.view).max(0.0)
     }
@@ -4870,6 +5203,12 @@ struct Board {
     items: Vec<Item>,
     selected: usize,
     scroll: f32,
+    /// The checklist's other column, the one not gone into.
+    other: Column,
+    /// The right column is gone into: `items` are its, else the left's.
+    deep: bool,
+    /// The checklist's line the right column shows.
+    line: &'static str,
     hidden: Hidden,
     filter: Filter,
     /// What was typed to look for.
@@ -4890,10 +5229,15 @@ struct Board {
     /// The actions held at the last poll, and when a held move repeats.
     held: u32,
     repeat_at: Option<std::time::Instant>,
+    /// Since when a move is held.
+    held_since: Option<std::time::Instant>,
     /// The output's size at 1080 rows, as last painted.
     size: (f32, f32),
     /// The gear's page, when it shows in place of the list.
     settings: Option<Settings>,
+    /// The welcome window, when it shows in place of the page (`settings`
+    /// then waits for a key or the pad for it).
+    welcome: Option<Welcome>,
 }
 
 static BOARD: Mutex<Board> = Mutex::new(Board {
@@ -4901,6 +5245,13 @@ static BOARD: Mutex<Board> = Mutex::new(Board {
     items: Vec::new(),
     selected: 0,
     scroll: 0.0,
+    other: Column {
+        items: Vec::new(),
+        selected: 0,
+        scroll: 0.0,
+    },
+    deep: false,
+    line: "story",
     hidden: Hidden::Folded,
     filter: Filter::All,
     search: String::new(),
@@ -4912,8 +5263,10 @@ static BOARD: Mutex<Board> = Mutex::new(Board {
     device: Device::Keys,
     held: 0,
     repeat_at: None,
+    held_since: None,
     size: (1920.0, 1080.0),
     settings: None,
+    welcome: None,
 });
 
 fn board() -> std::sync::MutexGuard<'static, Board> {
@@ -4923,11 +5276,193 @@ fn board() -> std::sync::MutexGuard<'static, Board> {
 impl Board {
     /// The lines again, from the progress and the names as they are now.
     fn refresh(&mut self) {
+        if self.filter == Filter::Checklist {
+            let left = checklist::items(config(), &self.search);
+            let (_, right) = checklist::steps(config(), &self.search, self.line);
+            (self.items, self.other.items) = if self.deep {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            map::relist(self.filter, self.line);
+            return;
+        }
+        if self.filter == Filter::Map {
+            self.items = map::rows(&self.search, config().lang);
+            map::relist(self.filter, "");
+            return;
+        }
         self.items = narrowed(
             items(&progress(), config(), &names(), &self.hidden),
             self.filter,
             &self.search,
         );
+    }
+
+    fn place(&self) -> Place {
+        match (self.filter, self.deep) {
+            // (The gear's page has all of the list's room.)
+            _ if self.settings.is_some() => Place::List,
+            (Filter::Checklist, false) => Place::Left,
+            (Filter::Checklist, true) => inner_place(self.line),
+            (Filter::Map, _) => Place::Layers,
+            _ => Place::List,
+        }
+    }
+
+    /// Where the map is on the page, if there is one.
+    fn map_rect(&self) -> Option<map_page::Rect> {
+        let l = layout(&[], self.size, Place::Right);
+        map_rect(self.filter, self.line, (l.bw, l.bh))
+    }
+
+    /// The map knows how large it is.
+    fn size_map(&self) {
+        if let Some((x0, y0, x1, y1)) = self.map_rect() {
+            map::sized((x1 - x0, y1 - y0));
+        }
+    }
+
+    /// The map goes to what is chosen in the checklist's right column.
+    fn follow(&mut self) {
+        if self.filter == Filter::Checklist && self.deep && !map_focused() {
+            self.size_map();
+            if map::follow(self.items.get(self.selected), false) {
+                self.refresh();
+                map::show_met();
+            }
+        }
+    }
+
+    /// Into the map, if there is one.
+    fn enter_map(&mut self) -> bool {
+        // (The weapons have pictures there, and no map.)
+        let there =
+            self.map_rect().is_some() && (self.filter == Filter::Map || self.line != map::WEAPONS);
+        if there {
+            map::focus(true, true);
+        }
+        there
+    }
+
+    fn layout(&self) -> Layout {
+        layout(&self.items, self.size, self.place())
+    }
+
+    /// The lists that show: whether it is the other column's, its layout, and
+    /// where its scroll bar is.
+    fn bars(&self) -> Vec<(bool, Layout, f32)> {
+        let l = self.layout();
+        let (left, right) = checklist_page::spans(l.bw);
+        let place = self.place();
+        let end = match place {
+            Place::List => l.bw - PAD,
+            Place::Left | Place::Layers => left.1,
+            Place::Right => right.1,
+        };
+        let mut out = vec![(false, l, end + BAR_GAP)];
+        if self.filter == Filter::Checklist && inner_place(self.line) == Place::Right {
+            let (place, end) = if self.deep {
+                (Place::Left, left.1)
+            } else {
+                (Place::Right, right.1)
+            };
+            let l = layout(&self.other.items, self.size, place);
+            out.push((true, l, end + BAR_GAP));
+        }
+        out
+    }
+
+    /// Goes to the checklist's other column.
+    fn cross(&mut self) {
+        std::mem::swap(&mut self.items, &mut self.other.items);
+        std::mem::swap(&mut self.selected, &mut self.other.selected);
+        std::mem::swap(&mut self.scroll, &mut self.other.scroll);
+        self.deep = !self.deep;
+    }
+
+    /// Into what is in the checklist's line chosen.
+    fn go_in(&mut self) {
+        self.cross();
+        self.settle(true);
+    }
+
+    /// Back by one level on the checklist: from what is under an unfolded
+    /// heading (a set of cards, a chapter, a part) to that heading, folded.
+    /// False when it is not under one.
+    fn back_one(&mut self) -> bool {
+        let Some(at) = heading_back(&self.items, self.selected, self.filter) else {
+            return false;
+        };
+        let was = self.selected;
+        self.selected = at;
+        if !self.choose() {
+            self.selected = was;
+            return false;
+        }
+        true
+    }
+
+    /// Back to the checklist's left column, if not on it.
+    fn surface(&mut self) -> bool {
+        let deep = self.deep;
+        if deep {
+            self.cross();
+            if map::follow(None, true) {
+                self.refresh();
+            }
+            map::show_line(false);
+        }
+        deep
+    }
+
+    /// The right column shows the checklist's line chosen on the left, from
+    /// where it goes on.
+    fn show_line(&mut self) {
+        let Some(Item::Goal(goal)) = self.items.get(self.selected) else {
+            return;
+        };
+        if self.deep || goal.line.key == self.line {
+            return;
+        }
+        self.line = goal.line.key;
+        map::follow(None, true);
+        self.other.items = checklist::steps(config(), &self.search, self.line).1;
+        self.go_on();
+        map::relist(self.filter, self.line);
+        self.size_map();
+        map::show_line(true);
+    }
+
+    /// The right column (not gone into) from its first step not done.
+    fn go_on(&mut self) {
+        self.cross();
+        let items = &self.items;
+        let first = |of: fn(&checklist::Shown) -> bool| {
+            items
+                .iter()
+                .position(|i| matches!(i, Item::Step(s) if of(s)))
+        };
+        let place = || {
+            let to_do = |i: &Item| matches!(i, Item::Map(row) if row.to_do());
+            items.iter().position(to_do)
+        };
+        let head = || {
+            let to_do = |i: &Item| matches!(i, Item::Head(h) if h.done < h.n());
+            items.iter().position(to_do)
+        };
+        self.selected = first(|s| s.next)
+            .or_else(|| first(|s| !s.had.done()))
+            .or_else(head)
+            .filter(|_| !matches!(items.first(), Some(Item::Count(_))))
+            .or_else(place)
+            .unwrap_or(0);
+        let l = self.layout();
+        // With some of those before it in sight.
+        let y = l.ys.get(self.selected).copied().unwrap_or(0.0);
+        self.scroll = (y - l.view / 3.0).clamp(0.0, l.max_scroll());
+        self.settle(true);
+        self.cross();
     }
 
     /// Keeps the choice on a card and in the list, and, with `follow`,
@@ -4941,7 +5476,7 @@ impl Board {
                 .or_else(|| (0..items.len()).rev().find(|&i| items[i].selectable()))
                 .unwrap_or(0);
         }
-        let l = layout(items, self.size);
+        let l = self.layout();
         if follow && let Some(&y) = l.ys.get(self.selected) {
             // A part's first card brings its heading along.
             let first = match self.selected.checked_sub(1) {
@@ -4957,6 +5492,19 @@ impl Board {
             }
         }
         self.scroll = self.scroll.clamp(0.0, l.max_scroll());
+        self.show_line();
+        if self.filter == Filter::Checklist {
+            // The other column may be shorter than it was.
+            let place = if self.deep {
+                Place::Left
+            } else {
+                inner_place(self.line)
+            };
+            let o = &mut self.other;
+            let l = layout(&o.items, self.size, place);
+            o.selected = o.selected.min(o.items.len().saturating_sub(1));
+            o.scroll = o.scroll.clamp(0.0, l.max_scroll());
+        }
     }
 
     /// Chooses the next card down or up; false at the end.
@@ -4974,9 +5522,26 @@ impl Board {
     /// one before, when on its first card already).
     fn section(&mut self, down: bool) {
         let items = &self.items;
+        // The checklist's parts are chosen themselves.
+        if matches!(self.filter, Filter::Checklist | Filter::Map) {
+            let part = |&i: &usize| match &items[i] {
+                Item::Part { .. } | Item::Head(_) => true,
+                Item::Map(row) => row.unfolded().is_some(),
+                _ => false,
+            };
+            let next = if down {
+                (self.selected + 1..items.len())
+                    .find(part)
+                    .or_else(|| items.len().checked_sub(1))
+            } else {
+                (0..self.selected).rev().find(part).or(Some(0))
+            };
+            self.selected = next.unwrap_or(0);
+            return;
+        }
         let first_after = |h: usize| (h + 1..items.len()).find(|&i| items[i].selectable());
         let heads: Vec<usize> = (0..items.len())
-            .filter(|&i| matches!(items[i], Item::Heading(..)))
+            .filter(|&i| !items[i].selectable())
             .collect();
         let at = self.selected;
         let next = if down {
@@ -5005,7 +5570,7 @@ impl Board {
 
     /// Chooses the card about a list's height down or up.
     fn page(&mut self, down: bool) {
-        let l = layout(&self.items, self.size);
+        let l = self.layout();
         let start = l.ys.get(self.selected).copied().unwrap_or(0.0);
         // A whole page: as far as the list shows, less one card.
         let card = self.items.get(self.selected).map_or(0.0, Item::height);
@@ -5029,15 +5594,73 @@ impl Board {
             self.selected = h + 1;
             // Listed: their heading goes to the top, so that they show.
             if listed {
-                self.scroll = layout(&self.items, self.size).ys[h];
+                self.scroll = self.layout().ys[h];
             }
         }
         self.settle(true);
     }
 
+    /// Shows what was unfolded under the chosen card, as much as fits with
+    /// the card itself.
+    fn show_unfolded(&mut self) {
+        let before = self.items.len();
+        self.refresh();
+        self.settle(true);
+        let l = self.layout();
+        if self.items.len() > before
+            && let Some(&top) = l.ys.get(self.selected)
+        {
+            let last = self.selected + self.items.len() - before;
+            let bottom = l.ys[last] + self.items[last].height() - GAP;
+            self.scroll = self.scroll.max((bottom - l.view).min(top));
+            self.settle(true);
+        }
+    }
+
     /// Does what choosing the chosen card does, if anything.
     fn choose(&mut self) -> bool {
+        if let Some(Item::Map(row)) = self.items.get(self.selected) {
+            match map::choose(row) {
+                map::Did::Nothing => return false,
+                map::Did::Changed => self.refresh(),
+                map::Did::Folded => self.show_unfolded(),
+                map::Did::Entered => {
+                    self.refresh();
+                    self.enter_map();
+                }
+            }
+            return true;
+        }
         match self.items.get(self.selected).and_then(Item::action) {
+            Some(Action::Expand | Action::Collapse) if self.filter == Filter::Checklist => {
+                match &self.items[self.selected] {
+                    // (What a search finds stays shown.)
+                    Item::Part { part, .. } if self.search.trim().is_empty() => {
+                        checklist::fold(*part);
+                        self.show_unfolded();
+                    }
+                    // (Under a search only those of a line found by its
+                    // name fold.)
+                    Item::Head(head) => {
+                        checklist::head_folded(head);
+                        self.show_unfolded();
+                    }
+                    Item::Unfold(open) => {
+                        checklist::fold_all(*open);
+                        self.refresh();
+                        self.settle(true);
+                    }
+                    _ => return false,
+                }
+            }
+            Some(Action::Enter) => self.go_in(),
+            Some(Action::Show(_)) => return false,
+            Some(Action::Unveil) => {
+                if let Some(Item::Step(step)) = self.items.get(self.selected) {
+                    checklist::unveil(step);
+                }
+                self.refresh();
+            }
             Some(Action::Expand) => self.hide_as(Hidden::Listed(BTreeSet::new())),
             Some(Action::Collapse) => self.hide_as(Hidden::Folded),
             Some(Action::Reveal(id) | Action::Conceal(id)) => {
@@ -5050,26 +5673,137 @@ impl Board {
                 self.refresh();
                 self.settle(true);
             }
+            Some(Action::Read) => {
+                checklist::read(config(), true);
+                self.refresh();
+            }
+            Some(Action::Tick(tick)) => {
+                match self.items.get(self.selected) {
+                    Some(Item::Count(goal)) => checklist::ticked(goal, tick),
+                    Some(Item::Head(head) | Item::Every(head)) => {
+                        checklist::head_ticked(head, tick);
+                    }
+                    Some(Item::Step(step)) => checklist::step_ticked(step, tick),
+                    _ => {}
+                }
+                self.refresh();
+            }
             None => return false,
+        }
+        true
+    }
+
+    /// The chosen line of the checklist has one more, or one less; false
+    /// when there is none or it cannot.
+    fn count(&mut self, more: bool) -> bool {
+        let done = match self.items.get(self.selected) {
+            Some(Item::Count(goal)) => checklist::stepped(goal, more),
+            _ => false,
+        };
+        if done {
+            self.refresh();
+        }
+        done
+    }
+
+    /// Left or right on the checklist: between its columns, its parts folded
+    /// or unfolded, and one less or one more of the number chosen; `again`
+    /// when it repeats, held. False when it did nothing.
+    fn sideways(&mut self, more: bool, again: bool) -> bool {
+        if self.filter == Filter::Map {
+            return match self.items.get(self.selected) {
+                Some(Item::Map(row)) if row.unfolded() == Some(!more) => self.choose(),
+                Some(Item::Map(_)) if !more => {
+                    // To the heading it is under.
+                    let head = |&i: &usize| matches!(&self.items[i], Item::Map(r) if r.unfolded().is_some());
+                    let up = (0..self.selected).rev().find(head);
+                    up.map(|i| self.selected = i).is_some()
+                }
+                _ => more && !again && self.enter_map(),
+            };
+        }
+        if self.filter != Filter::Checklist {
+            return false;
+        }
+        if self.deep {
+            // What folds does first.
+            let open = match self.items.get(self.selected) {
+                Some(Item::Head(head)) => head.open,
+                Some(Item::Map(row)) => row.unfolded(),
+                _ => None,
+            };
+            if open == Some(!more) {
+                return self.choose();
+            }
+            return self.count(more)
+                || !again
+                    && if more {
+                        self.enter_map()
+                    } else {
+                        self.surface()
+                    };
+        }
+        match self.items.get(self.selected) {
+            Some(Item::Goal(_)) if more => self.go_in(),
+            Some(Item::Goal(_)) => {
+                let part = |&i: &usize| matches!(self.items[i], Item::Part { .. });
+                self.selected = (0..self.selected).rev().find(part).unwrap_or(0);
+            }
+            Some(Item::Part { open, .. }) if *open != more => return self.choose(),
+            _ => return false,
         }
         true
     }
 
     /// Lists what `filter` keeps, or the search as it is now, from the top.
     fn narrow(&mut self, filter: Filter) {
+        if matches!(filter, Filter::Checklist | Filter::Map) && self.filter != filter {
+            checklist::read(config(), false);
+        }
         self.filter = filter;
+        GEAR_FOCUS.store(false, Ordering::Relaxed);
+        map::leave();
+        map::relist(filter, self.line);
+        map::follow(None, true);
+        self.deep = false;
         self.refresh();
         self.selected = 0;
         self.scroll = 0.0;
+        if filter == Filter::Checklist {
+            // The line shown last, or the first one the search found.
+            let goals = |key: Option<&str>| {
+                self.items.iter().position(
+                    |i| matches!(i, Item::Goal(g) if key.is_none_or(|key| g.line.key == key)),
+                )
+            };
+            let line = goals(Some(self.line));
+            let searched = !self.search.trim().is_empty();
+            self.selected = line
+                .or_else(|| goals(None).filter(|_| searched))
+                .unwrap_or(0);
+            self.show_line();
+            self.go_on();
+            map::relist(filter, self.line);
+            self.size_map();
+            map::show_line(true);
+        }
+        if filter == Filter::Map {
+            map::arrive();
+        }
         self.settle(true);
     }
 
     fn close(&mut self) {
         self.open = false;
         OPEN.store(false, Ordering::Release);
+        welcome::closed(self);
         self.settings = None;
         GEAR_FOCUS.store(false, Ordering::Relaxed);
         CAPTURING.store(false, Ordering::Relaxed);
+        map::leave();
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *PAGE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        map_page::let_go();
         host().hide_board();
     }
 }
@@ -5093,11 +5827,54 @@ struct BoardData {
     cursor: usize,
     /// The gear's page, when it shows.
     settings: Option<Settings>,
+    /// The welcome window, when it shows.
+    welcome: Option<Welcome>,
+    /// The d-pad is on the gear: no card shows chosen.
+    on_gear: bool,
+    /// How far the checklist is, when it is what shows.
+    whole: Option<checklist::Whole>,
+    /// The map's places found, of how many, when its tab shows.
+    found: Option<(u32, u32)>,
+    /// The map is gone into.
+    on_map: bool,
+    /// The search's button shows the photo of the place chosen in the list.
+    photo: bool,
+    /// A large photo of several shows: the sides turn it.
+    turns: bool,
+    /// Where the player is is known.
+    here: bool,
     /// What shows pressed.
     pressed: Option<Press>,
     device: Device,
+    /// The checklist's other column, whether the right one is gone into, and
+    /// the line it is of (see `Board`).
+    other: Column,
+    deep: bool,
+    line: Option<checklist::Goal>,
     icons: BTreeMap<u32, std::sync::Arc<paint::Icon>>,
     offset: i64,
+}
+
+impl BoardData {
+    fn place(&self) -> Place {
+        match (self.whole.is_some(), self.deep) {
+            _ if self.settings.is_some() => Place::List,
+            (true, false) => Place::Left,
+            (true, true) => inner_place(self.line.as_ref().map_or("", |l| l.line.key)),
+            _ if self.found.is_some() => Place::Layers,
+            _ => Place::List,
+        }
+    }
+
+    /// Where the map is, on the page for an output of `size` units.
+    fn map_rect(&self, size: (f32, f32)) -> Option<map_page::Rect> {
+        if self.settings.is_some() || self.keyboard.is_some() {
+            return None;
+        }
+        let l = layout(&[], size, Place::Right);
+        let line = self.line.as_ref().map_or("", |l| l.line.key);
+        map_rect(self.filter, line, (l.bw, l.bh))
+    }
 }
 
 /// What was last used, for the button prompts.
@@ -5520,12 +6297,21 @@ fn glyphs(device: Device, config: &Config) -> Prompts {
 }
 
 /// What an action is called in the prompts.
-fn action_word(words: &Words, action: Action) -> &'static str {
+fn action_word(lang: Lang, action: Action) -> &'static str {
+    let words = words(lang);
     match action {
         Action::Expand => words.expand,
         Action::Collapse => words.collapse,
         Action::Reveal(_) => words.show,
         Action::Conceal(_) => words.conceal,
+        Action::Read => checklist::word(lang, "@load"),
+        Action::Enter => checklist::word(lang, "@enter"),
+        Action::Show(true) => checklist::word(lang, "@show"),
+        Action::Show(false) => words.conceal,
+        Action::Unveil => words.show,
+        Action::Tick(checklist::Tick::Need) => checklist::word(lang, "@tick"),
+        Action::Tick(checklist::Tick::All) => checklist::word(lang, "@tick_all"),
+        Action::Tick(checklist::Tick::Off) => checklist::word(lang, "@untick"),
     }
 }
 
@@ -5557,6 +6343,39 @@ fn question(c: &mut paint::Canvas, cx: f32, cy: f32, k: f32) {
     c.text(cx - qw / 2.0, cy - 26.0 * k, "?", q_f, pal().muted);
 }
 
+/// A fold's arrow, `r` from its middle to its tips: down when unfolded, else
+/// to the right.
+fn chevron(c: &mut paint::Canvas, (cx, cy): (f32, f32), r: f32, down: bool, rgb: paint::Rgb) {
+    let h = r * 0.55;
+    let at = |along: f32, out: f32| {
+        if down {
+            (cx + along, cy + out)
+        } else {
+            (cx + out, cy + along)
+        }
+    };
+    let t = r * 0.42;
+    c.line(at(-r, -h), at(0.0, h), t, rgb);
+    c.line(at(0.0, h), at(r, -h), t, rgb);
+}
+
+/// A bar from `x0` to `x1` at `y`, `part` of it filled.
+fn progress_bar(
+    c: &mut paint::Canvas,
+    (x0, x1): (f32, f32),
+    y: f32,
+    k: f32,
+    part: f32,
+    rgb: paint::Rgb,
+) {
+    let t = 5.0 * k;
+    c.rounded(x0, y, x1, y + t, t / 2.0, pal().track);
+    if part > 0.0 {
+        let fill = ((x1 - x0) * part.min(1.0)).max(t);
+        c.rounded(x0, y, x0 + fill, y + t, t / 2.0, rgb);
+    }
+}
+
 /// One card (or heading) of the list, its top at `y` on `c`, `w` wide.
 #[allow(clippy::too_many_arguments)]
 fn paint_item(
@@ -5585,14 +6404,18 @@ fn paint_item(
         );
         return;
     }
-    let open = matches!(item, Item::One { got, .. } if got.unlocked());
+    let open = match item {
+        Item::One { got, .. } => got.unlocked(),
+        _ => false,
+    };
+    let left = 0.0;
     let ch = (item.height() - GAP) * k;
     let mut bg = if open { pal().card_done } else { pal().card };
     if chosen {
         bg = paint::mix(bg, pal().white, 0.07);
-        c.rounded(0.0, y, w, y + ch, 9.0 * k, accent);
+        c.rounded(left, y, w, y + ch, 9.0 * k, accent);
         c.rounded(
-            3.0 * k,
+            left + 3.0 * k,
             y + 3.0 * k,
             w - 3.0 * k,
             y + ch - 3.0 * k,
@@ -5600,10 +6423,10 @@ fn paint_item(
             bg,
         );
     } else {
-        c.rounded(0.0, y, w, y + ch, 9.0 * k, bg);
+        c.rounded(left, y, w, y + ch, 9.0 * k, bg);
     }
     let tile = 64.0 * k;
-    let (tx, ty) = (12.0 * k, y + (ch - tile) / 2.0);
+    let (tx, ty) = (left + 12.0 * k, y + (ch - tile) / 2.0);
     let (cx, cy) = (tx + tile / 2.0, ty + tile / 2.0);
     let text_x = tx + tile + 18.0 * k;
     let mut right = w - 18.0 * k;
@@ -5618,7 +6441,7 @@ fn paint_item(
     // The chosen card's own action, at its right.
     if chosen && let Some(action) = item.action() {
         let confirm = glyphs(d.device, &d.config).confirm;
-        let label = action_word(words, action);
+        let label = action_word(d.config.lang, action);
         let pw = prompt_width(c, &confirm, label, k);
         prompt(c, &confirm, label, right - pw, y + ch / 2.0, k, pal().white);
         right -= pw + 24.0 * k;
@@ -5748,8 +6571,6 @@ fn paint_item(
                 name_f,
                 pal().name_locked,
             );
-            let hint = c.fitted(words.names_hint, detail_f, right - text_x);
-            c.text(text_x, y + 45.0 * k, &hint, detail_f, pal().subtle);
         }
         Item::Nothing => {
             c.rounded(tx, ty, tx + tile, ty + tile, 8.0 * k, tile_rgb);
@@ -5763,7 +6584,8 @@ fn paint_item(
             let text = format!("{} {open}{}{close}", words.no_match, d.search.trim());
             c.text(text_x, y + 30.0 * k, &text, name_f, pal().muted);
         }
-        Item::Heading(..) => {}
+        // (The checklist's are `checklist_page`'s.)
+        _ => {}
     }
 }
 
@@ -5771,11 +6593,14 @@ fn paint_item(
 /// the list of cards, scrolled to the chosen one; and a footer of button
 /// prompts for what was last used.
 fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
+    if let Some(shown) = &d.welcome {
+        return welcome::paint(d, shown, w, h);
+    }
     use_list_look(&d.config);
     let k = scale(h) * f32::from(d.config.list_scale) / 100.0;
     let size = (w as f32 / k, h as f32 / k);
     board().size = size;
-    let l = layout(&d.items, size);
+    let l = layout(&d.items, size, d.place());
     let words = words(d.config.lang);
     let accent = accent_of(&d.config);
     let (bw, bh) = ((l.bw * k).round(), (l.bh * k).round());
@@ -5790,16 +6615,36 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     let done = d.got.values().filter(|g| g.unlocked()).count();
     let title_f = paint::font(38.0 * k, 600);
     let small_f = paint::font(17.0 * k, 400);
-    c.text(pad, 24.0 * k, words.page, title_f, pal().white);
-    c.text(pad + 2.0 * k, 76.0 * k, words.kept, small_f, pal().subtle);
-    let count = if d.config.total > 0 {
+    let lang = d.config.lang;
+    let (title, about) = if d.found.is_some() {
+        checklist::text(lang, "@map_title")
+    } else if d.whole.is_some() {
+        (
+            checklist::word(lang, "@title"),
+            checklist::word(lang, "@kept"),
+        )
+    } else {
+        (words.page, words.kept)
+    };
+    c.text(pad, 24.0 * k, title, title_f, pal().white);
+    c.text(pad + 2.0 * k, 76.0 * k, about, small_f, pal().subtle);
+    // (The checklist has its own in its left column.)
+    let count = if let Some(found) = d.found {
+        checklist::of(lang, found)
+    } else if d.whole.is_some() {
+        String::new()
+    } else if d.config.total > 0 {
         format!("{done}/{}", d.config.total)
     } else {
         format!("{done}")
     };
     c.text_right(bw - pad, 24.0 * k, &count, title_f, pal().white);
     let mut sub = Vec::new();
-    if d.config.total > 0 {
+    if d.found.is_some() {
+        sub.push(checklist::word(lang, "@map_found").to_owned());
+    } else if let Some(whole) = d.whole {
+        sub.push(format!("True 100%: {}/{}", whole.all.0, whole.all.1));
+    } else if d.config.total > 0 {
         sub.push(format!("{}%", percent_of_total(done, d.config.total)));
     }
     let (have, all): (u32, u32) = d.names.iter().fold((0, 0), |(have, all), (id, e)| {
@@ -5809,7 +6654,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     });
     // The points with the notice's star coin, then what is left of them.
     let mut right = bw - pad;
-    if all > 0 {
+    if all > 0 && d.whole.is_none() && d.found.is_none() {
         let t = format!("{have}/{all} {}", words.points);
         c.text_right(right, 76.0 * k, &t, small_f, pal().muted);
         right -= c.width(&t, small_f) + 6.0 * k;
@@ -5832,8 +6677,15 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         bar_t / 2.0,
         pal().track,
     );
-    if d.config.total > 0 && done > 0 {
-        let part = done.min(d.config.total as usize) as f32 / d.config.total as f32;
+    let part = match d.whole {
+        _ if d.found.is_some() => d.found.map_or(0.0, |(a, b)| a as f32 / b.max(1) as f32),
+        Some(whole) => whole.percent / 100.0,
+        None if d.config.total > 0 => {
+            done.min(d.config.total as usize) as f32 / d.config.total as f32
+        }
+        None => 0.0,
+    };
+    if part > 0.0 {
         let fill = ((bw - 2.0 * pad) * part).max(bar_t);
         c.rounded(pad, bar_y, pad + fill, bar_y + bar_t, bar_t / 2.0, accent);
     }
@@ -5858,13 +6710,15 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     let tab_f = paint::font(16.0 * k, 600);
     let mut spots = Vec::new();
     for (i, filter) in Filter::ALL.into_iter().enumerate() {
-        let label = if total > 0 {
-            format!("{} ({})", words.filters[i], counts[i])
-        } else {
-            words.filters[i].to_string()
+        let label = match words.filters.get(i) {
+            Some(name) if total > 0 => format!("{name} ({})", counts[i]),
+            Some(name) => (*name).to_owned(),
+            None if filter == Filter::Map => checklist::word(lang, "@map_tab").to_owned(),
+            None => checklist::word(lang, "@tab").to_owned(),
         };
         let tw = c.width(&label, tab_f) + 32.0 * k;
-        let on = filter == d.filter;
+        // On the gear's page the gear is the one lit.
+        let on = filter == d.filter && d.settings.is_none();
         let (back, front) = if on {
             (accent, [0x10, 0x10, 0x12])
         } else {
@@ -5877,13 +6731,17 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     }
     *TAB_SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = spots;
     // A pad's button for the keyboard, beside the search.
-    let opener = glyphs(d.device, &d.config).search;
+    let mut opener = glyphs(d.device, &d.config).search;
+    if d.photo {
+        // (It is the photo's now.)
+        opener.clear();
+    }
     let opener_w = if opener.is_empty() { 0.0 } else { 40.0 * k };
     // The gear, at the right end.
     let gear_r = tab_h / 2.0;
     let gear_cx = bw - pad - gear_r;
     let gear_on = d.settings.is_some();
-    if GEAR_FOCUS.load(Ordering::Relaxed) && !gear_on {
+    if d.on_gear && !gear_on {
         // The d-pad on it: a ring, as a chosen card has.
         c.disc(gear_cx, tabs_y + tab_h / 2.0, gear_r + 3.0 * k, accent);
     }
@@ -6034,24 +6892,32 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         drop(list);
         return settings_footer(c, d, s, bw, bh, pad, k);
     }
-    for (i, item) in d.items.iter().enumerate() {
+    let items = if d.whole.is_some() {
+        checklist_page::paint(&mut c, d, size, k)?;
+        &[]
+    } else if d.found.is_some() {
+        checklist_page::paint_layers(&mut c, d, size, k)?;
+        &[]
+    } else {
+        &d.items[..]
+    };
+    for (i, item) in items.iter().enumerate() {
         let y = (l.ys[i] - scroll) * k;
         if y + item.height() * k < 0.0 || y > lh {
             continue;
         }
-        paint_item(&mut list, item, y, lw, k, d, i == d.selected);
+        let chosen = i == d.selected && !d.on_gear;
+        paint_item(&mut list, item, y, lw, k, d, chosen);
     }
     let list_top = (l.top * k).round();
-    c.paste(pad, list_top, &mut list);
+    let own_list = d.whole.is_none() && d.found.is_none();
+    if own_list {
+        c.paste(pad, list_top, &mut list);
+    }
     drop(list);
     // The scroll bar, in the room at the right.
-    if l.max_scroll() > 0.0 {
-        let x = bw - pad + 12.0 * k;
-        let t = 5.0 * k;
-        c.rounded(x, list_top, x + t, list_top + lh, t / 2.0, pal().track);
-        let thumb = (lh * l.view / (l.total - GAP)).max(30.0 * k);
-        let at = list_top + (lh - thumb) * scroll / l.max_scroll();
-        c.rounded(x, at, x + t, at + thumb, t / 2.0, pal().muted);
+    if own_list {
+        scroll_bar(&mut c, &l, bw / k - PAD + BAR_GAP, scroll, k);
     }
 
     // The footer: the prompts.
@@ -6074,6 +6940,88 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         }
     };
     let mut x = pad;
+    if d.turns && d.keyboard.is_none() {
+        // A large photo of several: how to turn it and to put it away.
+        let keys = d.device == Device::Keys;
+        let sides = if keys {
+            vec![Glyph::Key("←".into()), Glyph::Key("→".into()), Glyph::Mouse]
+        } else {
+            choose.clone()
+        };
+        let lit = match d.pressed {
+            Some(Press::Left) => vec![0],
+            Some(Press::Right) => vec![usize::from(keys)],
+            _ => Vec::new(),
+        };
+        let word = d.on_map.then(map::tick_word).flatten();
+        let tick = if word.is_some() { &confirm[..1] } else { &[] };
+        for (glyphs, word, lit) in [
+            (&sides[..], "@turn_photo", lit),
+            (tick, word.unwrap_or_default(), on(Press::Confirm, tick)),
+            (&back[..1], "@shrink", on(Press::Back, &back[..1])),
+        ] {
+            if !glyphs.is_empty() {
+                let word = checklist::word(lang, word);
+                x = pressed_prompt(&mut c, glyphs, word, x, foot_y, k, pal().muted, &lit)
+                    + 30.0 * k;
+            }
+        }
+        let (iw, ih) = (bw as u32, bh as u32);
+        return Some(Image {
+            width: iw,
+            height: ih,
+            pixels: c.finish(),
+            mask: Some(rounded_mask(iw, ih, 18.0 * k)),
+        });
+    }
+    if d.on_map && d.keyboard.is_none() {
+        // The map has its own.
+        let stick = match d.device {
+            Device::Xbox => Glyph::Shoulder("LS"),
+            Device::PlayStation => Glyph::Shoulder("L"),
+            Device::Keys => Glyph::Mouse,
+        };
+        let jump = match d.device {
+            Device::Keys => &choose[..2],
+            _ => &choose[..],
+        };
+        // To where the player is, when that is known.
+        let me = [match d.device {
+            Device::Xbox => Glyph::Shoulder("LS"),
+            Device::PlayStation => Glyph::Shoulder("L3"),
+            Device::Keys => Glyph::Key("Home".into()),
+        }];
+        let me = if d.here { &me[..] } else { &[] };
+        // The arrow over the game to the chosen place.
+        let arrow = [map_page::guide_glyph(d.device)];
+        let chosen = map::scene().chosen;
+        let can = chosen.is_some_and(guide::can);
+        let arrow = if can { &arrow[..] } else { &[] };
+        let word = map::tick_word();
+        let tick = if word.is_some() { &confirm[..1] } else { &[] };
+        for (glyphs, word, lit) in [
+            (jump, "@jump", choose_pressed(d.pressed, jump)),
+            (&[stick][..], "@move", Vec::new()),
+            (&page[..], "@zoom", Vec::new()),
+            (tick, word.unwrap_or_default(), on(Press::Confirm, tick)),
+            (arrow, "@navigate", Vec::new()),
+            (me, "@me", Vec::new()),
+            (&back[..1], "@leave", on(Press::Back, &back[..1])),
+        ] {
+            if !glyphs.is_empty() {
+                let word = checklist::word(lang, word);
+                x = pressed_prompt(&mut c, glyphs, word, x, foot_y, k, pal().muted, &lit)
+                    + 30.0 * k;
+            }
+        }
+        let (iw, ih) = (bw as u32, bh as u32);
+        return Some(Image {
+            width: iw,
+            height: ih,
+            pixels: c.finish(),
+            mask: Some(rounded_mask(iw, ih, 18.0 * k)),
+        });
+    }
     x = pressed_prompt(
         &mut c,
         &choose,
@@ -6132,11 +7080,12 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             },
         ) + 34.0 * k;
     }
-    if let Some(action) = d.items.get(d.selected).and_then(Item::action) {
+    let chosen = d.items.get(d.selected).filter(|_| !d.on_gear);
+    if let Some(action) = chosen.and_then(Item::action) {
         x = pressed_prompt(
             &mut c,
             &confirm,
-            action_word(words, action),
+            action_word(d.config.lang, action),
             x,
             foot_y,
             k,
@@ -6144,7 +7093,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             &on(Press::Confirm, &confirm),
         ) + 34.0 * k;
     }
-    if !search.is_empty() {
+    if !search.is_empty() && !d.photo {
         x = pressed_prompt(
             &mut c,
             &search,
@@ -6161,7 +7110,14 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         x = prompt(&mut c, &menu, &label, x, foot_y, k, pal().muted) + 34.0 * k;
     }
     // While something is typed, going back clears it (F4 still closes).
-    let (back, back_word) = if d.search.is_empty() {
+    // (Under an unfolded heading of the checklist, it folds that first.)
+    let folds = !(d.deep && d.photo && map::large_open())
+        && heading_back(&d.items, d.selected, d.filter).is_some();
+    let (back, back_word) = if folds {
+        (&back[..1], words.collapse)
+    } else if d.deep {
+        (&back[..1], checklist::word(lang, "@leave"))
+    } else if d.search.is_empty() {
         (&back[..], words.close)
     } else {
         (&back[..1], words.clear)
@@ -6515,6 +7471,25 @@ fn icons_in(
     .collect()
 }
 
+/// The pictures for `ids`: the user's own, or those the program carries.
+fn icons_of(ids: impl Iterator<Item = u32>) -> BTreeMap<u32, std::sync::Arc<paint::Icon>> {
+    if let Some(dir) = path_of(ICONS_DIR) {
+        return icons_in(&dir, ids);
+    }
+    let mut cache = ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    ids.filter_map(|id| {
+        cache
+            .entry((PathBuf::new(), id))
+            .or_insert_with(|| {
+                let bytes = host().carried(&format!("{ICONS_DIR}/{id}.png"))?;
+                paint::read_picture(bytes).map(std::sync::Arc::new)
+            })
+            .clone()
+            .map(|icon| (id, icon))
+    })
+    .collect()
+}
+
 fn ids_of(items: &[Item]) -> impl Iterator<Item = u32> + '_ {
     items.iter().filter_map(|i| match i {
         Item::One { id, .. } => Some(*id),
@@ -6534,10 +7509,18 @@ fn show_board() {
         keyboard,
         cursor,
         settings,
+        welcome,
         pressed,
         device,
+        other,
+        deep,
+        line,
     ) = {
         let b = board();
+        // (Late, from another thread: the page was closed meanwhile.)
+        if !b.open {
+            return;
+        }
         (
             b.items.clone(),
             b.selected,
@@ -6549,17 +7532,23 @@ fn show_board() {
             b.keyboard,
             b.cursor,
             b.settings,
+            b.welcome,
             b.pressed
                 .filter(|(_, at)| at.elapsed() < PRESS_SHOWN)
                 .map(|(p, _)| p),
             b.device,
+            b.other.clone(),
+            b.deep,
+            b.line,
         )
     };
-    let icons = path_of(ICONS_DIR)
-        .map(|dir| icons_in(&dir, ids_of(&items)))
-        .unwrap_or_default();
+    let icons = icons_of(ids_of(&items));
+    let checklist = filter == Filter::Checklist;
     let data = BoardData {
         items,
+        other,
+        deep: checklist && deep,
+        line: checklist.then(|| checklist::goal(line)).flatten(),
         got: progress(),
         config: config().clone(),
         names: names(),
@@ -6572,12 +7561,95 @@ fn show_board() {
         keyboard,
         cursor,
         settings,
+        welcome,
+        on_gear: GEAR_FOCUS.load(Ordering::Relaxed),
+        whole: checklist.then(checklist::whole),
+        found: (filter == Filter::Map).then(map::found),
+        on_map: map_focused(),
+        photo: checklist && deep && map::has_photo(),
+        turns: matches!(filter, Filter::Map | Filter::Checklist) && map::turns(),
+        here: map::me().is_some(),
         pressed,
         device,
         icons,
         offset: local_offset(),
     };
-    host().show_board(std::sync::Arc::new(move |w, h| paint_board(&data, w, h)));
+    let data = Arc::new(data);
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(data.clone());
+    show(data);
+}
+
+/// What the page showed last, for the map to move on it.
+static LAST: Mutex<Option<Arc<BoardData>>> = Mutex::new(None);
+
+/// The page without its map, as last painted: what it shows, the output's
+/// size, and the picture.
+type Painted = (Arc<BoardData>, (u32, u32), Image);
+static PAGE: Mutex<Option<Painted>> = Mutex::new(None);
+
+/// Whether the page shows a map now.
+fn on_a_map() -> bool {
+    if !board_open_now() {
+        return false;
+    }
+    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    last.as_ref().is_some_and(|d| {
+        matches!(d.filter, Filter::Checklist | Filter::Map) && d.settings.is_none()
+    })
+}
+
+/// Only the map changed on the page.
+fn show_map() {
+    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(data) = last {
+        show(data);
+    }
+}
+
+fn show(data: Arc<BoardData>) {
+    let scene = matches!(data.filter, Filter::Checklist | Filter::Map).then(map::scene);
+    host().show_board(Arc::new(move |w, h| {
+        paint_page(&data, scene.as_ref(), w, h)
+    }));
+}
+
+/// The page, with its map if it has one: the page itself is painted once
+/// for all the moves of the map.
+fn paint_page(d: &Arc<BoardData>, scene: Option<&map::Scene>, w: u32, h: u32) -> Option<Image> {
+    let k = scale(h) * f32::from(d.config.list_scale) / 100.0;
+    let rect = d.map_rect((w as f32 / k, h as f32 / k));
+    let (Some(rect), Some(scene)) = (rect, scene) else {
+        return paint_board(d, w, h);
+    };
+    let mut page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    if !page
+        .as_ref()
+        .is_some_and(|(of, size, _)| Arc::ptr_eq(of, d) && *size == (w, h))
+    {
+        *page = Some((d.clone(), (w, h), paint_board(d, w, h)?));
+    }
+    let (_, _, under) = page.as_ref()?;
+    let mut image = Image {
+        width: under.width,
+        height: under.height,
+        pixels: under.pixels.clone(),
+        mask: under.mask.clone(),
+    };
+    drop(page);
+    use_list_look(&d.config);
+    let mut map = map_page::picture(d, scene, rect, k)?;
+    let (x0, y0) = ((rect.0 * k).round() as usize, (rect.1 * k).round() as usize);
+    let (mw, width) = (map.w as usize, image.width as usize);
+    for (y, row) in map.words().chunks_exact(mw).enumerate() {
+        let Some(line) = image.pixels.get_mut((y0 + y) * width..(y0 + y + 1) * width) else {
+            break;
+        };
+        for (to, from) in line[x0.min(width)..].iter_mut().zip(row) {
+            let [b, g, r, _] = from.to_le_bytes();
+            *to = [r, g, b];
+        }
+    }
+    Some(image)
 }
 
 /// Shows the page again with the progress as it is now (the worker, after
@@ -6588,10 +7660,30 @@ fn refresh_board() {
         if !b.open {
             return;
         }
+        // The chosen card stays chosen, wherever it is now.
+        let was = b.items.get(b.selected).and_then(Item::ident);
+        let other = b.other.items.get(b.other.selected).and_then(Item::ident);
+        let at = b.selected;
         b.refresh();
-        b.settle(false);
+        b.selected = found_again(&b.items, was, b.selected);
+        b.other.selected = found_again(&b.other.items, other, b.other.selected);
+        let moved = b.selected != at;
+        b.settle(moved);
     }
     show_board();
+}
+
+/// Where the card known as `was` is in `items` now (or `at` still).
+fn found_again(items: &[Item], was: Option<String>, at: usize) -> usize {
+    let Some(was) = was else {
+        return at;
+    };
+    if items.get(at).and_then(Item::ident).as_ref() == Some(&was) {
+        return at;
+    }
+    (items.iter())
+        .position(|i| i.ident().as_ref() == Some(&was))
+        .unwrap_or(at)
 }
 
 /// Whether the page shows (and takes the input).
@@ -6605,6 +7697,14 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 
 pub fn board_open_now() -> bool {
     OPEN.load(Ordering::Acquire)
+}
+
+/// Whether the settings had the game pause when the page was opened.
+static PAUSES: AtomicBool = AtomicBool::new(false);
+
+/// Whether the game is to be paused now, what it showed blurred.
+pub fn game_held() -> bool {
+    board_open_now() && PAUSES.load(Ordering::Acquire)
 }
 
 /// The page's key, as a virtual key; None when it is off.
@@ -6631,7 +7731,31 @@ pub fn page_key_pressed() {
             b.close();
             return;
         }
+        open_page(&mut b);
+    }
+    ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    show_board();
+}
+
+/// The welcome window, if it has not been closed yet: the host asks for it
+/// once the game shows something to be pressed. Whether it shows now.
+pub fn greet() -> bool {
+    {
+        let mut b = board();
+        if b.open || !config().tutorial {
+            return false;
+        }
+        open_page(&mut b);
+        welcome::open(&mut b, false);
+    }
+    show_board();
+    true
+}
+
+fn open_page(b: &mut Board) {
+    {
         b.open = true;
+        PAUSES.store(config().pause, Ordering::Release);
         OPEN.store(true, Ordering::Release);
         b.settings = None;
         b.hidden = Hidden::Folded;
@@ -6646,11 +7770,12 @@ pub fn page_key_pressed() {
         // What is held as it opens does nothing until let go.
         b.held = u32::MAX;
         b.repeat_at = None;
-        b.refresh();
-        b.settle(true);
+        let filter = b.filter;
+        if matches!(filter, Filter::Checklist | Filter::Map) {
+            checklist::read(config(), false);
+        }
+        b.narrow(filter);
     }
-    ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    show_board();
 }
 
 /// The reveal key went down while the page shows: the hidden ones are
@@ -6658,7 +7783,7 @@ pub fn page_key_pressed() {
 pub fn reveal_key_pressed() {
     {
         let mut b = board();
-        if !b.open {
+        if !b.open || b.welcome.is_some() || matches!(b.filter, Filter::Checklist | Filter::Map) {
             return;
         }
         // Listed masked, then all revealed, then folded again.
@@ -6702,9 +7827,53 @@ pub const NAV_CAPS: u32 = 4096;
 pub const NAV_MENU: u32 = 8192;
 /// The gear's page (X, or the square): outside the on-screen keyboard.
 pub const NAV_GEAR: u32 = 16384;
+/// The arrow over the game to the chosen place, or none (R3, G).
+pub const NAV_GUIDE: u32 = 32768;
+/// The chosen place's code, kept back until then (C; the gear's button).
+pub const NAV_CODE: u32 = 65536;
 
 /// The d-pad is on the gear (up from the first card).
 static GEAR_FOCUS: AtomicBool = AtomicBool::new(false);
+
+/// How soon a move held for so `long` is made again, and how many rows it
+/// goes then: the longer, the faster.
+fn pace(long: Duration) -> (Duration, usize) {
+    let (every, rows) = match long.as_millis() {
+        0..1000 => (85, 1),
+        1000..1800 => (55, 1),
+        1800..3000 => (50, 2),
+        3000..4500 => (50, 4),
+        _ => (50, 7),
+    };
+    (Duration::from_millis(every), rows)
+}
+
+/// Whether a large photo shows that the sides turn.
+pub fn photo_turns() -> bool {
+    map::turns()
+}
+
+/// The left stick as it turns a large photo, from how far it is to the side:
+/// [`NAV_LEFT`], [`NAV_RIGHT`] or neither.
+pub fn photo_stick(x: f32) -> u32 {
+    static WAS: AtomicU32 = AtomicU32::new(0);
+    let now = stick_side(x, WAS.load(Ordering::Relaxed));
+    WAS.store(now, Ordering::Relaxed);
+    now
+}
+
+/// Once over to a side the stick stays there until nearly back, so a hand
+/// that shakes turns one photo and not two.
+fn stick_side(x: f32, was: u32) -> u32 {
+    let past = |nav| if was == nav { 0.3 } else { 0.5 };
+    if x < -past(NAV_LEFT) {
+        NAV_LEFT
+    } else if x > past(NAV_RIGHT) {
+        NAV_RIGHT
+    } else {
+        0
+    }
+}
 
 /// The actions held now (a poll's, from the pads and the keyboard), while
 /// the page shows: up and down choose a card (repeating while held), the
@@ -6723,13 +7892,20 @@ pub fn board_input(held: u32) {
         let now = Instant::now();
         let pressed = held & !b.held;
         let mut acts = pressed;
+        // How many rows a held move goes.
+        let mut rows = 1;
         if pressed & MOVES != 0 {
             b.repeat_at = Some(now + Duration::from_millis(380));
+            b.held_since = Some(now);
         } else if held & MOVES == 0 {
             b.repeat_at = None;
+            b.held_since = None;
         } else if b.repeat_at.is_some_and(|at| now >= at) {
             acts |= held & MOVES;
-            b.repeat_at = Some(now + Duration::from_millis(85));
+            let long = b.held_since.map_or(Duration::ZERO, |since| now - since);
+            let every;
+            (every, rows) = pace(long);
+            b.repeat_at = Some(now + every);
         }
         b.held = held;
         let device = device_now();
@@ -6737,8 +7913,27 @@ pub fn board_input(held: u32) {
             return;
         }
         b.device = device;
+        if b.welcome.is_some() {
+            welcome::input(&mut b, acts, pressed);
+            drop(b);
+            show_board();
+            return;
+        }
         if let Some(osk) = b.keyboard {
             keyboard_input(&mut b, osk, acts, pressed);
+            drop(b);
+            show_board();
+            return;
+        }
+        // The chosen place's code, before the gear has its button.
+        if pressed & (NAV_CODE | NAV_GEAR) != 0
+            && b.settings.is_none()
+            && b.keyboard.is_none()
+            && !map::large_open()
+            && matches!(b.filter, Filter::Map | Filter::Checklist)
+            && let Some(place) = map::scene().chosen
+            && map::tell_code(place)
+        {
             drop(b);
             show_board();
             return;
@@ -6747,7 +7942,7 @@ pub fn board_input(held: u32) {
         let on_gear = GEAR_FOCUS.load(Ordering::Relaxed);
         // The gear sits after the tabs: R1 from the last one, L1 from the
         // first one.
-        let past_tabs = b.filter == Filter::Locked && pressed & NAV_FILTER != 0
+        let past_tabs = b.filter == Filter::Map && pressed & NAV_FILTER != 0
             || b.filter == Filter::All && pressed & NAV_FILTER_BACK != 0;
         let opens = pressed & (NAV_MENU | NAV_GEAR) != 0
             || on_gear && pressed & NAV_CONFIRM != 0
@@ -6779,11 +7974,48 @@ pub fn board_input(held: u32) {
                 }
             }
             if b.settings.is_none() {
+                map::focus(false, false);
                 GEAR_FOCUS.store(false, Ordering::Relaxed);
                 b.settings = Some(Settings::default());
             } else {
                 settings_input(&mut b, acts, pressed);
             }
+            drop(b);
+            show_board();
+            return;
+        }
+        // The arrow over the game to the chosen place, or none.
+        if pressed & NAV_GUIDE != 0
+            && matches!(b.filter, Filter::Map | Filter::Checklist)
+            && let Some(place) = map::scene().chosen.filter(|&p| guide::can(p))
+        {
+            guide::toggle(place);
+            drop(b);
+            show_board();
+            return;
+        }
+        // A large photo of several: the sides turn it, once a push.
+        const SIDES: u32 = NAV_LEFT | NAV_RIGHT;
+        if acts & SIDES != 0 && matches!(b.filter, Filter::Map | Filter::Checklist) && map::turns()
+        {
+            for (bit, what, on) in [
+                (NAV_LEFT, Press::Left, false),
+                (NAV_RIGHT, Press::Right, true),
+            ] {
+                if pressed & bit != 0 {
+                    map::turn(on);
+                    press(&mut b, what);
+                }
+            }
+            acts &= !SIDES;
+            if acts == 0 {
+                drop(b);
+                show_board();
+                return;
+            }
+        }
+        if map_focused() && acts & (NAV_FILTER | NAV_FILTER_BACK) == 0 {
+            map_input(&mut b, acts, pressed);
             drop(b);
             show_board();
             return;
@@ -6799,6 +8031,7 @@ pub fn board_input(held: u32) {
                 return;
             }
         } else if acts & NAV_UP != 0
+            && !b.deep
             && !b.items[..b.selected.min(b.items.len())]
                 .iter()
                 .any(Item::selectable)
@@ -6827,12 +8060,33 @@ pub fn board_input(held: u32) {
                 press(&mut b, what);
             }
         }
+        // To the sides: the checklist's columns, parts and numbers.
+        for (bit, what) in [(NAV_LEFT, Press::Left), (NAV_RIGHT, Press::Right)] {
+            let again = pressed & bit == 0;
+            if acts & bit != 0 && !on_gear && b.sideways(bit == NAV_RIGHT, again) {
+                press(&mut b, what);
+            }
+        }
+        // A photo is looked at from the list too.
+        if acts & (NAV_SEARCH | NAV_BACK) != 0 && b.deep && b.filter == Filter::Checklist {
+            let done = if acts & NAV_BACK != 0 {
+                map::shrink()
+            } else {
+                map::has_photo() && map::enlarge()
+            };
+            if done {
+                drop(b);
+                show_board();
+                return;
+            }
+        }
         if acts & NAV_SEARCH != 0 {
             b.all = false;
             b.keyboard = Some(Osk::new());
             b.cursor = b.search.chars().count();
         }
-        if acts & NAV_BACK != 0 {
+        // Out of the checklist's right column first.
+        if acts & NAV_BACK != 0 && !b.back_one() && !b.surface() {
             b.all = false;
             if b.search.is_empty() {
                 // A clicked search box lets go first.
@@ -6854,11 +8108,12 @@ pub fn board_input(held: u32) {
             let before = b.filter.prev();
             b.narrow(before);
         }
-        if acts & NAV_UP != 0 {
-            b.step(false);
-        }
-        if acts & NAV_DOWN != 0 {
-            b.step(true);
+        for (bit, down) in [(NAV_UP, false), (NAV_DOWN, true)] {
+            if acts & bit != 0 {
+                for _ in 0..rows {
+                    b.step(down);
+                }
+            }
         }
         // On a pad the triggers go a section up or down; PgUp and PgDn
         // a list's height.
@@ -6880,8 +8135,178 @@ pub fn board_input(held: u32) {
         if acts & NAV_CONFIRM == 0 || !b.choose() {
             b.settle(true);
         }
+        b.follow();
     }
     show_board();
+}
+
+/// The page's actions while the map has them (its sticks and triggers are
+/// [`map_moves`]'s).
+fn map_input(b: &mut Board, acts: u32, pressed: u32) {
+    for (bit, what) in [
+        (NAV_CONFIRM, Press::Confirm),
+        (NAV_BACK, Press::Back),
+        (NAV_SEARCH, Press::Search),
+        (NAV_UP, Press::Up),
+        (NAV_DOWN, Press::Down),
+        (NAV_LEFT, Press::Left),
+        (NAV_RIGHT, Press::Right),
+    ] {
+        if acts & bit != 0 {
+            press(b, what);
+        }
+    }
+    if pressed & NAV_BACK != 0 && !map::shrink() {
+        map::focus(false, false);
+    }
+    if pressed & NAV_SEARCH != 0 {
+        map::enlarge();
+    }
+    if pressed & NAV_CAPS != 0 {
+        map::to_me(false);
+    }
+    for (bit, dx, dy) in [
+        (NAV_UP, 0.0, 1.0),
+        (NAV_DOWN, 0.0, -1.0),
+        (NAV_LEFT, -1.0, 0.0),
+        (NAV_RIGHT, 1.0, 0.0),
+    ] {
+        if acts & bit != 0 {
+            map::jump(dx, dy);
+        }
+    }
+    for (bit, by) in [(NAV_PAGE_UP, 1.0 / 1.5), (NAV_PAGE_DOWN, 1.5)] {
+        if pressed & bit != 0 {
+            map::zoom(by, (0.0, 0.0), false);
+        }
+    }
+    if pressed & NAV_CONFIRM != 0 && map::tick() {
+        b.refresh();
+    }
+}
+
+/// The mouse at `(x, y)` on the page moved or was pressed: whether that was
+/// a scroll bar's, and whether the page is to be shown again.
+fn bar_pointer(b: &mut Board, x: f32, y: f32, click: bool) -> (bool, bool) {
+    let mut held = BAR.lock().unwrap_or_else(PoisonError::into_inner);
+    if click {
+        *held = b.bars().into_iter().find_map(|(other, l, left)| {
+            let over = (left - 5.0..left + BAR_WIDE + 7.0).contains(&x)
+                && (l.top..l.top + l.view).contains(&y);
+            let scroll = if other { b.other.scroll } else { b.scroll };
+            let (top, long) = l.thumb(scroll).filter(|_| over)?;
+            // Beside its thumb: that comes to the mouse.
+            let into = y - top;
+            let on = (0.0..long).contains(&into);
+            Some((other, if on { into } else { long / 2.0 }))
+        });
+    }
+    let Some((other, into)) = *held else {
+        return (false, false);
+    };
+    let Some((_, l, _)) = b.bars().into_iter().find(|bar| bar.0 == other) else {
+        *held = None;
+        return (false, false);
+    };
+    let to = l.scrolled(y - into);
+    let scroll = if other {
+        &mut b.other.scroll
+    } else {
+        &mut b.scroll
+    };
+    let moved = (*scroll - to).abs() > 0.1;
+    *scroll = to;
+    (true, moved || click)
+}
+
+/// Where the mouse is over the map, in units from its middle.
+static OVER_MAP: Mutex<Option<(f32, f32)>> = Mutex::new(None);
+/// The map is dragged: where the mouse was last on the page, and whether it
+/// moved since it went down.
+static DRAG: Mutex<Option<(f32, f32, bool)>> = Mutex::new(None);
+
+/// The mouse at `(x, y)` on the page moved or was pressed: whether that was
+/// the map's, and whether the page is to be shown again.
+fn map_pointer(b: &mut Board, x: f32, y: f32, click: bool) -> (bool, bool) {
+    let Some((x0, y0, x1, y1)) = b.map_rect() else {
+        return (false, false);
+    };
+    if b.filter == Filter::Checklist && b.line == map::WEAPONS {
+        return ((x0..x1).contains(&x) && (y0..y1).contains(&y), false);
+    }
+    let mut drag = DRAG.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((px, py, moved)) = drag.filter(|_| !click) {
+        let (dx, dy) = (x - px, y - py);
+        // (A hand that shakes drags nothing.)
+        if moved || dx.hypot(dy) > 4.0 {
+            map::drag(dx, dy);
+            *drag = Some((x, y, true));
+        }
+        return (true, false);
+    }
+    let inside = (x0..x1).contains(&x) && (y0..y1).contains(&y);
+    // A large photo takes its own clicks, and the list keeps its focus if
+    // it had it (the map taking it would put the photo away).
+    if click && inside && map::large_open() {
+        GEAR_FOCUS.store(false, Ordering::Relaxed);
+        b.focus = false;
+        match map_page::spot(x - x0, y - y0) {
+            map_page::Spot::Prev => map::turn(false),
+            map_page::Spot::Next => map::turn(true),
+            _ => map::enlarge(),
+        };
+        return (true, true);
+    }
+    let at = (x - (x0 + x1) / 2.0, y - (y0 + y1) / 2.0);
+    *OVER_MAP.lock().unwrap_or_else(PoisonError::into_inner) = inside.then_some(at);
+    if !click {
+        return (inside, false);
+    }
+    if !inside {
+        map::focus(false, false);
+        return (false, false);
+    }
+    GEAR_FOCUS.store(false, Ordering::Relaxed);
+    map::focus(true, false);
+    b.focus = false;
+    match map_page::spot(x - x0, y - y0) {
+        map_page::Spot::Button => {
+            if map::tick() {
+                b.refresh();
+            }
+        }
+        map_page::Spot::Photo => {
+            map::enlarge();
+        }
+        map_page::Spot::Guide => {
+            if let Some(place) = map::scene().chosen {
+                guide::toggle(place);
+            }
+        }
+        map_page::Spot::Code => {
+            if let Some(place) = map::scene().chosen {
+                map::tell_code(place);
+            }
+        }
+        // (A large photo's clicks are taken above.)
+        map_page::Spot::Card | map_page::Spot::Prev | map_page::Spot::Next => {}
+        map_page::Spot::Map => {
+            *drag = Some((x, y, false));
+        }
+    }
+    (true, true)
+}
+
+/// The mouse's button was let go: what is there is chosen, unless the map
+/// was dragged.
+fn map_let_go() {
+    *BAR.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let drag = DRAG.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let at = *OVER_MAP.lock().unwrap_or_else(PoisonError::into_inner);
+    if let (Some((_, _, false)), Some(at)) = (drag, at) {
+        map::click(at);
+        show_board();
+    }
 }
 
 /// The on-screen keyboard's input, as a console's: the d-pad or stick
@@ -7000,11 +8425,19 @@ fn side_offset(total: f32, page: f32, side: u8) -> f32 {
 /// Where the page's left edge goes in an output `w` wide, the page being
 /// `page` wide.
 pub fn board_left(w: u32, page: u32) -> u32 {
-    side_offset(w as f32, page as f32, config().list_side).round() as u32
+    let side = if welcome::shows() {
+        0
+    } else {
+        config().list_side
+    };
+    side_offset(w as f32, page as f32, side).round() as u32
 }
 
 /// How opaque the page is, 0 to 255.
 pub fn board_alpha() -> u8 {
+    if welcome::shows() {
+        return 255;
+    }
     (u32::from(config().list_opacity.min(100)) * 255 / 100) as u8
 }
 
@@ -7017,6 +8450,14 @@ fn board_pointer(nx: f32, ny: f32, click: bool) {
         if !b.open {
             return;
         }
+        if b.welcome.is_some() {
+            let changed = welcome::pointer(&mut b, nx, ny, click);
+            drop(b);
+            if changed {
+                show_board();
+            }
+            return;
+        }
         // The on-screen keyboard is a pad's: a click puts it away.
         if b.keyboard.is_some() {
             if click {
@@ -7026,7 +8467,7 @@ fn board_pointer(nx: f32, ny: f32, click: bool) {
             }
             return;
         }
-        let l = layout(&b.items, b.size);
+        let l = b.layout();
         let (wk, hk) = b.size;
         let x = nx * wk - side_offset(wk, l.bw, config().list_side);
         let y = ny * hk - (hk - l.bh) / 2.0;
@@ -7037,6 +8478,8 @@ fn board_pointer(nx: f32, ny: f32, click: bool) {
                     b.settings = None;
                     end_capture(&mut b);
                 } else {
+                    map::focus(false, false);
+                    GEAR_FOCUS.store(false, Ordering::Relaxed);
                     b.settings = Some(Settings::default());
                     b.keyboard = None;
                 }
@@ -7087,16 +8530,47 @@ fn board_pointer(nx: f32, ny: f32, click: bool) {
             }
             return;
         }
-        let inside = x >= PAD && x <= l.bw - PAD && y >= l.top && y < l.top + l.view;
+        let (on_bar, changed) = bar_pointer(&mut b, x, y, click);
+        if on_bar {
+            drop(b);
+            if changed {
+                show_board();
+            }
+            return;
+        }
+        let (on_map, changed) = map_pointer(&mut b, x, y, click);
+        if on_map {
+            drop(b);
+            if changed {
+                show_board();
+            }
+            return;
+        }
+        if b.filter == Filter::Checklist {
+            if checklist_page::pointer(&mut b, x, y, click) {
+                b.follow();
+                drop(b);
+                show_board();
+            }
+            return;
+        }
+        let right = if b.filter == Filter::Map {
+            checklist_page::spans(l.bw).0.1
+        } else {
+            l.bw - PAD
+        };
+        let inside = x >= PAD && x <= right && y >= l.top && y < l.top + l.view;
         let Some(i) = inside
             .then(|| l.hit(&b.items, y - l.top + b.scroll))
             .flatten()
         else {
             return;
         };
-        let moved = b.selected != i;
+        // (Off the gear too, if the d-pad was on it.)
+        let moved = GEAR_FOCUS.swap(false, Ordering::Relaxed) || b.selected != i;
         b.selected = i;
-        if !(click && b.choose()) && !moved {
+        let chosen = click && b.choose();
+        if !chosen && !moved {
             return;
         }
     }
@@ -7115,6 +8589,28 @@ fn board_char(code: u32) {
     {
         let mut b = board();
         if !b.open || b.settings.is_some() {
+            return;
+        }
+        // The map is brought nearer and further; anything else is typed.
+        if map_focused() {
+            let by = match ch {
+                '+' | '=' => Some(1.0 / 1.5),
+                '-' | '_' => Some(1.5),
+                _ => None,
+            };
+            if let Some(by) = by {
+                map::zoom(by, (0.0, 0.0), false);
+                return;
+            }
+            // (A space ticks, and Enter; Escape leaves.)
+            if ch == ' ' || ch.is_control() && ch != '\u{8}' {
+                return;
+            }
+            map::focus(false, false);
+        }
+        // (Escape, Enter and Tab come as characters too: none of them is
+        // typing, and going back must not find the search box in the way.)
+        if ch.is_control() && !matches!(ch, '\u{1}' | '\u{8}' | '\u{7f}') {
             return;
         }
         // Ctrl+A: all of it selected.
@@ -7169,18 +8665,37 @@ fn board_char(code: u32) {
 /// Whether something is typed into the page's search (a space types then).
 pub fn board_searching() -> bool {
     let b = board();
-    b.open && (!b.search.is_empty() || b.focus)
+    b.open && !map_focused() && (!b.search.is_empty() || b.focus)
 }
 
 /// The wheel turned by `delta` (120 a notch) while the page shows.
 fn board_wheel(delta: i16) {
     {
         let mut b = board();
-        if !b.open || b.settings.is_some() {
+        if !b.open || b.welcome.is_some() {
             return;
         }
-        b.scroll -= f32::from(delta) / 120.0 * 90.0;
-        b.settle(false);
+        if let Some(mut s) = b.settings {
+            let by = -f32::from(delta) / 120.0 * ROW_STEP;
+            let far = s.furthest(b.layout().view);
+            s.scroll = (f32::from(s.scroll) + by).clamp(0.0, far).ceil() as u16;
+            b.settings = Some(s);
+            drop(b);
+            show_board();
+            return;
+        }
+        let over = *OVER_MAP.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = over.filter(|_| b.map_rect().is_some()) {
+            map::zoom(0.8f32.powf(f32::from(delta) / 120.0), at, false);
+            return;
+        }
+        let by = f32::from(delta) / 120.0 * 90.0;
+        if b.filter == Filter::Checklist {
+            checklist_page::wheel(&mut b, by);
+        } else {
+            b.scroll -= by;
+            b.settle(false);
+        }
     }
     show_board();
 }
@@ -7209,6 +8724,9 @@ pub fn window_message(
         wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN => {
             if message == wm::WM_LBUTTONDOWN {
                 note_mouse();
+            } else if wparam & 1 == 0 {
+                // (MK_LBUTTON: let go where the page did not see it.)
+                map_let_go();
             }
             let mut r = RECT {
                 left: 0,
@@ -7237,8 +8755,11 @@ pub fn window_message(
             board().close();
             Some(0)
         }
-        wm::WM_LBUTTONUP
-        | wm::WM_LBUTTONDBLCLK
+        wm::WM_LBUTTONUP => {
+            map_let_go();
+            Some(0)
+        }
+        wm::WM_LBUTTONDBLCLK
         | wm::WM_RBUTTONUP
         | wm::WM_MBUTTONDOWN
         | wm::WM_MBUTTONUP
@@ -7299,15 +8820,26 @@ pub fn pad_button_down() -> bool {
 /// The gear's rows, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
+    // The groups' headings: bold words over their rows, never chosen.
+    HeadControls,
+    HeadLook,
+    HeadSound,
+    HeadGeneral,
+    HeadData,
     Key,
     Pad,
     Position,
     Theme,
     Seconds,
+    SoundStyle,
     Sound,
     Language,
+    Checklist,
+    Veil,
+    Pause,
     Backup,
     Restore,
+    Tutorial,
     // The custom style's editor.
     Layout,
     Accent,
@@ -7334,17 +8866,75 @@ fn theme_row() -> usize {
     ROWS.iter().position(|&r| r == Row::Theme).unwrap_or(0)
 }
 
-const ROWS: [Row; 9] = [
+const ROWS: [Row; 19] = [
+    Row::HeadControls,
     Row::Key,
     Row::Pad,
-    Row::Position,
+    Row::HeadLook,
     Row::Theme,
+    Row::Position,
     Row::Seconds,
+    Row::HeadSound,
+    Row::SoundStyle,
     Row::Sound,
+    Row::HeadGeneral,
     Row::Language,
+    Row::Checklist,
+    Row::Veil,
+    Row::Pause,
+    Row::HeadData,
     Row::Backup,
     Row::Restore,
+    Row::Tutorial,
 ];
+
+impl Row {
+    /// A group's heading, not a setting.
+    fn is_head(self) -> bool {
+        matches!(
+            self,
+            Row::HeadControls | Row::HeadLook | Row::HeadSound | Row::HeadGeneral | Row::HeadData
+        )
+    }
+}
+
+/// `row` moved off a heading, on the way it went (`down`), or back the
+/// other way at the end.
+fn off_heads(rows: &[Row], row: usize, down: bool) -> usize {
+    let row = row.min(rows.len() - 1);
+    let on = |i: usize| !rows[i].is_head();
+    let ahead = if down {
+        (row..rows.len()).find(|&i| on(i))
+    } else {
+        (0..=row).rev().find(|&i| on(i))
+    };
+    ahead
+        .or_else(|| {
+            if down {
+                (0..=row).rev().find(|&i| on(i))
+            } else {
+                (row..rows.len()).find(|&i| on(i))
+            }
+        })
+        .unwrap_or(row)
+}
+
+/// How high a row is, how far the next one starts below it, and where the
+/// first one is.
+const ROW_TALL: f32 = 50.0;
+const ROW_STEP: f32 = 54.0;
+/// A group's heading takes less.
+const HEAD_STEP: f32 = 40.0;
+
+fn step_of(row: Row) -> f32 {
+    if row.is_head() { HEAD_STEP } else { ROW_STEP }
+}
+
+/// How far down `rows`' row `i` starts, from the first.
+fn row_top(rows: &[Row], i: usize) -> f32 {
+    rows.iter().take(i).map(|&r| step_of(r)).sum()
+}
+const ROWS_TOP: f32 = 48.0;
 
 /// The notices' times, as stepped through.
 const SECONDS: [u32; 8] = [3, 4, 5, 6, 8, 10, 12, 15];
@@ -7365,7 +8955,7 @@ enum Capture {
 }
 
 /// The gear's page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Settings {
     row: usize,
     capture: Option<Capture>,
@@ -7378,6 +8968,43 @@ struct Settings {
     done: Option<Row>,
     /// The custom style's editor shows (its rows, `EDIT_ROWS`).
     editor: bool,
+    /// How far the rows are scrolled, where there is no room for them all.
+    scroll: u16,
+}
+
+impl Default for Settings {
+    /// On its first setting (past the first heading).
+    fn default() -> Self {
+        Settings {
+            row: off_heads(&ROWS, 0, true),
+            capture: None,
+            refused: false,
+            confirm: None,
+            done: None,
+            editor: false,
+            scroll: 0,
+        }
+    }
+}
+
+impl Settings {
+    /// The furthest they scroll, `view` of them seen.
+    fn furthest(&self, view: f32) -> f32 {
+        let rows = rows_of(self);
+        let all = ROWS_TOP + row_top(rows, rows.len());
+        (all - view).max(0.0)
+    }
+
+    /// The chosen row is in sight.
+    fn follow(&mut self, view: f32) {
+        let rows = rows_of(self);
+        let low = ROWS_TOP + row_top(rows, self.row) + ROW_STEP - view;
+        // (Its group's heading with it, when it is the group's first.)
+        let first = self.row.checked_sub(1).filter(|&i| rows[i].is_head());
+        let top = row_top(rows, first.unwrap_or(self.row));
+        let scroll = f32::from(self.scroll).clamp(low.min(top), top);
+        self.scroll = scroll.clamp(0.0, self.furthest(view)).ceil() as u16;
+    }
 }
 
 /// The gear waits for a key or the pad: the keys are the gear's
@@ -7584,6 +9211,7 @@ fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
     if s.editor && pressed & NAV_BACK != 0 {
         s.editor = false;
         s.row = theme_row();
+        s.follow(b.layout().view);
         b.settings = Some(s);
         return;
     }
@@ -7597,7 +9225,7 @@ fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
         let to = if pressed & NAV_FILTER != 0 {
             Filter::All
         } else {
-            Filter::Locked
+            Filter::Map
         };
         b.narrow(to);
         return;
@@ -7606,13 +9234,15 @@ fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
         s.confirm = None;
         s.done = None;
     }
-    if acts & NAV_UP != 0 {
-        s.row = s.row.saturating_sub(1);
-    }
     let rows = rows_of(&s);
-    if acts & NAV_DOWN != 0 {
-        s.row = (s.row + 1).min(rows.len() - 1);
+    if acts & NAV_UP != 0 {
+        s.row = off_heads(rows, s.row.saturating_sub(1), false);
     }
+    if acts & NAV_DOWN != 0 {
+        s.row = off_heads(rows, (s.row + 1).min(rows.len() - 1), true);
+    }
+    s.row = off_heads(rows, s.row, true);
+    s.follow(b.layout().view);
     let row = rows[s.row.min(rows.len() - 1)];
     b.settings = Some(s);
     if pressed & NAV_SEARCH != 0 {
@@ -7625,9 +9255,18 @@ fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
         settings_choose(b);
     } else if acts & (NAV_LEFT | NAV_RIGHT) != 0 {
         settings_step(row, acts & NAV_RIGHT != 0);
-        if row == Row::Language {
-            b.refresh();
-        }
+        row_changed(b, row);
+    }
+}
+
+/// The list again after a row's setting it is made from.
+fn row_changed(b: &mut Board, row: Row) {
+    if row == Row::Checklist && b.filter == Filter::Checklist {
+        checklist::read(config(), false);
+    }
+    if matches!(row, Row::Language | Row::Checklist | Row::Veil) {
+        b.refresh();
+        b.settle(true);
     }
 }
 
@@ -7646,6 +9285,10 @@ fn settings_choose(b: &mut Board) {
             since: now,
             started: now,
         }),
+        Row::Tutorial => {
+            welcome::open(b, true);
+            return;
+        }
         Row::Backup => {
             s.done = back_up().map(|_| Row::Backup);
             None
@@ -7666,9 +9309,7 @@ fn settings_choose(b: &mut Board) {
         }
         row => {
             settings_step(row, true);
-            if row == Row::Language {
-                b.refresh();
-            }
+            row_changed(b, row);
             None
         }
     };
@@ -7689,6 +9330,49 @@ const POSITION_NAMES: [&str; 6] = [
     "bottom-left",
 ];
 
+/// `rgb` as the settings' file has it.
+fn hex_text([r, g, b]: paint::Rgb) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// The look has its own accent again, none of the settings' over it.
+fn no_accent() {
+    if config().accent != DEFAULT_ACCENT {
+        let value = hex_text(DEFAULT_ACCENT);
+        change_config(|c| c.accent = DEFAULT_ACCENT, "accent", &value);
+    }
+}
+
+/// The style `name` chosen: one of the five, "custom" or a theme file's.
+fn choose_theme(name: &str) {
+    if name == "custom" {
+        change_config(
+            |c| {
+                c.custom = true;
+                c.custom_theme = None;
+                c.theme = c.custom_layout;
+            },
+            "popup_theme",
+            "custom",
+        );
+        return;
+    }
+    let chosen = match NoticeTheme::parse(name) {
+        Some(t) => Some((t, None)),
+        None => theme_file(name).map(|(base, _)| (base, Some(name.to_owned()))),
+    };
+    if let Some((theme, custom)) = chosen {
+        change_config(
+            |c| {
+                c.theme = theme;
+                c.custom = false;
+                c.custom_theme = custom;
+            },
+            "popup_theme",
+            name,
+        );
+    }
+}
 /// A row's setting, the next one (or the one before).
 fn settings_step(row: Row, forward: bool) {
     let c = config();
@@ -7730,35 +9414,25 @@ fn settings_step(row: Row, forward: bool) {
             };
             let at = all.iter().position(|n| *n == now).unwrap_or(0);
             let next = all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()].clone();
-            if next == "custom" {
-                change_config(
-                    |c| {
-                        c.custom = true;
-                        c.custom_theme = None;
-                        c.theme = c.custom_layout;
-                    },
-                    "popup_theme",
-                    "custom",
-                );
-                return;
-            }
-            let chosen = match NoticeTheme::parse(&next) {
-                Some(t) => Some((t, None)),
-                None => theme_file(&next).map(|(base, _)| (base, Some(next.clone()))),
-            };
-            if let Some((theme, custom)) = chosen {
-                change_config(
-                    |c| {
-                        c.theme = theme;
-                        c.custom = false;
-                        c.custom_theme = custom;
-                    },
-                    "popup_theme",
-                    &next,
-                );
-            }
+            choose_theme(&next);
         }
-        Row::Backup | Row::Restore => {}
+        Row::Backup | Row::Restore | Row::Tutorial => {}
+        Row::Checklist => {
+            let all = checklist::Source::ALL;
+            let at = all.iter().position(|&s| s == c.checklist).unwrap_or(0);
+            let next = all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()];
+            change_config(|c| c.checklist = next, "checklist", next.name());
+        }
+        Row::Veil => {
+            let next = !c.veil;
+            let value = if next { "on" } else { "off" };
+            change_config(|c| c.veil = next, "hide_missions", value);
+        }
+        Row::Pause => {
+            let next = !c.pause;
+            let value = if next { "on" } else { "off" };
+            change_config(|c| c.pause = next, "pause_game", value);
+        }
         Row::Layout => {
             let all = NoticeTheme::ALL;
             let at = all.iter().position(|&t| t == c.custom_layout).unwrap_or(0);
@@ -7780,12 +9454,8 @@ fn settings_step(row: Row, forward: bool) {
                 Some(at) => all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()],
                 None => all[0],
             };
-            let [r, g, b] = next;
-            change_config(
-                |c| c.custom_accent = next,
-                "custom_accent",
-                &format!("#{r:02X}{g:02X}{b:02X}"),
-            );
+            change_config(|c| c.custom_accent = next, "custom_accent", &hex_text(next));
+            no_accent();
         }
         Row::Background => {
             let n = BACKGROUNDS.len();
@@ -7883,28 +9553,66 @@ fn settings_step(row: Row, forward: bool) {
                 if !c.sound {
                     change_config(|_| {}, "sound", "on");
                 }
-                play_sound(false);
+                play_sound(Tone::Normal);
             }
         }
+        Row::SoundStyle => {
+            let all = SoundStyle::ALL;
+            let at = all.iter().position(|&s| s == c.sound_style).unwrap_or(0);
+            let next = all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()];
+            change_config(|c| c.sound_style = next, "sound_style", next.name());
+            // Heard as it is chosen, whatever the volume row says.
+            if c.sound {
+                play_sound(Tone::Normal);
+            }
+        }
+        Row::HeadControls | Row::HeadLook | Row::HeadSound | Row::HeadGeneral | Row::HeadData => {}
     }
 }
 
-/// Whether a sample notice is showing.
-static SAMPLE: AtomicBool = AtomicBool::new(false);
+/// Whether a sample notice is showing, and how many were asked for.
+static SAMPLING: AtomicBool = AtomicBool::new(false);
+static SAMPLES: AtomicU64 = AtomicU64::new(0);
 
 /// A short notice as the settings now show one (the first achievement,
-/// no sound), so a style or a place can be seen as it is chosen; one at a
-/// time.
+/// no sound), so a style or a place can be seen as it is chosen. One at a
+/// time: the next takes the place of the one showing, and none stays when
+/// the settings are left.
 fn sample_notice() {
-    if SAMPLE.swap(true, Ordering::AcqRel) {
+    SAMPLES.fetch_add(1, Ordering::AcqRel);
+    if SAMPLING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let mut config = config().clone();
-    config.seconds = 2;
-    let data = sample_data(config);
     std::thread::spawn(move || {
-        notice(data, false);
-        SAMPLE.store(false, Ordering::Release);
+        let mut was = None;
+        loop {
+            let mut config = config().clone();
+            config.seconds = 2;
+            let asked = SAMPLES.load(Ordering::Acquire);
+            let place = Some(config.position);
+            let until = || {
+                if SAMPLES.load(Ordering::Acquire) != asked {
+                    Stay::Gone
+                } else if !board_open() || board().settings.is_none() {
+                    Stay::Leave
+                } else {
+                    Stay::On
+                }
+            };
+            // (Another style in the same place is there at once.)
+            let slide = was != place;
+            notice(sample_data(config), false, slide, &until);
+            was = place;
+            if SAMPLES.load(Ordering::Acquire) != asked {
+                continue;
+            }
+            SAMPLING.store(false, Ordering::Release);
+            // (One asked for right before that is this thread's still,
+            // unless another has taken it.)
+            if SAMPLES.load(Ordering::Acquire) == asked || SAMPLING.swap(true, Ordering::AcqRel) {
+                return;
+            }
+        }
     });
 }
 
@@ -7944,8 +9652,12 @@ fn stepped_row(row: Row) -> bool {
             | Row::Position
             | Row::Theme
             | Row::Seconds
+            | Row::SoundStyle
             | Row::Sound
             | Row::Language
+            | Row::Checklist
+            | Row::Veil
+            | Row::Pause
             | Row::Layout
             | Row::Accent
             | Row::Background
@@ -7971,6 +9683,7 @@ fn open_editor(b: &mut Board) {
     if let Some(mut s) = b.settings {
         s.editor = true;
         s.row = 0;
+        s.scroll = 0;
         s.confirm = None;
         s.done = None;
         b.settings = Some(s);
@@ -8020,6 +9733,9 @@ fn settings_pointer(b: &mut Board, x: f32, y: f32, click: bool, right: f32) -> b
     let Some(i) = hit else {
         return false;
     };
+    if rows.get(i).is_some_and(|r| r.is_head()) {
+        return false;
+    }
     let moved = s.row != i;
     if moved {
         s.confirm = None;
@@ -8046,9 +9762,7 @@ fn settings_pointer(b: &mut Board, x: f32, y: f32, click: bool, right: f32) -> b
             // The back arrow: a step back.
             press(b, Press::Left);
             settings_step(row, false);
-            if row == Row::Language {
-                b.refresh();
-            }
+            row_changed(b, row);
         } else {
             press(
                 b,
@@ -8243,6 +9957,79 @@ fn settings_footer(
     })
 }
 
+/// The value of the Key or the Pad row, ending at `right` on the height `cy`:
+/// what opens the page, or (it `waits`) what is pressed for it. Where it
+/// starts; `under` is what it is drawn on.
+#[allow(clippy::too_many_arguments)]
+fn key_or_pad(
+    c: &mut paint::Canvas,
+    d: &BoardData,
+    s: &Settings,
+    row: Row,
+    waits: bool,
+    under: paint::Rgb,
+    (right, cy): (f32, f32),
+    k: f32,
+) -> Option<f32> {
+    let words = words(d.config.lang);
+    let accent = accent_of(&d.config);
+    let playstation = d.device == Device::PlayStation;
+    let named = |bits: u32| -> Vec<Glyph> {
+        (PAD_NAMES.iter())
+            .filter(|(bit, _, _)| bits & bit != 0)
+            .map(|(bit, _, _)| pad_glyph(*bit, playstation))
+            .collect()
+    };
+    let mut text = |t: &str, rgb| {
+        // (The row's name is to have its room.)
+        let mut px = 18.0;
+        while px > 13.0 && c.width(t, paint::font(px * k, 600)) > right * 0.62 {
+            px -= 0.5;
+        }
+        let f = paint::font(px * k, 600);
+        c.text_right(right, cy - 13.5 * k, t, f, rgb);
+        Some(right - c.width(t, f))
+    };
+    match (row, s.capture.filter(|_| waits)) {
+        (_, Some(Capture::Key)) if s.refused => text(words.key_taken, [0xff, 0x8a, 0x80]),
+        (_, Some(Capture::Key)) => text(words.press_key, accent),
+        (_, Some(Capture::Pad { held: 0, .. })) => text(words.hold_pad, accent),
+        (_, Some(Capture::Pad { held, since, .. })) => {
+            let left = glyphs_right(c, &named(held), " + ", right, cy - 8.0 * k, k)?;
+            // The hold, filling.
+            let part = if held.count_ones() >= 2 {
+                (since.elapsed().as_secs_f32() / HOLD.as_secs_f32()).min(1.0)
+            } else {
+                0.0
+            };
+            let (x0, y, t) = (left.min(right - 120.0 * k), cy + 16.0 * k, 5.0 * k);
+            c.rounded(x0, y, right, y + t, t / 2.0, pal().track);
+            if part > 0.0 {
+                let end = x0 + (right - x0) * part;
+                c.rounded(x0, y, end, y + t, t / 2.0, accent);
+            }
+            Some(x0)
+        }
+        (Row::Key, None) => match d.config.key {
+            Some(key) => {
+                let glyphs: Vec<Glyph> = MOD_NAMES
+                    .iter()
+                    .filter(|(bit, _)| d.config.key_mods & bit != 0)
+                    .map(|(_, name)| Glyph::Key((*name).into()))
+                    .chain([Glyph::Key(host().key_name(key))])
+                    .collect();
+                glyphs_right(c, &glyphs, " + ", right, cy, k)
+            }
+            None => text(words.off, pal().white),
+        },
+        (_, None) => match d.config.pad_open {
+            PadOpen::Combo(bits) => glyphs_right(c, &named(bits), " + ", right, cy, k),
+            PadOpen::Off => text(words.off, pal().white),
+            PadOpen::Guide => Some(welcome::pads(c, right, cy, k, accent, under)),
+        },
+    }
+}
+
 /// The gear's page, in place of the list: its rows on `c` (the list's
 /// room, `w` by `h`, at `top` of the page).
 fn paint_settings(
@@ -8255,9 +10042,11 @@ fn paint_settings(
     let words = words(d.config.lang);
     let accent = accent_of(&d.config);
     let w = c.w as f32;
+    let view = c.h as f32 / k;
+    let scroll = f32::from(s.scroll).min(s.furthest(view)) * k;
     c.text(
         4.0 * k,
-        16.0 * k,
+        16.0 * k - scroll,
         &if s.editor {
             words.custom_title.to_uppercase()
         } else {
@@ -8266,15 +10055,34 @@ fn paint_settings(
         paint::font(15.0 * k, 600),
         pal().muted,
     );
-    let playstation = d.device == Device::PlayStation;
-    let (row_h, gap) = (60.0 * k, 6.0 * k);
+    let (row_h, gap) = (ROW_TALL * k, (ROW_STEP - ROW_TALL) * k);
     let name_f = paint::font(20.0 * k, 600);
     let detail_f = paint::font(16.0 * k, 400);
     let value_f = paint::font(18.0 * k, 600);
-    let mut y = 48.0 * k;
+    let mut y = ROWS_TOP * k - scroll;
     let mut spots = Vec::new();
     let mut parts = Vec::new();
     for (i, row) in rows_of(s).iter().enumerate() {
+        if row.is_head() {
+            // A group's heading: its word in bold, low in its room, so it
+            // sits over the rows it heads.
+            let key = match row {
+                Row::HeadControls => "@head_controls",
+                Row::HeadLook => "@head_look",
+                Row::HeadSound => "@head_sound",
+                Row::HeadGeneral => "@head_general",
+                _ => "@head_data",
+            };
+            let t = checklist::word(d.config.lang, key).to_uppercase();
+            let head_h = HEAD_STEP * k - gap;
+            let font = paint::font(17.0 * k, 700);
+            c.text(4.0 * k, y + head_h - 28.0 * k, &t, font, accent);
+            parts.push((None, None));
+            let seen = |y: f32| (top + y.clamp(0.0, c.h as f32)) / k;
+            spots.push((seen(y), seen(y + head_h)));
+            y += HEAD_STEP * k;
+            continue;
+        }
         let chosen = i == s.row;
         let waiting = chosen && s.capture.is_some();
         let bg = if chosen {
@@ -8297,14 +10105,24 @@ fn paint_settings(
         }
         let (name, detail) = match row {
             Row::Key => (words.set_key, words.set_key_detail),
-            Row::Pad => (words.set_pad, words.set_pad_detail),
+            Row::Pad => (words.set_pad, checklist::word(d.config.lang, "@w_pad")),
             Row::Position => (words.set_position, words.set_position_detail),
             Row::Theme => (words.set_theme, words.set_theme_detail),
             Row::Seconds => (words.set_seconds, words.set_seconds_detail),
+            Row::SoundStyle => checklist::text(d.config.lang, "@sound_style"),
             Row::Sound => (words.set_sound, words.set_sound_detail),
+            Row::HeadControls
+            | Row::HeadLook
+            | Row::HeadSound
+            | Row::HeadGeneral
+            | Row::HeadData => ("", ""),
             Row::Language => (words.set_lang, words.set_lang_detail),
+            Row::Checklist => checklist::text(d.config.lang, "@set"),
+            Row::Veil => checklist::text(d.config.lang, "@veil"),
+            Row::Pause => checklist::text(d.config.lang, "@pause"),
             Row::Backup => (words.set_backup, words.set_backup_detail),
             Row::Restore => (words.set_restore, words.set_restore_detail),
+            Row::Tutorial => checklist::text(d.config.lang, "@tutorial"),
             Row::Layout => (words.set_layout, words.set_layout_detail),
             Row::Accent => (words.set_accent, words.set_accent_detail),
             Row::Background => (words.set_background, words.set_background_detail),
@@ -8315,8 +10133,8 @@ fn paint_settings(
             (Row::Pad, Some(Capture::Pad { .. })) if waiting => words.pad_cancel,
             _ => detail,
         };
-        c.text(22.0 * k, y + 4.0 * k, name, name_f, pal().white);
-        c.text(22.0 * k, y + 31.0 * k, detail, detail_f, pal().muted);
+        c.text(22.0 * k, y, name, name_f, pal().white);
+        c.text(22.0 * k, y + 25.5 * k, detail, detail_f, pal().muted);
         let right = w - 24.0 * k;
         let cy = y + row_h / 2.0;
         // What can be stepped through shows its arrows.
@@ -8326,76 +10144,15 @@ fn paint_settings(
         let arrow_f = paint::font(22.0 * k, 600);
         let inner = if stepped { right - 22.0 * k } else { right };
         let left = match (row, s.capture) {
-            (Row::Key, Some(Capture::Key)) if waiting => {
-                c.text_right(inner, cy - 13.5 * k, words.press_key, value_f, accent);
-                inner - c.width(words.press_key, value_f)
-            }
-            (Row::Pad, Some(Capture::Pad { held, since, .. })) if waiting => {
-                if held.count_ones() >= 1 {
-                    let glyphs: Vec<Glyph> = PAD_NAMES
-                        .iter()
-                        .filter(|(bit, _, _)| held & bit != 0)
-                        .map(|(bit, _, _)| pad_glyph(*bit, playstation))
-                        .collect();
-                    let left = glyphs_right(c, &glyphs, " + ", inner, cy - 8.0 * k, k)?;
-                    // The hold, filling.
-                    let part = if held.count_ones() >= 2 {
-                        (since.elapsed().as_secs_f32() / HOLD.as_secs_f32()).min(1.0)
-                    } else {
-                        0.0
-                    };
-                    let (bx0, by) = (left.min(inner - 120.0 * k), cy + 16.0 * k);
-                    c.rounded(bx0, by, inner, by + 5.0 * k, 2.5 * k, pal().track);
-                    if part > 0.0 {
-                        c.rounded(
-                            bx0,
-                            by,
-                            bx0 + (inner - bx0) * part,
-                            by + 5.0 * k,
-                            2.5 * k,
-                            accent,
-                        );
-                    }
-                    bx0
-                } else {
-                    c.text_right(inner, cy - 13.5 * k, words.hold_pad, value_f, accent);
-                    inner - c.width(words.hold_pad, value_f)
-                }
-            }
-            (Row::Key, _) => match d.config.key {
-                Some(key) => {
-                    let glyphs: Vec<Glyph> = MOD_NAMES
-                        .iter()
-                        .filter(|(bit, _)| d.config.key_mods & bit != 0)
-                        .map(|(_, name)| Glyph::Key((*name).into()))
-                        .chain([Glyph::Key(host().key_name(key))])
-                        .collect();
-                    glyphs_right(c, &glyphs, " + ", inner, cy, k)?
-                }
-                None => {
-                    c.text_right(inner, cy - 13.5 * k, words.off, value_f, pal().white);
-                    inner - c.width(words.off, value_f)
-                }
-            },
-            (Row::Pad, _) => match d.config.pad_open {
-                PadOpen::Combo(bits) => {
-                    let glyphs: Vec<Glyph> = PAD_NAMES
-                        .iter()
-                        .filter(|(bit, _, _)| bits & bit != 0)
-                        .map(|(bit, _, _)| pad_glyph(*bit, playstation))
-                        .collect();
-                    glyphs_right(c, &glyphs, " + ", inner, cy, k)?
-                }
-                open => {
-                    let t = if open == PadOpen::Off {
-                        words.off
-                    } else {
-                        words.pad_guide
-                    };
-                    c.text_right(inner, cy - 13.5 * k, t, value_f, pal().white);
-                    inner - c.width(t, value_f)
-                }
-            },
+            (
+                Row::HeadControls
+                | Row::HeadLook
+                | Row::HeadSound
+                | Row::HeadGeneral
+                | Row::HeadData,
+                _,
+            ) => inner,
+            (Row::Key | Row::Pad, _) => key_or_pad(c, d, s, *row, waiting, bg, (inner, cy), k)?,
             (Row::Position, _) => {
                 let t = words.positions[usize::from(d.config.position.min(5))];
                 c.text_right(inner, cy - 13.5 * k, t, value_f, pal().white);
@@ -8419,6 +10176,11 @@ fn paint_settings(
                 c.text_right(inner, cy - 13.5 * k, &t, value_f, pal().white);
                 inner - c.width(&t, value_f)
             }
+            (Row::SoundStyle, _) => {
+                let t = d.config.sound_style.label(d.config.lang);
+                c.text_right(inner, cy - 13.5 * k, t, value_f, pal().white);
+                inner - c.width(t, value_f)
+            }
             (Row::Sound, _) => {
                 let t = if d.config.sound {
                     format!("{}%", d.config.volume)
@@ -8437,8 +10199,7 @@ fn paint_settings(
                 inner - c.width(t, value_f)
             }
             (Row::Accent, _) => {
-                let [r, g, b] = d.config.custom_accent;
-                let t = format!("#{r:02X}{g:02X}{b:02X}");
+                let t = hex_text(d.config.custom_accent);
                 c.text_right(inner, cy - 13.5 * k, &t, value_f, pal().white);
                 let left = inner - c.width(&t, value_f);
                 let dr = 10.0 * k;
@@ -8493,6 +10254,29 @@ fn paint_settings(
                     LangFrom::Windows => format!("Windows ({lang})"),
                     LangFrom::Chosen => lang.to_owned(),
                 };
+                c.text_right(inner, cy - 13.5 * k, &t, value_f, pal().white);
+                inner - c.width(&t, value_f)
+            }
+            (Row::Checklist, _) => {
+                let t = d.config.checklist.label(d.config.lang);
+                c.text_right(inner, cy - 13.5 * k, t, value_f, pal().white);
+                inner - c.width(t, value_f)
+            }
+            (Row::Veil | Row::Pause, _) => {
+                let on = match row {
+                    Row::Veil => d.config.veil,
+                    _ => d.config.pause,
+                };
+                let t = if on {
+                    checklist::word(d.config.lang, "@on")
+                } else {
+                    words.off
+                };
+                c.text_right(inner, cy - 13.5 * k, t, value_f, pal().white);
+                inner - c.width(t, value_f)
+            }
+            (Row::Tutorial, _) => {
+                let t = welcome::large(checklist::word(d.config.lang, "@enter"));
                 c.text_right(inner, cy - 13.5 * k, &t, value_f, pal().white);
                 inner - c.width(&t, value_f)
             }
@@ -8593,17 +10377,10 @@ fn paint_settings(
             default = Some((x0 / k + PAD, x1 / k + PAD));
         }
         parts.push((back, default));
-        spots.push(((top + y) / k, (top + y + row_h) / k));
+        // (Only where it is seen.)
+        let seen = |y: f32| (top + y.clamp(0.0, c.h as f32)) / k;
+        spots.push((seen(y), seen(y + row_h)));
         y += row_h + gap;
-    }
-    if s.refused {
-        c.text(
-            4.0 * k,
-            y + 6.0 * k,
-            words.key_taken,
-            paint::font(16.0 * k, 400),
-            [0xff, 0x8a, 0x80],
-        );
     }
     *ROW_SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = spots;
     *ROW_PARTS.lock().unwrap_or_else(PoisonError::into_inner) = parts;
@@ -8709,8 +10486,7 @@ fn worker(events: Receiver<Raised>) {
                 config: config.clone(),
                 done: before + n + 1,
                 entry: names.get(&id).cloned(),
-                icon: path_of(ICONS_DIR)
-                    .and_then(|dir| icons_in(&dir, std::iter::once(id)).remove(&id)),
+                icon: icons_of(std::iter::once(id)).remove(&id),
                 platinum: total > 0 && before + n + 1 == total,
             });
         }
@@ -8727,7 +10503,7 @@ fn worker(events: Receiver<Raised>) {
         // The sound once, as the first shows (and the platinum one's own).
         for (n, data) in shown.into_iter().enumerate() {
             let sound = n == 0 || data.platinum;
-            notice(data, sound);
+            notice(data, sound, true, &|| Stay::On);
         }
     }
 }
@@ -8736,10 +10512,21 @@ fn worker(events: Receiver<Raised>) {
 const NOTICE_IN: Duration = Duration::from_millis(420);
 const NOTICE_OUT: Duration = Duration::from_millis(320);
 
+/// Whether a notice stays for its time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stay {
+    On,
+    /// It slides out now.
+    Leave,
+    /// Another takes its place.
+    Gone,
+}
+
 /// Shows a notice for its time, with its sound if `sound`: it slides in
-/// from its side, holds, and slides out.
-fn notice(data: NoticeData, sound: bool) {
-    let sound = (sound && data.config.sound).then_some(data.platinum);
+/// from its side (if `slide`), holds while `stay` says so, and slides out.
+fn notice(data: NoticeData, sound: bool, slide: bool, stay: &dyn Fn() -> Stay) {
+    let points = data.entry.as_ref().and_then(|e| e.points);
+    let sound = (sound && data.config.sound).then(|| Tone::of(points, data.platinum));
     let seconds = data.config.seconds;
     let heads = if data.platinum { 2 } else { 1 };
     let start = std::time::Instant::now();
@@ -8782,14 +10569,16 @@ fn notice(data: NoticeData, sound: bool) {
     };
     // Painting the card takes longer than a frame: it is done out of sight,
     // before the clock starts.
-    host().slide_toast(SLIDE_GONE);
+    if slide {
+        host().slide_toast(SLIDE_GONE);
+    }
     frame(&painter);
     let asked = std::time::Instant::now();
     while !painted.load(Ordering::Relaxed) && asked.elapsed() < Duration::from_millis(500) {
         std::thread::sleep(Duration::from_millis(2));
     }
-    if let Some(platinum) = sound {
-        play_sound(platinum);
+    if let Some(tone) = sound {
+        play_sound(tone);
     }
     // By the clock, not by the count of frames: as fast on a slow frame as
     // on a quick one. A long pause (the game loading) does not skip the move.
@@ -8805,12 +10594,17 @@ fn notice(data: NoticeData, sound: bool) {
         }
     };
     // In, slowing down; out, speeding up.
-    run(NOTICE_IN, &|t| (1.0 - t).powi(3));
+    if slide {
+        run(NOTICE_IN, &|t| (1.0 - t).powi(3));
+    }
     let held = std::time::Instant::now();
     host().slide_toast(0);
-    while held.elapsed() < Duration::from_secs(u64::from(seconds)) {
+    while stay() == Stay::On && held.elapsed() < Duration::from_secs(u64::from(seconds)) {
         frame(&painter);
         host().wait_frame();
+    }
+    if stay() == Stay::Gone {
+        return;
     }
     run(NOTICE_OUT, &|t| t.powi(3));
     host().hide_toast();
@@ -8919,10 +10713,33 @@ fn is_wav(bytes: &[u8]) -> bool {
     bytes.len() > 44 && bytes.len() <= 8 << 20 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE"
 }
 
+/// A style's sound for `tone` (the chime's: `sound`).
+fn style_sound(style: SoundStyle, tone: Tone) -> &'static [u8] {
+    macro_rules! kept {
+        ($file:literal) => {{
+            static WAV: OnceLock<Vec<u8>> = OnceLock::new();
+            WAV.get_or_init(|| opus_wav(include_bytes!($file)))
+                .as_slice()
+        }};
+    }
+    match (style, tone) {
+        (SoundStyle::Chime, tone) => sound(tone == Tone::Platinum),
+        (SoundStyle::Xbox, Tone::Normal) => kept!("sounds/xbox-normal.opus"),
+        (SoundStyle::Xbox, Tone::Rare) => kept!("sounds/xbox-rare.opus"),
+        (SoundStyle::Xbox, Tone::Mythic | Tone::Platinum) => kept!("sounds/xbox-mythic.opus"),
+        (SoundStyle::Ps4, _) => kept!("sounds/ps4.opus"),
+        (SoundStyle::Ps5, Tone::Platinum) => kept!("sounds/ps5-platinum.opus"),
+        (SoundStyle::Ps5, _) => kept!("sounds/ps5.opus"),
+        (SoundStyle::Steam, _) => kept!("sounds/steam.opus"),
+        (SoundStyle::SteamDeck, _) => kept!("sounds/steam-deck.opus"),
+    }
+}
+
 /// The notice's sound: the user's own `achievement.wav` (for the last one
 /// `achievement-platinum.wav`) if there is one, else the built-in one.
 fn sound(platinum: bool) -> &'static [u8] {
-    static SOUNDS: [OnceLock<Option<Vec<u8>>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static SOUNDS: [OnceLock<Option<std::borrow::Cow<'static, [u8]>>>; 2] =
+        [OnceLock::new(), OnceLock::new()];
     let (file, built_in): (_, fn() -> &'static [u8]) = if platinum {
         (PLATINUM_SOUND_FILE, platinum_chime)
     } else {
@@ -8930,11 +10747,13 @@ fn sound(platinum: bool) -> &'static [u8] {
     };
     SOUNDS[usize::from(platinum)]
         .get_or_init(|| {
-            let path = path_of(file)?;
+            let Some(path) = path_of(file) else {
+                return host().carried(file).map(Into::into);
+            };
             let bytes = std::fs::read(&path).ok()?;
             if is_wav(&bytes) {
                 tracing::info!(path = %path.display(), "achievements: the user's sound is used");
-                Some(bytes)
+                Some(bytes.into())
             } else {
                 tracing::warn!(path = %path.display(), "achievements: not a WAV file; the chime is used");
                 None
@@ -8944,27 +10763,28 @@ fn sound(platinum: bool) -> &'static [u8] {
         .unwrap_or_else(built_in)
 }
 
-fn play_sound(platinum: bool) {
+fn play_sound(tone: Tone) {
     const SND_ASYNC: u32 = 0x0001;
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_MEMORY: u32 = 0x0004;
-    let sound = sound(platinum);
+    let sound = style_sound(config().sound_style, tone);
     if !is_wav(sound) {
         return;
     }
-    // Each volume's copy is kept: `PlaySoundW` plays from memory that must
-    // stay while it plays.
-    static QUIETER: Mutex<Vec<(bool, u8, &'static [u8])>> = Mutex::new(Vec::new());
+    // Each sound's copy at each volume is kept (by where the sound is):
+    // `PlaySoundW` plays from memory that must stay while it plays.
+    static QUIETER: Mutex<Vec<(usize, u8, &'static [u8])>> = Mutex::new(Vec::new());
     let volume = config().volume.clamp(1, 100);
+    let whose = sound.as_ptr() as usize;
     let sound = if volume == 100 {
         sound
     } else {
         let mut kept = QUIETER.lock().unwrap_or_else(PoisonError::into_inner);
-        match kept.iter().find(|(p, v, _)| *p == platinum && *v == volume) {
+        match kept.iter().find(|(p, v, _)| *p == whose && *v == volume) {
             Some((.., s)) => s,
             None => {
                 let s: &'static [u8] = Vec::leak(at_volume(sound, volume));
-                kept.push((platinum, volume, s));
+                kept.push((whose, volume, s));
                 s
             }
         }
@@ -9177,6 +10997,7 @@ mod tests {
     fn file_write_and_read() {
         let dir = std::env::temp_dir().join(format!("vodka-achievements-{}", std::process::id()));
         let path = dir.join("sub").join(FILE);
+        let read_file = |path: &Path| progress_in(std::fs::read(path), FILE);
         assert_eq!(read_file(&path).unwrap(), Progress::new());
         let mut kept = Progress::new();
         kept.insert(
@@ -9186,7 +11007,7 @@ mod tests {
                 when: 5,
             },
         );
-        write_file(&path, &kept).unwrap();
+        write_whole(&path, &format_file(&kept)).unwrap();
         assert_eq!(read_file(&path).unwrap(), kept);
         assert_eq!(
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
@@ -9197,6 +11018,17 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(read_file(&path).unwrap()[&3].percent, 100);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_brought_over_keep_their_values() {
+        let old = "; old words\r\ntotal = 55\r\npopup_position=bottom\r\nkey = F9 \r\nlist_scale = 120\r\n";
+        let new = settings_of(old);
+        let (c, bad) = parse_config(&new);
+        assert!(bad.is_empty() && !new.contains("old words"), "{new}");
+        assert_eq!((c.total, c.list_scale, c.key), (55, 120, Some(0x78)));
+        assert_eq!(new.lines().count(), config_text().lines().count());
+        assert!(CONFIG_TEXT.contains(CONFIG_FILES) && CONFIG_TEXT.contains(CONFIG_SOUND));
     }
 
     #[test]
@@ -9327,11 +11159,11 @@ mod tests {
         );
         assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
         assert_eq!(
-            backup_time(Path::new("x/achievements.backup-20261209-000107.txt")),
+            backup_time("achievements.backup-20261209-000107.txt"),
             Some(1_796_774_400 + 67)
         );
-        assert_eq!(backup_time(Path::new("achievements.backup-2026.txt")), None);
-        assert_eq!(backup_time(Path::new("achievements.txt")), None);
+        assert_eq!(backup_time("achievements.backup-2026.txt"), None);
+        assert_eq!(backup_time("achievements.txt"), None);
         assert_eq!(credited(Lang::Pl, 1), "Zaliczono 1 osiągnięcie!");
         assert_eq!(credited(Lang::Pl, 3), "Zaliczono 3 osiągnięcia!");
         assert_eq!(credited(Lang::Pl, 12), "Zaliczono 12 osiągnięć!");
@@ -9396,6 +11228,17 @@ mod tests {
                 Item::Unnamed(n) => format!("rest {n}"),
                 Item::Nothing => "nothing".into(),
                 Item::NoMatch => "no match".into(),
+                Item::Reading(r) => format!("{r:?}"),
+                Item::Unfold(open) => format!("all {open}"),
+                Item::Part { done, n, .. } => format!("{done}/{n}"),
+                Item::Goal(g) => g.line.key.into(),
+                Item::Count(g) => format!("{} {}", g.line.key, g.have),
+                Item::Map(row) => format!("map {row:?}"),
+                Item::Dots { have, all, .. } => format!("dots {have}/{all}"),
+                Item::Head(h) => format!("# {}/{}", h.done, h.n()),
+                Item::Every(h) => format!("* {}/{}", h.done, h.n()),
+                Item::Step(s) if s.veiled => format!("{} ?", s.n),
+                Item::Step(s) => format!("{} {} {:?}", s.n, s.step.name(Lang::En), s.had),
             })
             .collect()
     }
@@ -9471,7 +11314,9 @@ mod tests {
         );
         let shown = names_of(&narrowed(all(all_shown(&names)), Filter::All, "tajn"));
         assert_eq!(shown, ["Hidden 3", "8", "41", "42"]);
-        assert_eq!(Filter::Locked.next(), Filter::All);
+        assert_eq!(Filter::Locked.next(), Filter::Checklist);
+        assert_eq!(Filter::Checklist.next(), Filter::Map);
+        assert_eq!(Filter::Map.next(), Filter::All);
     }
 
     fn board_of(items: Vec<Item>, hidden: Hidden, selected: usize, size: (f32, f32)) -> Board {
@@ -9480,6 +11325,9 @@ mod tests {
             items,
             selected,
             scroll: 0.0,
+            other: Column::default(),
+            deep: false,
+            line: "story",
             hidden,
             filter: Filter::All,
             search: String::new(),
@@ -9491,8 +11339,10 @@ mod tests {
             device: Device::Keys,
             held: 0,
             repeat_at: None,
+            held_since: None,
             size,
             settings: None,
+            welcome: None,
         }
     }
 
@@ -9523,7 +11373,7 @@ mod tests {
         assert_eq!(b.selected, 4);
         b.page(true);
         b.settle(true);
-        let l = layout(&b.items, b.size);
+        let l = b.layout();
         let y = l.ys[b.selected];
         assert!(b.scroll > 0.0 && y >= b.scroll && y + 84.0 <= b.scroll + l.view);
         // The card under a point.
@@ -9624,11 +11474,51 @@ mod tests {
             keyboard: None,
             cursor: 0,
             settings: None,
+            welcome: None,
+            on_gear: false,
+            whole: None,
+            found: None,
+            on_map: false,
+            photo: false,
+            turns: false,
+            here: false,
             pressed: None,
             device,
+            other: Column::default(),
+            deep: false,
+            line: None,
             icons,
             offset: 3600,
         }
+    }
+
+    /// `d` with the checklist, its `line` chosen, and gone into when `deep`.
+    fn show_checklist(d: &mut BoardData, line: &'static str, deep: bool) {
+        let mut b = board_of(
+            Vec::new(),
+            Hidden::Folded,
+            0,
+            (2560.0 * 1080.0 / 1440.0, 1080.0),
+        );
+        b.filter = Filter::Checklist;
+        b.items = checklist::items(&d.config, "");
+        b.line = line;
+        b.selected = b
+            .items
+            .iter()
+            .position(|i| matches!(i, Item::Goal(g) if g.line.key == line))
+            .unwrap_or(0);
+        b.other.items = checklist::steps(&d.config, "", line).1;
+        b.go_on();
+        b.settle(true);
+        if deep {
+            b.cross();
+        }
+        d.filter = Filter::Checklist;
+        d.whole = Some(checklist::whole());
+        d.line = checklist::goal(line);
+        (d.items, d.selected, d.scroll) = (b.items, b.selected, b.scroll);
+        (d.other, d.deep) = (b.other, b.deep);
     }
 
     #[test]
@@ -9720,6 +11610,7 @@ mod tests {
                     w: 2,
                     h: 2,
                     bgra: vec![200; 16],
+                    kept: Default::default(),
                 });
                 let icons = [(1, icon.clone()), (40, icon)].into_iter().collect();
                 let data = data_for(&got, &config, &names, hidden, 3, device, icons);
@@ -9727,6 +11618,148 @@ mod tests {
                 assert!(image.width <= w && image.height <= h);
             }
         }
+    }
+
+    /// The welcome window, in every language and style: no text is cut
+    /// (`welcome::paint` sees to that), and all of it can be chosen.
+    #[test]
+    fn the_welcome_window_is_painted() {
+        let (got, _, config) = sample();
+        let preview = std::env::var_os("VODKA_ACHIEVEMENTS_PREVIEW").map(PathBuf::from);
+        let shown = |name: &str, d: &BoardData, w: u32, h: u32| {
+            let image = paint_board(d, w, h).expect("the window");
+            assert!(image.width <= w && image.height <= h);
+            if let Some(dir) = &preview {
+                let head = format!("P6 {} {} 255\n", image.width, image.height);
+                let bytes = [head.as_bytes(), image.pixels.as_flattened()].concat();
+                std::fs::write(dir.join(format!("{name}.ppm")), bytes).unwrap();
+            }
+        };
+        for lang in Lang::ALL {
+            let names = parse_names(built_in_names(0x7952_987A, lang).unwrap_or_default());
+            let config = Config {
+                lang,
+                ..config.clone()
+            };
+            let mut d = data_for(
+                &got,
+                &config,
+                &names,
+                Hidden::Folded,
+                0,
+                Device::Xbox,
+                BTreeMap::new(),
+            );
+            let spot = welcome::Spot::Theme(0);
+            d.welcome = Some(Welcome { spot, again: false });
+            d.settings = Some(Settings::default());
+            shown(&format!("welcome-{}", lang.code()), &d, 1920, 1080);
+            // Waiting for a key, then told that it is taken.
+            d.device = Device::Keys;
+            for refused in [false, true] {
+                d.settings = Some(Settings {
+                    capture: Some(Capture::Key),
+                    refused,
+                    ..Settings::default()
+                });
+                d.welcome = Some(Welcome {
+                    spot: welcome::Spot::Key,
+                    again: false,
+                });
+                let name = format!("welcome-{}-key{}", lang.code(), u8::from(refused));
+                shown(&name, &d, 2560, 1440);
+            }
+            if lang != Lang::Pl {
+                continue;
+            }
+            d.settings = Some(Settings::default());
+            for (i, theme) in NoticeTheme::ALL.into_iter().enumerate() {
+                d.config.theme = theme;
+                d.device = Device::PlayStation;
+                let spot = [
+                    welcome::Spot::Go,
+                    welcome::Spot::Accent(0),
+                    welcome::Spot::Accent(5),
+                    welcome::Spot::Pad,
+                    welcome::Spot::Theme(5),
+                ][i];
+                d.welcome = Some(Welcome { spot, again: true });
+                shown(&format!("welcome-{}", theme.name()), &d, 1920, 1080);
+            }
+            for (w, h) in [(1280, 720), (1440, 1080), (3440, 1440), (3840, 2160)] {
+                shown(&format!("welcome-{w}"), &d, w, h);
+            }
+        }
+    }
+
+    /// Each sound style has a sound for each unlock, chosen as consoles do.
+    #[test]
+    fn every_sound_style_has_its_sounds() {
+        for style in SoundStyle::ALL {
+            for tone in [Tone::Normal, Tone::Rare, Tone::Mythic, Tone::Platinum] {
+                assert!(is_wav(style_sound(style, tone)), "{style:?} {tone:?}");
+            }
+            assert_eq!(
+                parse_config(&format!("sound_style = {}", style.name()))
+                    .0
+                    .sound_style,
+                style
+            );
+        }
+        assert_eq!(Tone::of(Some(10), false), Tone::Normal);
+        assert_eq!(Tone::of(Some(20), false), Tone::Rare);
+        assert_eq!(Tone::of(Some(40), false), Tone::Mythic);
+        assert_eq!(Tone::of(None, true), Tone::Platinum);
+        let xbox = |t| style_sound(SoundStyle::Xbox, t).as_ptr();
+        assert_ne!(xbox(Tone::Normal), xbox(Tone::Rare));
+        assert_ne!(xbox(Tone::Rare), xbox(Tone::Mythic));
+        let ps5 = |t| style_sound(SoundStyle::Ps5, t).as_ptr();
+        assert_ne!(ps5(Tone::Mythic), ps5(Tone::Platinum));
+        let ps4 = |t| style_sound(SoundStyle::Ps4, t).as_ptr();
+        assert_eq!(ps4(Tone::Normal), ps4(Tone::Platinum));
+        assert_eq!(
+            parse_config("sound_style = nothing").0.sound_style,
+            SoundStyle::Chime
+        );
+    }
+
+    /// The groups' headings are passed over: up and down go from setting
+    /// to setting, and the page opens on the first one.
+    #[test]
+    fn the_settings_headings_are_passed_over() {
+        let first = Settings::default().row;
+        assert_eq!(ROWS[first], Row::Key);
+        assert_eq!(off_heads(&ROWS, 0, false), first);
+        let pad = ROWS.iter().position(|&r| r == Row::Pad).unwrap();
+        assert_eq!(ROWS[off_heads(&ROWS, pad + 1, true)], Row::Theme);
+        let theme = ROWS.iter().position(|&r| r == Row::Theme).unwrap();
+        assert_eq!(ROWS[off_heads(&ROWS, theme - 1, false)], Row::Pad);
+        for (i, row) in ROWS.iter().enumerate() {
+            assert!(!ROWS[off_heads(&ROWS, i, true)].is_head(), "{row:?}");
+            assert!(!ROWS[off_heads(&ROWS, i, false)].is_head(), "{row:?}");
+        }
+        assert_eq!(ROWS.last(), Some(&Row::Tutorial));
+    }
+
+    /// The gear's rows all have room; with the page larger they scroll.
+    #[test]
+    fn the_settings_rows_scroll_when_they_must() {
+        let view = layout(&[], (1920.0, 1080.0), Place::List).view;
+        let mut s = Settings::default();
+        // At 1080p the first four groups are in sight.
+        let general = ROWS.iter().position(|&r| r == Row::HeadGeneral).unwrap();
+        assert!(ROWS_TOP + row_top(&ROWS, general) + HEAD_STEP + ROW_STEP <= view);
+        let small = layout(&[], (1920.0 / 1.3, 1080.0 / 1.3), Place::List).view;
+        for row in (0..ROWS.len()).chain((0..ROWS.len()).rev()) {
+            if ROWS[row].is_head() {
+                continue;
+            }
+            s.row = row;
+            s.follow(small);
+            let top = ROWS_TOP + row_top(&ROWS, row) - f32::from(s.scroll);
+            assert!(top >= 0.0 && top + ROW_TALL <= small, "{row}: {top}");
+        }
+        assert_eq!(s.scroll, 0);
     }
 
     #[test]
@@ -9822,10 +11855,721 @@ mod tests {
         assert_eq!(key_setting("Hyper+A"), None);
     }
 
+    /// The tests that use the page's own state, one at a time.
+    static PAGE: Mutex<()> = Mutex::new(());
+
+    /// A card that lies at one of two places, ticked by hand at one: it is
+    /// ticked at both, and taken back at either.
+    #[test]
+    fn a_thing_ticked_at_one_place_is_ticked_at_all() {
+        use checklist::{Had, Reading};
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let a = map::place_of("card_top_hooker_chastity_standard").unwrap();
+        let b = map::place_of("card_top_hooker_chastity_standard_02").unwrap();
+        let had = || (checklist::place_had(a), checklist::place_had(b));
+        checklist::set_for_tests(None, &[], Reading::Never);
+        checklist::place_ticked(b, true);
+        assert_eq!(had(), (Had::Own, Had::Own));
+        checklist::place_ticked(a, false);
+        assert_eq!(had(), (Had::No, Had::No));
+        checklist::set_for_tests(None, &[], Reading::Never);
+    }
+
+    /// R1 goes round the tabs and the gear, and L1 back; up from the first
+    /// card puts the choice on the gear alone.
+    #[test]
+    fn the_shoulders_go_round_the_tabs_and_the_gear() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = || {
+            let b = board();
+            b.settings.is_none().then_some(b.filter)
+        };
+        let tap = |bit| {
+            board_input(bit);
+            board_input(0);
+        };
+        board().open = true;
+        board().narrow(Filter::All);
+        board_input(0);
+        let tabs = [
+            Some(Filter::All),
+            Some(Filter::Unlocked),
+            Some(Filter::Locked),
+            Some(Filter::Checklist),
+            Some(Filter::Map),
+            None,
+        ];
+        for i in 0..18 {
+            assert_eq!(at(), tabs[i % 6], "R1, {i}");
+            tap(NAV_FILTER);
+        }
+        for i in (1..=18).rev() {
+            assert_eq!(at(), tabs[i % 6], "L1, {i}");
+            tap(NAV_FILTER_BACK);
+        }
+        assert_eq!(at(), Some(Filter::All));
+        // The gear chosen, then left by R1.
+        board().selected = 0;
+        tap(NAV_UP);
+        assert!(GEAR_FOCUS.load(Ordering::Relaxed));
+        tap(NAV_FILTER);
+        assert!(!GEAR_FOCUS.load(Ordering::Relaxed));
+        assert_eq!(at(), Some(Filter::Unlocked));
+        board().close();
+    }
+
+    /// The checklist's tab: its parts and lines on the left, what is in the
+    /// one chosen on the right, ticked and unticked, and the search in both.
+    #[test]
+    fn the_checklist_is_ticked() {
+        use checklist::Reading;
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let tap = |bit| {
+            board_input(bit);
+            board_input(0);
+        };
+        let here = || {
+            let b = board();
+            (
+                b.deep,
+                names_of(&b.items[b.selected..=b.selected]).remove(0),
+            )
+        };
+        let there = |n: usize| {
+            let b = board();
+            let items = if b.deep { &b.items } else { &b.other.items };
+            names_of(items)[..n].to_vec()
+        };
+        let left = || {
+            let b = board();
+            names_of(if b.deep { &b.other.items } else { &b.items })
+        };
+        let choose = |key: &str| {
+            let mut b = board();
+            b.surface();
+            let is = |i: &Item| matches!(i, Item::Goal(g) if g.line.key == key);
+            b.selected = b.items.iter().position(is).unwrap();
+            b.settle(true);
+        };
+        checklist::set_for_tests(None, &[("jewelry", 3)], Reading::Never);
+        checklist::unfold_for_tests([true, false, false, false]);
+        board().open = true;
+        board().line = "story";
+        board().narrow(Filter::All);
+        board().narrow(Filter::Checklist);
+        board_input(0);
+        // (Nothing here can read the game.) The story shows first, the names
+        // after its first mission kept back.
+        let names = left();
+        // (The thread that tries may not have come to it yet.)
+        assert!(["Failed", "Never"].contains(&&*names[0]), "{}", names[0]);
+        assert_eq!(names[1..4], ["all true", "0/13", "story"]);
+        assert_eq!(names.len(), 2 + 4 + 13);
+        assert_eq!(here(), (false, "story".into()));
+        // Only the chapter where it goes on is unfolded.
+        let first = ["# 0/1", "1 Prologue No", "# 0/22", "# 0/14"];
+        assert_eq!(there(4), first);
+        // Into it: where the story goes on. Ticked, the next name shows.
+        tap(NAV_RIGHT);
+        assert_eq!(here(), (true, "1 Prologue No".into()));
+        tap(NAV_CONFIRM);
+        assert_eq!(here(), (true, "1 Prologue Own".into()));
+        assert_eq!(there(5)[3..], ["2 Gone Fishing No", "3 ?"]);
+        // A name asked for before its turn, and only then its tick.
+        for _ in 0..3 {
+            tap(NAV_DOWN);
+        }
+        assert_eq!(here().1, "3 ?");
+        tap(NAV_CONFIRM);
+        assert_eq!(here().1, "3 Gear Up No");
+        tap(NAV_CONFIRM);
+        assert_eq!(here().1, "3 Gear Up Own");
+        tap(NAV_CONFIRM);
+        assert_eq!(here().1, "3 Gear Up No");
+        // Back from in a chapter: one level, to its heading, folded (as
+        // the hint at the foot says: fold, not close).
+        let folds = || {
+            let b = board();
+            heading_back(&b.items, b.selected, b.filter).is_some()
+        };
+        assert!(folds());
+        tap(NAV_BACK);
+        assert_eq!(here(), (true, "# 0/22".into()));
+        assert!(!folds());
+        assert_eq!(there(4)[2..], ["# 0/22", "# 0/14"]);
+        tap(NAV_CONFIRM);
+        tap(NAV_DOWN);
+        tap(NAV_DOWN);
+        assert_eq!(here(), (true, "3 Gear Up No".into()));
+        // A whole chapter by its heading, and back.
+        tap(NAV_PAGE_UP);
+        board().section(false);
+        board().section(true);
+        assert_eq!(here().1, "# 0/22");
+        // (It folds by itself, and by the sides.)
+        tap(NAV_CONFIRM);
+        assert_eq!(there(4)[2..], ["# 0/22", "# 0/14"]);
+        tap(NAV_RIGHT);
+        assert_eq!(there(4)[2..], ["# 0/22", "2 Gone Fishing No"]);
+        tap(NAV_LEFT);
+        assert_eq!(here(), (true, "# 0/22".into()));
+        assert_eq!(there(4)[2..], ["# 0/22", "# 0/14"]);
+        tap(NAV_CONFIRM);
+        let whole = || {
+            let mut b = board();
+            let Some(Item::Head(head)) = b.items.get(b.selected).cloned() else {
+                panic!("no heading");
+            };
+            checklist::head_ticked(&head, head.tick().unwrap());
+            b.refresh();
+        };
+        whole();
+        assert_eq!(here().1, "# 22/22");
+        whole();
+        assert_eq!(here().1, "# 0/22");
+        whole();
+        // Back goes to the left first; the page stays.
+        tap(NAV_BACK);
+        assert_eq!(here(), (false, "story".into()));
+        assert!(board().open);
+        // The next line: the right column is its, and so on.
+        tap(NAV_DOWN);
+        assert_eq!(here().1, "tasks");
+        assert_eq!(there(2), ["tasks 0", "# 0/10"]);
+        tap(NAV_DOWN);
+        assert_eq!(there(1), ["# 0/2"]);
+        // Back in a part: to the part, folded; the page stays.
+        tap(NAV_BACK);
+        assert_eq!(here(), (false, "0/13".into()));
+        assert_eq!(left()[2..4], ["0/13", "0/20"]);
+        assert!(board().open);
+        tap(NAV_CONFIRM);
+        for _ in 0..3 {
+            tap(NAV_DOWN);
+        }
+        assert_eq!(there(1), ["# 0/2"]);
+        // Left: its part, folded and unfolded.
+        tap(NAV_LEFT);
+        assert_eq!(here().1, "0/13");
+        tap(NAV_LEFT);
+        assert_eq!(left()[2..], ["0/13", "0/20", "0/3", "0/6"]);
+        // Gone into once more, the story goes on after the first chapter.
+        tap(NAV_UP);
+        tap(NAV_CONFIRM);
+        assert_eq!(left().len(), 2 + 4 + 42);
+        choose("story");
+        tap(NAV_CONFIRM);
+        assert_eq!(here().1, "24 What's in the Bag? No");
+        // Places to rob have no names to keep back.
+        choose("banks");
+        assert_eq!(there(2), ["# 0/8", "1 Fleeca - Downtown No"]);
+        // Numbers: one more, one less, all, all there are, none.
+        choose("waink");
+        assert_eq!(there(1), ["waink 0"]);
+        // With a map: its places, the first one to find chosen, then the
+        // map itself; back, and up to the count.
+        assert_eq!(inner_place("waink"), Place::Left);
+        tap(NAV_RIGHT);
+        assert!(board().deep && !map_focused());
+        // Its kinds, folded: only the one chosen shows on the map.
+        let rows = board().items.len();
+        assert_eq!(rows, 1 + 5);
+        assert!(map::scene().chosen.is_none());
+        let pins = || map::scene().lists.pins.len();
+        let of_kind = pins();
+        assert!(of_kind < 108);
+        tap(NAV_CONFIRM);
+        assert_eq!(board().items.len(), rows + of_kind);
+        tap(NAV_DOWN);
+        assert!(map::scene().chosen.is_some());
+        assert_eq!(pins(), of_kind);
+        tap(NAV_RIGHT);
+        assert!(map_focused());
+        tap(NAV_BACK);
+        assert!(board().deep && !map_focused());
+        // Back in a set: to its heading, folded, then to the left.
+        tap(NAV_BACK);
+        assert!(board().deep && board().items.len() == rows);
+        assert!(matches!(here().1.as_str(), s if s.starts_with("map ")));
+        tap(NAV_BACK);
+        assert_eq!(here(), (false, "waink".into()));
+        tap(NAV_RIGHT);
+        assert!(board().deep && board().items.len() == rows);
+        tap(NAV_CONFIRM);
+        tap(NAV_DOWN);
+        assert_eq!(board().items.len(), rows + of_kind);
+        assert!(map::scene().chosen.is_some());
+        // (The gear's page has all of the page, whatever it is opened from.)
+        {
+            let mut b = board();
+            b.settings = Some(Settings::default());
+            assert_eq!(b.place(), Place::List);
+            b.settings = None;
+        }
+        tap(NAV_UP);
+        tap(NAV_LEFT);
+        tap(NAV_UP);
+        assert_eq!(pins(), 108);
+        for (bit, n) in [
+            (NAV_RIGHT, 1),
+            (NAV_RIGHT, 2),
+            (NAV_LEFT, 1),
+            (NAV_CONFIRM, 100),
+            (NAV_CONFIRM, 108),
+            (NAV_CONFIRM, 0),
+        ] {
+            tap(bit);
+            assert_eq!(here(), (true, format!("waink {n}")));
+        }
+        // Nothing left to take: back to the left.
+        tap(NAV_LEFT);
+        assert_eq!(here(), (false, "waink".into()));
+        choose("drugs");
+        tap(NAV_RIGHT);
+        tap(NAV_RIGHT);
+        assert_eq!(here().1, "drugs 5000");
+        // The game's own counts, and a tick over them.
+        choose("jewelry");
+        tap(NAV_RIGHT);
+        board().selected = 0;
+        assert_eq!(here().1, "jewelry 3");
+        let mut counts = Counts::default();
+        counts.shares.insert(0x830d_57d1, 80.0);
+        counts_read(Some(counts.clone()));
+        assert_eq!(here().1, "jewelry 80000");
+        // Another save: what the one before had is not shown as its.
+        counts_gone();
+        assert_eq!(here().1, "jewelry 3");
+        counts_read(Some(counts));
+        assert_eq!(here().1, "jewelry 80000");
+        tap(NAV_CONFIRM);
+        assert_eq!(here().1, "jewelry 100000");
+        // A line by its name, then one by what is in it.
+        let search = |text: &str| {
+            let mut b = board();
+            b.search = text.into();
+            b.narrow(Filter::Checklist);
+        };
+        search(checklist::word(config().lang, "jewelry"));
+        assert_eq!(left(), ["1/1", "jewelry"]);
+        assert_eq!(there(1), ["jewelry 100000"]);
+        let name = {
+            let fishing = checklist::steps(config(), "", "story").1.remove(3);
+            match fishing {
+                Item::Step(s) => s.step.name(config().lang),
+                other => panic!("{other:?}"),
+            }
+        };
+        search(name);
+        assert_eq!(left(), ["0/1", "story"]);
+        assert_eq!(there(2), ["# 22/22", "2 Gone Fishing Own"]);
+        // (A name kept back is not found.)
+        for name in ["cartel heist", "napad na kartel"] {
+            search(name);
+            assert_eq!(left(), ["no match"]);
+        }
+        search("");
+        {
+            let mut b = board();
+            b.narrow(Filter::All);
+            b.close();
+        }
+        // (Shown late, from another thread: it stays closed.)
+        show_board();
+        assert!(LAST.lock().unwrap().is_none() && !on_a_map());
+        checklist::set_for_tests(None, &[], Reading::Never);
+        checklist::unfold_for_tests([true, false, false, false]);
+    }
+
+    /// The scroll bars are dragged with the mouse, and a move held goes on
+    /// faster and faster.
+    #[test]
+    fn the_lists_are_scrolled() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        board().open = true;
+        board().line = "flamingos";
+        for (filter, deep) in [
+            (Filter::All, false),
+            (Filter::Checklist, false),
+            (Filter::Checklist, true),
+            (Filter::Map, false),
+        ] {
+            checklist::unfold_for_tests([true; 4]);
+            map::set_for_tests(&["@tests"], &[], &[]);
+            board().narrow(filter);
+            if deep {
+                board().go_in();
+            }
+            if filter == Filter::All {
+                let one = Item::Unnamed(3);
+                board().items = vec![one; 60];
+            }
+            if filter == Filter::Map {
+                let row = Item::Map(map::Row::Counted);
+                board().items = vec![row; 60];
+            }
+            let mut b = board();
+            b.scroll = 0.0;
+            let bars = b.bars();
+            assert_eq!(bars.len(), 1, "{filter:?}");
+            let (_, l, x) = &bars[0];
+            let x = x + 3.0;
+            let max = l.max_scroll();
+            assert!(max > 200.0, "{filter:?}");
+            // Caught at its thumb it stays, goes along, and not past the end.
+            assert_eq!(bar_pointer(&mut b, x, l.top + 5.0, true), (true, true));
+            assert_eq!(b.scroll, 0.0);
+            bar_pointer(&mut b, x + 300.0, l.top + 5.0 + l.view / 4.0, false);
+            assert!(b.scroll > 0.2 * max && b.scroll < 0.5 * max);
+            bar_pointer(&mut b, x, 5_000.0, false);
+            assert_eq!(b.scroll, max);
+            drop(b);
+            map_let_go();
+            let mut b = board();
+            assert_eq!(bar_pointer(&mut b, x, l.top, false), (false, false));
+            // Pressed in the middle it comes there; beside it is none.
+            bar_pointer(&mut b, x, l.top + l.view / 2.0, true);
+            assert!((b.scroll - max / 2.0).abs() < 2.0);
+            assert!(!bar_pointer(&mut b, x - 30.0, l.top + 5.0, true).0);
+        }
+        map_let_go();
+        // (Two columns have a bar each.)
+        board().line = "challenges";
+        board().narrow(Filter::Checklist);
+        assert_eq!(board().bars().len(), 2);
+        let speed = |ms| {
+            let (every, rows) = pace(Duration::from_millis(ms));
+            rows as f32 / every.as_secs_f32()
+        };
+        let speeds: Vec<f32> = (0..60).map(|i| speed(i * 100)).collect();
+        assert!(speeds.is_sorted() && speeds[0] < 12.0 && speeds[59] > 100.0);
+        {
+            let mut b = board();
+            b.narrow(Filter::All);
+            b.close();
+        }
+        checklist::unfold_for_tests([true, false, false, false]);
+    }
+
+    /// The map's tab, open, with a place chosen that has several photos.
+    fn choose_two_photos() -> usize {
+        let data = map::data();
+        map::set_for_tests(&[], &[], &[]);
+        // (From the last: those are not the story's.)
+        for place in (0..data.places.len()).rev() {
+            if map::photos_of(place).len() < 2 {
+                continue;
+            }
+            let p = &data.places[place];
+            map::set_for_tests(&[], &[data.layers[p.layer].key], &[]);
+            board().open = true;
+            board().narrow(Filter::Map);
+            board_input(0);
+            map::look_for_tests(p.x, p.y, 1.0);
+            let rect = board().map_rect().unwrap();
+            let middle = ((rect.0 + rect.2) / 2.0, (rect.1 + rect.3) / 2.0);
+            // (Painted, for no spot of an earlier picture to be left; by
+            // itself, as no press need paint it: no test before may have
+            // changed the device.)
+            show_board();
+            let d = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            assert!(map_page::picture(&d.unwrap(), &map::scene(), rect, 1.0).is_some());
+            {
+                let mut b = board();
+                map_pointer(&mut b, middle.0, middle.1, true);
+            }
+            map_let_go();
+            map::settle_for_tests();
+            // (Asked again: a secret's photos are kept back once the page
+            // knows it for one.)
+            if map::scene().chosen == Some(place) && map::photos_of(place).len() > 1 {
+                return place;
+            }
+        }
+        panic!("no place with two photos");
+    }
+
+    /// A large photo of several turns round its ends, by the pad, the keys
+    /// and the mouse, once a push.
+    #[test]
+    fn large_photos_are_turned() {
+        assert_eq!(map::turned(0, 2, true), 1);
+        assert_eq!(map::turned(1, 2, true), 0);
+        assert_eq!(map::turned(0, 3, false), 2);
+        assert_eq!(map::turned(2, 3, true), 0);
+        // The stick goes over at half way and comes back near the middle.
+        assert_eq!(stick_side(0.4, 0), 0);
+        assert_eq!(stick_side(0.6, 0), NAV_RIGHT);
+        assert_eq!(stick_side(0.4, NAV_RIGHT), NAV_RIGHT);
+        assert_eq!(stick_side(0.2, NAV_RIGHT), 0);
+        assert_eq!(stick_side(-0.6, NAV_RIGHT), NAV_LEFT);
+        assert_eq!(stick_side(-0.4, NAV_LEFT), NAV_LEFT);
+
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        let first = choose_two_photos();
+        let shown = || map::scene().large;
+        let n = map::photos_of(first).len();
+        board_input(NAV_SEARCH);
+        board_input(0);
+        assert_eq!(shown(), Some(0));
+        assert!(photo_turns());
+        // Held, it turns once; back from the first is the last.
+        for _ in 0..3 {
+            board_input(NAV_LEFT);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        board_input(0);
+        assert_eq!(shown(), Some(n - 1));
+        board_input(NAV_RIGHT);
+        board_input(0);
+        assert_eq!(shown(), Some(0));
+        assert_eq!(map::scene().chosen, Some(first));
+        // The arrows, once painted; a click on them leaves it large.
+        let d = LAST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap();
+        let rect = board().map_rect().unwrap();
+        assert!(map_page::picture(&d, &map::scene(), rect, 1.0).is_some());
+        let (w, h) = (rect.2 - rect.0, rect.3 - rect.1);
+        let click = |x: f32| {
+            let mut b = board();
+            map_pointer(&mut b, rect.0 + x, rect.1 + h / 2.0, true)
+        };
+        assert_eq!(click(w - 36.0), (true, true));
+        assert_eq!(shown(), Some(1));
+        click(36.0);
+        click(36.0);
+        assert_eq!(shown(), Some(n - 1));
+        // Back puts it away; then the sides are the map's again.
+        board_input(NAV_BACK);
+        board_input(0);
+        assert_eq!(shown(), None);
+        assert!(!photo_turns() && map_focused());
+        // (Painted again, as shown: the clicks are the map's once more.)
+        let d = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert!(map_page::picture(&d.unwrap(), &map::scene(), rect, 1.0).is_some());
+        board().close();
+    }
+
+    /// The map's tab: its pins by the mouse, the pad and the keyboard.
+    #[test]
+    fn the_map_is_moved_and_ticked() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let tap = |bit| {
+            board_input(bit);
+            board_input(0);
+            map::settle_for_tests();
+        };
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        map::set_for_tests(&[], &["flamingos"], &[]);
+        board().open = true;
+        board().narrow(Filter::Map);
+        board_input(0);
+        assert_eq!(map::scene().lists.pins.len(), 125);
+        let rect = board().map_rect().unwrap();
+        let middle = ((rect.0 + rect.2) / 2.0, (rect.1 + rect.3) / 2.0);
+        let mouse = |x: f32, y: f32, click: bool| {
+            let mut b = board();
+            map_pointer(&mut b, x, y, click)
+        };
+        // A pin in the middle is clicked, and ticked by a key.
+        let first = map::scene().lists.pins[0].0;
+        let p = &map::data().places[first];
+        map::look_for_tests(p.x, p.y, 1.0);
+        assert_eq!(mouse(middle.0, middle.1, true), (true, true));
+        map_let_go();
+        assert!(map_focused());
+        assert_eq!(map::scene().chosen, Some(first));
+        let (found, _) = map::found();
+        tap(NAV_CONFIRM);
+        assert_eq!(map::found().0, found + 1);
+        assert!(map::scene().had.done());
+        // From far one pin stands for many: a click on it comes nearer.
+        let whole = map::View {
+            x: 0.0,
+            y: 0.0,
+            m: 40.0,
+        };
+        let lists = map::scene().lists;
+        let bunches = map::bunches(&lists, whole.m);
+        assert_eq!(bunches.iter().map(|b| b.count).sum::<u32>(), 125);
+        let many = bunches.iter().find(|b| b.count > 1).unwrap().place;
+        let p = &map::data().places[many];
+        map::look_for_tests(p.x, p.y, whole.m);
+        mouse(middle.0, middle.1, true);
+        map_let_go();
+        map::settle_for_tests();
+        assert_eq!(map::scene().chosen, Some(many));
+        assert!(map::scene().view.m < 20.0);
+        // Beside the pins none is chosen.
+        map::look_for_tests(-12_000.0, 12_000.0, 1.0);
+        mouse(middle.0, middle.1, true);
+        map_let_go();
+        assert_eq!(map::scene().chosen, None);
+        // Back to the first.
+        let p = &map::data().places[first];
+        map::look_for_tests(p.x, p.y, 1.0);
+        mouse(middle.0, middle.1, true);
+        map_let_go();
+        assert_eq!(map::scene().chosen, Some(first));
+        // Dragged: the ground goes with the hand; the pin stays chosen.
+        let before = map::scene().view;
+        mouse(middle.0 + 200.0, middle.1, true);
+        mouse(middle.0 + 150.0, middle.1 + 30.0, false);
+        map_let_go();
+        let after = map::scene().view;
+        assert!((after.x - before.x - 50.0).abs() < 1.0, "{after:?}");
+        assert!((after.y - before.y - 30.0).abs() < 1.0, "{after:?}");
+        assert_eq!(map::scene().chosen, Some(first));
+        // Keys bring it nearer, the wheel further; a letter is searched.
+        board_char('+' as u32);
+        map::settle_for_tests();
+        assert!(map::scene().view.m < 0.8);
+        board_wheel(-120);
+        map::settle_for_tests();
+        assert!(map::scene().view.m > 0.8);
+        board_char('\r' as u32);
+        assert!(map_focused());
+        // The d-pad goes to the next one, Back out of the map.
+        tap(NAV_RIGHT);
+        assert!(map::scene().chosen.is_some_and(|c| c != first));
+        tap(NAV_BACK);
+        assert!(!map_focused() && board().open);
+        // In again by the pad; its stick moves once it was let go.
+        tap(NAV_RIGHT);
+        assert!(map_focused());
+        let still = (0.0, 0.0);
+        let at = map::scene().view.x;
+        map_moves((1.0, 0.0), still, still);
+        assert_eq!(map::scene().view.x, at);
+        map_moves(still, still, still);
+        std::thread::sleep(Duration::from_millis(5));
+        map_moves((1.0, 0.0), still, still);
+        assert!(map::scene().view.x > at);
+        // R1 leaves it for the next tab.
+        tap(NAV_FILTER);
+        assert!(!map_focused() && board().settings.is_some());
+        {
+            let mut b = board();
+            b.settings = None;
+            b.narrow(Filter::All);
+            b.close();
+        }
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        map::set_for_tests(&[], &[], &[]);
+    }
+
+    /// How long a repaint of the page takes, for the list, the checklist
+    /// and the gear (run with `--release --ignored --nocapture`).
+    #[test]
+    #[ignore = "measures"]
+    fn how_long_the_page_takes() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let names = parse_names(built_in_names(0x7952_987A, Lang::En).unwrap());
+        let mut got = Progress::new();
+        for id in 1..=12 {
+            got.insert(
+                id,
+                Got {
+                    percent: 100,
+                    when: 1,
+                },
+            );
+        }
+        let icon = std::sync::Arc::new(paint::Icon::plain(256, 256));
+        let icons: BTreeMap<_, _> = (1..=55).map(|id| (id, icon.clone())).collect();
+        let config = Config {
+            total: 55,
+            ..Config::default()
+        };
+        for what in ["list", "checklist", "gear"] {
+            let mut d = data_for(
+                &got,
+                &config,
+                &names,
+                Hidden::Folded,
+                1,
+                Device::Xbox,
+                icons.clone(),
+            );
+            if what == "checklist" {
+                checklist::unfold_for_tests([true; 4]);
+                show_checklist(&mut d, "story", false);
+            }
+            if what == "gear" {
+                d.settings = Some(Settings::default());
+            }
+            paint_board(&d, 2560, 1440).unwrap();
+            let since = std::time::Instant::now();
+            for _ in 0..20 {
+                paint_board(&d, 2560, 1440).unwrap();
+            }
+            println!("{what}: {:.1} ms", since.elapsed().as_secs_f32() * 50.0);
+        }
+        // The map's tab while it moves: many pins, heat, near and far.
+        let mut d = data_for(
+            &got,
+            &config,
+            &names,
+            Hidden::Folded,
+            1,
+            Device::Xbox,
+            icons.clone(),
+        );
+        d.filter = Filter::Map;
+        d.found = Some((0, 1));
+        let d = Arc::new(d);
+        let heat = map::data().species.iter().max_by_key(|s| s.n).unwrap().key;
+        let all: Vec<&str> = map::data().layers.iter().map(|l| l.key).collect();
+        for (what, layers, species, m) in [
+            ("map, far", &all[..], &[][..], 22.0),
+            ("map, middle", &all[..], &[], 5.0),
+            ("map, near", &all[..], &[], 0.8),
+            ("map, heat", &[], &[heat], 22.0),
+        ] {
+            map::set_for_tests(&[], layers, species);
+            map::relist(Filter::Map, "");
+            let mut times = Vec::new();
+            for i in 0..60 {
+                map::look_for_tests(-3_600.0 + i as f32 * 8.0 * m, 1_100.0, m);
+                let scene = map::scene();
+                let since = std::time::Instant::now();
+                paint_page(&d, Some(&scene), 2560, 1440).unwrap();
+                times.push(since.elapsed().as_secs_f32() * 1000.0);
+            }
+            let first = times.remove(0);
+            times.sort_by(f32::total_cmp);
+            let (half, most) = (times[times.len() / 2], times[times.len() - 1]);
+            println!("{what}: first {first:.1}, half under {half:.1}, most {most:.1} ms");
+        }
+        map::set_for_tests(&[], &[], &[]);
+        map_page::let_go();
+    }
+
+    /// Escape's own character leaves the search box alone, so that the same
+    /// press closes the list.
+    #[test]
+    fn escape_is_not_typed() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        board().open = true;
+        board().search.clear();
+        board().focus = false;
+        for ch in [0x1B, 0x0D, 0x09] {
+            board_char(ch);
+            assert!(!board().focus && board().search.is_empty());
+        }
+        board().open = false;
+    }
+
     /// Ctrl+A selects the whole search; a backspace clears it, a
     /// character replaces it.
     #[test]
     fn ctrl_a_selects_the_search() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
         let typed = |text: &str| text.chars().for_each(|c| board_char(c as u32));
         board().open = true;
         typed("napad");
@@ -9929,6 +12673,433 @@ mod tests {
         assert_eq!(pixels[(30 * w + 299) as usize], [0, 0, 0]);
     }
 
+    /// A picture as a PNG file.
+    fn png(path: &std::path::Path, w: u32, h: u32, rgb: &[[u8; 3]]) {
+        fn crc(data: &[u8]) -> u32 {
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in data {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 != 0 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        let mut raw = Vec::new();
+        for y in 0..h as usize {
+            raw.push(0u8);
+            for p in &rgb[y * w as usize..(y + 1) * w as usize] {
+                raw.extend_from_slice(p);
+            }
+        }
+        let mut z = vec![0x78, 0x01];
+        for (i, block) in raw.chunks(65_535).enumerate() {
+            let last = (i + 1) * 65_535 >= raw.len();
+            z.push(u8::from(last));
+            z.extend((block.len() as u16).to_le_bytes());
+            z.extend((!(block.len() as u16)).to_le_bytes());
+            z.extend_from_slice(block);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in &raw {
+            a = (a + u32::from(x)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        z.extend(((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8], data: &[u8]| {
+            out.extend((data.len() as u32).to_be_bytes());
+            let mut c = kind.to_vec();
+            c.extend_from_slice(data);
+            out.extend_from_slice(&c);
+            out.extend(crc(&c).to_be_bytes());
+        };
+        let mut ihdr = Vec::new();
+        ihdr.extend(w.to_be_bytes());
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 2, 0, 0, 0]);
+        chunk(b"IHDR", &ihdr);
+        chunk(b"IDAT", &z);
+        chunk(b"IEND", &[]);
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// A picture's pixels, over a plain ground where it has none.
+    fn shown(image: &Image) -> Vec<[u8; 3]> {
+        image
+            .pixels
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                if image.mask.as_ref().is_none_or(|m| m[i]) {
+                    p
+                } else {
+                    [96, 120, 140]
+                }
+            })
+            .collect()
+    }
+
+    /// Writes the map's pages as PNG files into
+    /// `VODKA_ACHIEVEMENTS_PREVIEW_MAP` (a folder), as its buttons show them.
+    #[test]
+    #[ignore]
+    fn preview_map() {
+        let Some(dir) = std::env::var_os("VODKA_ACHIEVEMENTS_PREVIEW_MAP").map(PathBuf::from)
+        else {
+            return;
+        };
+        static SHOWN: Mutex<Option<Painter>> = Mutex::new(None);
+        struct Shots(PathBuf);
+        impl Host for Shots {
+            fn title_id(&self) -> u32 {
+                0x7952_987A
+            }
+            fn file(&self, name: &str) -> Option<PathBuf> {
+                Some(self.0.join(name))
+            }
+            fn key(&self, name: &str) -> Option<u8> {
+                keys::key(name)
+            }
+            fn key_name(&self, vk: u8) -> String {
+                keys::key_name(vk)
+            }
+            fn last_input(&self) -> Option<LastInput> {
+                Some(LastInput::PlayStationPad)
+            }
+            fn set_toast_anchor(&self, _: u8) {}
+            fn show_toast(&self, _: Painter) {}
+            fn slide_toast(&self, _: u32) {}
+            fn hide_toast(&self) {}
+            fn show_board(&self, painter: Painter) {
+                *SHOWN.lock().unwrap() = Some(painter);
+            }
+            fn hide_board(&self) {}
+        }
+        set_host(Box::leak(Box::new(Shots(dir.join("data")))));
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let settle = || {
+            map::settle_for_tests();
+            show_map();
+        };
+        let save = |name: &str, (w, h): (u32, u32)| {
+            settle();
+            let painter = SHOWN.lock().unwrap().clone().unwrap();
+            painter(w, h);
+            // (The page now knows the output's size.)
+            show_board();
+            settle();
+            let painter = SHOWN.lock().unwrap().clone().unwrap();
+            let image = painter(w, h).unwrap();
+            let file = dir.join(format!("{name}.png"));
+            png(&file, image.width, image.height, &shown(&image));
+        };
+        let big = (2560, 1440);
+        let tap = |bits: &[u32]| {
+            for &bit in bits {
+                board_input(bit);
+                settle();
+                board_input(0);
+            }
+        };
+        page_key_pressed();
+        board_input(0);
+        let line = |key: &str| {
+            {
+                let mut b = board();
+                b.narrow(Filter::Checklist);
+                let is = |i: &Item| matches!(i, Item::Goal(g) if g.line.key == key);
+                b.selected = b.items.iter().position(is).unwrap();
+                b.settle(true);
+            }
+            show_board();
+            save(&format!("line-{key}"), big);
+        };
+        checklist::unfold_for_tests([true; 4]);
+        line("flamingos");
+        tap(&[NAV_RIGHT]);
+        save("flamingos-in", big);
+        tap(&[NAV_CONFIRM, NAV_RIGHT]);
+        save("flamingos-ticked", big);
+        // The arrow over the game to the chosen place: offered, then had.
+        let place = map::scene().chosen.unwrap();
+        let p = &map::data().places[place];
+        let near = |dx: f32, dy: f32, ahead: (f32, f32)| Here {
+            x: p.x + dx,
+            y: p.y + dy,
+            ahead,
+        };
+        map::me_for_tests(Some(near(-300.0, -400.0, (0.0, 1.0))));
+        // (Not to one that is done.)
+        assert!(checklist::place_had(place).done());
+        tap(&[NAV_GUIDE]);
+        assert!(!guiding());
+        save("guide-done", big);
+        checklist::place_ticked(place, false);
+        save("guide-offer", big);
+        tap(&[NAV_GUIDE]);
+        assert!(guiding());
+        save("guide-on", big);
+        save("guide-on-720", (1280, 720));
+        for (name, me) in [
+            ("ahead-right", near(-300.0, -400.0, (0.0, 1.0))),
+            ("behind", near(0.0, 2_345.0, (0.0, 1.0))),
+            ("left", near(40.0, 0.0, (0.0, 1.0))),
+        ] {
+            let arrow = guide_now(Some(me)).unwrap();
+            for (h, at) in [(1440, ""), (720, "-720")] {
+                let image = guide_picture(arrow, h).unwrap();
+                let file = dir.join(format!("guide-arrow-{name}{at}.png"));
+                png(&file, image.width, image.height, &shown(&image));
+            }
+        }
+        // There, it ends; and it is taken back as it is had.
+        assert!(guide_now(Some(near(3.0, 4.0, (1.0, 0.0)))).is_none());
+        assert!(!guiding());
+        tap(&[NAV_GUIDE, NAV_GUIDE]);
+        assert!(!guiding());
+        // Ticked, it ends at once, however far the player is.
+        tap(&[NAV_GUIDE]);
+        let far = near(-300.0, -400.0, (0.0, 1.0));
+        assert!(guiding() && guide_now(Some(far)).is_some());
+        checklist::place_ticked(place, true);
+        assert!(guide_now(Some(far)).is_none() && !guiding());
+        map::me_for_tests(None);
+        tap(&[NAV_SEARCH]);
+        save("flamingos-photo", big);
+        tap(&[NAV_BACK, NAV_BACK]);
+        tap(&[NAV_SEARCH]);
+        save("flamingos-list-photo", big);
+        tap(&[NAV_BACK]);
+        choose_two_photos();
+        tap(&[NAV_SEARCH]);
+        save("two-photos", big);
+        tap(&[NAV_BACK, NAV_BACK]);
+        // A code is kept back until it is asked for; then the button is the
+        // gear's again.
+        let coded = map::place_of("native_safe_c47d33c70487bffc").unwrap();
+        map::set_for_tests(&[], &["safes"], &[]);
+        let p = &map::data().places[coded];
+        map::look_for_tests(p.x, p.y, 1.0);
+        map::choose_for_tests(coded);
+        map::focus(true, false);
+        assert!(map::code_of(coded).is_some_and(|c| !c.1));
+        save("code-kept", big);
+        tap(&[NAV_GEAR]);
+        assert!(map::code_of(coded).is_some_and(|c| c.1));
+        assert!(board().settings.is_none());
+        save("code-told", big);
+        save("code-told-720", (1280, 720));
+        tap(&[NAV_GEAR]);
+        assert!(board().settings.is_some());
+        tap(&[NAV_BACK]);
+        for (key, name) in [
+            ("native_safe_0edc4d3bcbe13a37", "code-many"),
+            ("native_safe_143224d4d5f3854c", "code-varies"),
+            ("native_safe_07bf01f7c63c8628", "code-first"),
+        ] {
+            let place = map::place_of(key).unwrap();
+            let p = &map::data().places[place];
+            map::look_for_tests(p.x, p.y, 1.0);
+            map::choose_for_tests(place);
+            assert!(map::tell_code(place));
+            save(name, big);
+        }
+        board().narrow(Filter::Checklist);
+        line("banks");
+        tap(&[NAV_RIGHT, NAV_DOWN]);
+        save("banks-step", big);
+        for (key, name) in [
+            ("hoops", "hoops-in"),
+            ("doubloons", "doubloons-in"),
+            ("bottles", "bottles-in"),
+            ("standout", "standout-in"),
+            ("stunts", "stunts-in"),
+        ] {
+            line(key);
+            tap(&[NAV_RIGHT]);
+            save(name, big);
+            if key == "stunts" {
+                board().settings = Some(Settings::default());
+                show_board();
+                save("settings-from-map", big);
+                board().settings = None;
+            }
+            tap(&[NAV_BACK]);
+        }
+        line("cards");
+        tap(&[NAV_RIGHT, NAV_DOWN, NAV_DOWN]);
+        save("cards-step", big);
+        save("cards-step-720", (1280, 720));
+        save("cards-step-narrow", (800, 900));
+        tap(&[NAV_CONFIRM]);
+        tap(&[NAV_DOWN]);
+        save("cards-set-in", big);
+        // With the statistics of a game, if given: a line each of what it is
+        // of and whose, the value last.
+        let mut counts = checklist::shares_for_tests(&[
+            ("vehicles", 29.0),
+            ("weapons", 40.0),
+            ("stunts", 1.0),
+            ("story", 30.0),
+        ]);
+        if let Ok(told) = std::env::var("VODKA_ACHIEVEMENTS_PREVIEW_STATS") {
+            for l in std::fs::read_to_string(told).unwrap().lines() {
+                let l: Vec<&str> = l.split('\t').collect();
+                let hash = |i: usize| u32::from_str_radix(l.get(i)?, 16).ok();
+                if let (Some(name), Some(of), Some(1..)) = (hash(1), hash(2), hash(4)) {
+                    counts.any.insert((name, of));
+                }
+            }
+        }
+        // And what its lists of things have, the keys one after another.
+        if let Ok(found) = std::env::var("VODKA_ACHIEVEMENTS_PREVIEW_FOUND") {
+            let text = std::fs::read_to_string(found).unwrap();
+            let keys = (text.split_whitespace()).map(|w| u32::from_str_radix(w, 16).unwrap());
+            counts.found = keys.collect();
+            counts.met = true;
+        }
+        // Stores robbed: two the game has as completed, two only robbed.
+        let stores = checklist::shares_for_tests(&[("stickups", 4.0)]);
+        counts.shares.extend(stores.shares);
+        for store in [0xe60a_0b3d, 0x0bab_32ce, 0xa6bc_8c2f, 0x5ff9_fcd3] {
+            counts.counters.insert((0x3cc7_fbb1, store), 1);
+        }
+        counts.completed = Some([0xe60a_0b3d, 0xa6bc_8c2f].into());
+        checklist::set_for_tests(Some(counts), &[], checklist::Reading::Done);
+        for key in [
+            "stickups",
+            "kenton",
+            "underwater",
+            "books",
+            "hoops",
+            "cards",
+            "waink",
+            "story",
+            "gangs",
+            "meditation",
+            "races",
+        ] {
+            line(key);
+            tap(&[NAV_RIGHT, NAV_DOWN]);
+            save(&format!("{key}-found"), big);
+            tap(&[NAV_BACK]);
+        }
+        // The stores one by one: robbed (yellow) and done.
+        line("stickups");
+        tap(&[NAV_RIGHT, NAV_CONFIRM, NAV_DOWN, NAV_DOWN, NAV_DOWN]);
+        save("stickups-rows", big);
+        tap(&[NAV_BACK]);
+        for key in ["weapons", "vehicles", "animals"] {
+            line(key);
+            tap(&[NAV_RIGHT]);
+            for (i, name) in ["in", "kind", "one"].into_iter().enumerate() {
+                match i {
+                    0 => {}
+                    1 => tap(&[NAV_DOWN]),
+                    _ => tap(&[NAV_CONFIRM, NAV_DOWN, NAV_DOWN]),
+                }
+                save(&format!("{key}-{name}"), big);
+            }
+            tap(&[NAV_SEARCH]);
+            save(&format!("{key}-photo"), big);
+            tap(&[NAV_BACK, NAV_BACK]);
+        }
+        for key in ["story", "tasks", "strangers"] {
+            line(key);
+            tap(&[NAV_RIGHT, NAV_DOWN]);
+            save(&format!("{key}-in"), big);
+            if ["story", "tasks", "strangers"].contains(&key) {
+                // What its single ones are about, and one that can be missed.
+                for (what, least) in [("step", false), ("missable", true)] {
+                    {
+                        let mut b = board();
+                        for i in (0..b.items.len()).rev() {
+                            if matches!(&b.items[i], Item::Head(h) if h.open == Some(false)) {
+                                b.selected = i;
+                                b.choose();
+                            }
+                        }
+                        let is = |i: &Item| matches!(i, Item::Step(s) if !s.veiled && s.step.missable == least);
+                        if let Some(i) = b.items.iter().rposition(is) {
+                            b.selected = i;
+                        }
+                    }
+                    show_board();
+                    tap(&[NAV_UP, NAV_DOWN]);
+                    save(&format!("{key}-{what}"), big);
+                }
+            }
+            tap(&[NAV_BACK]);
+        }
+        board().narrow(Filter::Map);
+        show_board();
+        save("tab", big);
+        save("tab-720", (1280, 720));
+        map::set_for_tests(
+            &["@explore", "@m_secrets"],
+            &["flamingos", "ahol", "murals", "eggs"],
+            &[],
+        );
+        board().refresh();
+        tap(&[NAV_DOWN, NAV_DOWN]);
+        save("tab-layers", big);
+        tap(&[NAV_RIGHT]);
+        save("tab-in", big);
+        map::look_for_tests(-2_500.0, 1_500.0, 1.4);
+        save("tab-near", big);
+        board().device = Device::Keys;
+        show_board();
+        save("tab-keys", big);
+        board().device = Device::PlayStation;
+        map::me_for_tests(Some(Here {
+            x: -2_350.0,
+            y: 1_420.0,
+            ahead: (0.6, 0.8),
+        }));
+        save("me-near", big);
+        map::look_for_tests(-5_500.0, 1_500.0, 1.4);
+        save("me-away", big);
+        map::me_for_tests(None);
+        board().device = Device::PlayStation;
+        for (name, key, open) in [
+            (
+                "heat-animal",
+                "a.alligator_american",
+                ["@heat_animals", "w.reptiles_amphibians"],
+            ),
+            ("heat-vehicle", "", ["@heat_vehicles", "c.motorcycle"]),
+        ] {
+            let of = |s: &&map::Species| {
+                s.key == key || key.is_empty() && s.key.starts_with("v.") && s.photo.is_some()
+            };
+            let key = map::data().species.iter().find(of).unwrap().key;
+            let kind = map::data().kinds.iter().find(|k| {
+                map::data().species[k.species.clone()]
+                    .iter()
+                    .any(|s| s.key == key)
+            });
+            map::set_for_tests(&[open[0], kind.unwrap().key], &[], &[key]);
+            {
+                let mut b = board();
+                b.refresh();
+                let on = |i: &Item| matches!(i, Item::Map(map::Row::Species { on: true, .. }));
+                b.selected = b.items.iter().position(on).unwrap();
+            }
+            show_board();
+            save(name, big);
+        }
+        board().search = "fleeca".into();
+        board().narrow(Filter::Map);
+        show_board();
+        save("tab-search", big);
+        board().close();
+    }
+
     /// Writes the pictures as PNG files into `VODKA_ACHIEVEMENTS_PREVIEW`
     /// (a folder), over a grey ground where they are not drawn, to look at.
     #[test]
@@ -9989,73 +13160,6 @@ mod tests {
         }
         let dir = std::path::PathBuf::from(dir);
         std::fs::write(dir.join("chime.wav"), chime()).unwrap();
-        fn png(path: &std::path::Path, w: u32, h: u32, rgb: &[[u8; 3]]) {
-            fn crc(data: &[u8]) -> u32 {
-                let mut c = 0xFFFF_FFFFu32;
-                for &b in data {
-                    c ^= u32::from(b);
-                    for _ in 0..8 {
-                        c = if c & 1 != 0 {
-                            0xEDB8_8320 ^ (c >> 1)
-                        } else {
-                            c >> 1
-                        };
-                    }
-                }
-                !c
-            }
-            let mut raw = Vec::new();
-            for y in 0..h as usize {
-                raw.push(0u8);
-                for p in &rgb[y * w as usize..(y + 1) * w as usize] {
-                    raw.extend_from_slice(p);
-                }
-            }
-            let mut z = vec![0x78, 0x01];
-            for (i, block) in raw.chunks(65_535).enumerate() {
-                let last = (i + 1) * 65_535 >= raw.len();
-                z.push(u8::from(last));
-                z.extend((block.len() as u16).to_le_bytes());
-                z.extend((!(block.len() as u16)).to_le_bytes());
-                z.extend_from_slice(block);
-            }
-            let (mut a, mut b) = (1u32, 0u32);
-            for &x in &raw {
-                a = (a + u32::from(x)) % 65_521;
-                b = (b + a) % 65_521;
-            }
-            z.extend(((b << 16) | a).to_be_bytes());
-            let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-            let mut chunk = |kind: &[u8], data: &[u8]| {
-                out.extend((data.len() as u32).to_be_bytes());
-                let mut c = kind.to_vec();
-                c.extend_from_slice(data);
-                out.extend_from_slice(&c);
-                out.extend(crc(&c).to_be_bytes());
-            };
-            let mut ihdr = Vec::new();
-            ihdr.extend(w.to_be_bytes());
-            ihdr.extend(h.to_be_bytes());
-            ihdr.extend([8, 2, 0, 0, 0]);
-            chunk(b"IHDR", &ihdr);
-            chunk(b"IDAT", &z);
-            chunk(b"IEND", &[]);
-            std::fs::write(path, out).unwrap();
-        }
-        let shown = |image: &Image| -> Vec<[u8; 3]> {
-            image
-                .pixels
-                .iter()
-                .enumerate()
-                .map(|(i, &p)| {
-                    if image.mask.as_ref().is_none_or(|m| m[i]) {
-                        p
-                    } else {
-                        [96, 120, 140]
-                    }
-                })
-                .collect()
-        };
         let (got, names, config) = sample();
         // The notices too from VODKA_ACHIEVEMENTS_PREVIEW_FROM's names and
         // settings, if given.
@@ -10240,6 +13344,7 @@ mod tests {
         }
         for (name, filter, search, device) in [
             ("page-filter", Filter::Locked, "", Device::PlayStation),
+            ("page-gear", Filter::Locked, "", Device::PlayStation),
             ("page-search", Filter::All, "napad", Device::Keys),
             ("page-search-clicked", Filter::All, "", Device::Keys),
             ("page-search-all", Filter::All, "napad", Device::Keys),
@@ -10304,6 +13409,7 @@ mod tests {
                     },
                     refused: what == "-key",
                     editor: what == "-custom",
+                    scroll: 0,
                 });
                 if what == "-custom" {
                     let c = &mut data.config;
@@ -10320,6 +13426,7 @@ mod tests {
             }
             data.focus = name.starts_with("page-search-");
             data.all = name == "page-search-all";
+            data.on_gear = name == "page-gear";
             if name == "page-filter" {
                 data.pressed = Some(Press::Filter);
             }
@@ -10441,5 +13548,254 @@ mod tests {
                 );
             }
         }
+        // The checklist: in each language, then how it looks read, ticked
+        // and not found.
+        use checklist::Reading;
+        let mut counts = Counts::default();
+        for (row, share) in [
+            (0, 47.31),
+            (0xae6e_9c22, 56.43),
+            (0x9cf7_e52d, 52.475),
+            (0x3361_65a1, 100.0),
+            (0xff8e_60ab, 27.27),
+            (0x9fd5_c77f, 100.0),
+            (0x986f_9d9b, 89.72),
+            (0xf210_0f6e, 100.0),
+            (0x3854_e2d1, 37.0),
+            (0x5768_2bab, 100.0),
+            (0x0a1a_8fe7, 41.67),
+        ] {
+            counts.shares.insert(row, share);
+        }
+        counts.counters.insert((0x41f1_4d28, 0x5768_2bab), 96);
+        // The missions done in a real run, if given (hashes, by commas).
+        if let Ok(done) = std::env::var("VODKA_ACHIEVEMENTS_PREVIEW_MISSIONS") {
+            let hash = |h: &str| u32::from_str_radix(h, 16).ok();
+            counts.missions = done.split(',').filter_map(hash).collect();
+            counts.shares.insert(0xae6e_9c22, 19.8);
+            counts.shares.insert(0x9cf7_e52d, 36.63);
+        }
+        for place in [0x7c33_2f0a, 0x02ac_6134, 0x0304_0242] {
+            counts.counters.insert((0x3cc7_fbb1, place), 1);
+        }
+        let own = [
+            ("waink", 52),
+            ("murals", 5),
+            ("doubloons", 12),
+            ("strangers/skunk-apeology-101", 1),
+            ("strangers/maritime-disputes", 1),
+            ("strangers/search-the-dive-sites", 1),
+            ("banks/fleeca-key-lento-small", 1),
+        ];
+        let pad = Device::PlayStation;
+        let (no, yes) = (false, true);
+        type Shot = (String, Lang, Device, &'static str, bool, Reading, [bool; 4]);
+        let story = [yes, no, no, no];
+        let mut shots: Vec<Shot> = Vec::new();
+        for l in Lang::ALL {
+            let name = format!("lang-{}-checklist", l.code());
+            shots.push((name, l, pad, "story", no, Reading::Done, story));
+            let name = format!("lang-{}-checklist-banks", l.code());
+            shots.push((name, l, pad, "banks", yes, Reading::Done, [yes; 4]));
+            let name = format!("lang-{}-checklist-tasks", l.code());
+            shots.push((name, l, pad, "tasks", yes, Reading::Failed, [yes; 4]));
+            let name = format!("lang-{}-checklist-shops", l.code());
+            shots.push((name, l, pad, "stickups", no, Reading::Busy, [no; 4]));
+        }
+        let keys = Device::Keys;
+        for (name, device, line, deep, reading, open) in [
+            ("checklist-story", pad, "story", yes, Reading::Done, story),
+            ("checklist-new", keys, "story", no, Reading::Never, story),
+            ("checklist-tasks", pad, "tasks", yes, Reading::Done, story),
+            ("checklist-fail", keys, "gangs", yes, Reading::Failed, story),
+            (
+                "checklist-strangers",
+                pad,
+                "strangers",
+                yes,
+                Reading::Done,
+                story,
+            ),
+            (
+                "checklist-waink",
+                Device::Xbox,
+                "waink",
+                yes,
+                Reading::Done,
+                [no, yes, no, no],
+            ),
+            (
+                "checklist-hoops",
+                keys,
+                "hoops",
+                yes,
+                Reading::Done,
+                [no, yes, no, no],
+            ),
+            (
+                "checklist-stunts",
+                pad,
+                "stunts",
+                no,
+                Reading::Done,
+                [no, yes, no, no],
+            ),
+        ] {
+            let name = name.into();
+            shots.push((name, Lang::Pl, device, line, deep, reading, open));
+        }
+        for (name, lang, device, line, deep, reading, open) in shots {
+            checklist::unfold_for_tests(open);
+            let counts = (reading == Reading::Done).then(|| counts.clone());
+            checklist::set_for_tests(counts, &own, reading);
+            let config = Config {
+                lang,
+                ..config.clone()
+            };
+            let mut data = data_for(
+                &got,
+                &config,
+                &names,
+                Hidden::Folded,
+                1,
+                device,
+                icons.clone(),
+            );
+            show_checklist(&mut data, line, deep);
+            for (w, h, size) in [(w, h, ""), (1280, 720, "-720"), (800, 900, "-narrow")] {
+                // (The small ones in one language.)
+                if !size.is_empty() && !name.starts_with("checklist-") {
+                    continue;
+                }
+                let image = paint_board(&data, w, h).unwrap();
+                png(
+                    &dir.join(format!("{name}{size}.png")),
+                    image.width,
+                    image.height,
+                    &shown(&image),
+                );
+            }
+        }
+        checklist::set_for_tests(None, &[], Reading::Never);
+        checklist::unfold_for_tests([true, false, false, false]);
+    }
+
+    /// The story's line gone into, with `search` typed.
+    fn open_the_story(search: &str) {
+        use checklist::Reading;
+        checklist::set_for_tests(None, &[], Reading::Never);
+        checklist::unfold_for_tests([true, false, false, false]);
+        {
+            let mut b = board();
+            b.open = true;
+            b.line = "story";
+            b.search = search.into();
+            b.narrow(Filter::All);
+            b.narrow(Filter::Checklist);
+        }
+        board_input(0);
+        let mut b = board();
+        b.surface();
+        let story = |i: &Item| matches!(i, Item::Goal(g) if g.line.key == "story");
+        b.selected = b.items.iter().position(story).unwrap();
+        b.go_in();
+        assert!(b.deep);
+    }
+
+    /// The headings in the right column: where, and whether open.
+    fn headings() -> Vec<(usize, Option<bool>)> {
+        (board().items.iter().enumerate())
+            .filter_map(|(i, it)| match it {
+                Item::Head(h) => Some((i, h.open)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_heading_unfolds_under_a_search_for_its_line() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let tap = |bit| {
+            board_input(bit);
+            board_input(0);
+        };
+        let name = checklist::text(config().lang, "story").0;
+        let mut out = Vec::new();
+        for search in ["", name] {
+            open_the_story(search);
+            let (i, _) = (headings().into_iter())
+                .find(|h| h.1 == Some(false))
+                .expect("a folded heading");
+            board().selected = i;
+            tap(NAV_CONFIRM);
+            let open = |b: &Board| match &b.items[i] {
+                Item::Head(h) => h.open,
+                _ => None,
+            };
+            out.push(open(&board()));
+            // And it folds again.
+            tap(NAV_CONFIRM);
+            out.push(open(&board()));
+            board().close();
+        }
+        assert_eq!(out, [Some(true), Some(false), Some(true), Some(false)]);
+        // What a search of the steps finds is all shown, nothing folded.
+        open_the_story("");
+        let step = (board().items.iter())
+            .find_map(|i| match i {
+                Item::Step(s) if !s.veiled => Some(s.step.name(config().lang).to_string()),
+                _ => None,
+            })
+            .expect("a step shown");
+        board().close();
+        open_the_story(&step);
+        let heads = headings();
+        assert!(!heads.is_empty() && heads.iter().all(|h| h.1.is_none()));
+        assert!((board().items.iter()).any(|i| matches!(i, Item::Step(_))));
+        board().close();
+        board().search.clear();
+        checklist::unfold_for_tests([true, false, false, false]);
+    }
+
+    #[test]
+    fn the_chosen_heading_stays_chosen_when_counts_arrive() {
+        use checklist::Reading;
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        open_the_story("");
+        let heads = headings();
+        // The second folded heading is chosen.
+        let (i, _) = (heads.iter().filter(|h| h.1 == Some(false)))
+            .nth(1)
+            .copied()
+            .unwrap();
+        let title = |b: &Board, i: usize| match &b.items[i] {
+            Item::Head(h) => h.title.clone(),
+            other => format!("{:?}", names_of(std::slice::from_ref(other))),
+        };
+        let chosen = title(&board(), i);
+        board().selected = i;
+        // The steps under the first heading done, as the game's counts
+        // would tell: the story goes on under the next one, unfolded.
+        let keys: Vec<String> = {
+            let b = board();
+            let next = heads.get(1).map_or(b.items.len(), |h| h.0);
+            (b.items[heads[0].0..next].iter())
+                .filter_map(|it| match it {
+                    Item::Step(s) => Some(s.place_key()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let own: Vec<(&str, u32)> = keys.iter().map(|k| (k.as_str(), 1)).collect();
+        checklist::set_for_tests(None, &own, Reading::Never);
+        checklist::counts_read(None);
+        let now = {
+            let b = board();
+            title(&b, b.selected)
+        };
+        board().close();
+        checklist::set_for_tests(None, &[], Reading::Never);
+        checklist::unfold_for_tests([true, false, false, false]);
+        assert_eq!(now, chosen);
     }
 }

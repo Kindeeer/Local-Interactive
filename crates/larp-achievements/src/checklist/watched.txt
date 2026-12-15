@@ -1,0 +1,458 @@
+# What only the play recorder watches, to learn what it is; the checklist claims nothing of it.
+# kind|hash|name: kit a standout vehicle's (names: the game's labels, by way of
+# NotHGM/gta6-hash-database, MIT), race a row of races won, slot what was taken of a gang's
+# place (its number|the place), thing a collectible that is on no map of ours.
+kit|006160b4|
+kit|01588dbd|
+kit|018cb956|Booty FCR 1000
+kit|037446ba|Allegiance Dorado
+kit|044a4c13|Independence Boomazoom
+kit|045e00fa|Avalanche Supervolito
+kit|05695c09|Revenant Gauntlet
+kit|05cec17e|
+kit|05d2715a|
+kit|062f893b|Narcos Cavalcade
+kit|069139f3|Oxygen Zombie Bobber
+kit|0816baf4|Jackals Caracara
+kit|08c254e5|
+kit|08f67408|
+kit|094d3020|Dolce Vita RSX
+kit|099b081e|Will O' The Wisp Airboat
+kit|0a5e975a|Preacher's Moocher
+kit|0b360851|Jackals Sanchez
+kit|0bd5f6b7|Flipside Enduro
+kit|0cf4860c|
+kit|0ddac988|Freddie's Dubsta
+kit|0e48c701|Big Shot Baller-STD
+kit|0ecd7e0d|Lowrider Boomazoom
+kit|0f51f064|
+kit|0fd3ce15|Vice Vinyl Coquette
+kit|10ae2625|Black Dragon Mallard
+kit|10c74479|Beer Buggy Bandito
+kit|115d777d|
+kit|1308883c|
+kit|130f3f5a|
+kit|13bbf564|Black Moth Kamacho
+kit|16238411|Donk Caddy
+kit|17c9872a|
+kit|17d02126|
+kit|18032f0f|Pink Champagne Caddy
+kit|19d2340d|Rainbow Ripple L20S
+kit|19fdb62c|Raul's Tempesta
+kit|1a685b97|Valiant Tempesta
+kit|1b5129ee|
+kit|1cbc0434|Love Fist Youga
+kit|1e4e69fa|Old Glory Caracara
+kit|1e5f29dd|Lustrous Toros
+kit|1e6617ad|Berserker Sanchez
+kit|1f065c06|
+kit|1f2c2272|Princess Jubilee
+kit|21551272|
+kit|21de78c4|Big Game Airboat
+kit|2202e671|Lipgloss Vitello
+kit|230ecc8d|Enforcer Coquette
+kit|25047c34|Thirsty Grouse
+kit|255b1ccd|1776 Phantom
+kit|27f47ba7|
+kit|298d53dc|DriveShaft Hustler
+kit|2a62bcd3|Apocalypse Stallion
+kit|2ae05daa|
+kit|2cedefad|
+kit|2def85d3|
+kit|2e5cbb26|
+kit|2ed87c6a|Peppermint Stanier
+kit|2ef0fa20|Blazin' Phoenix
+kit|2f046a07|DriveShaft Sovereign
+kit|2f6c8b92|Bubblegum Growler
+kit|312775e1|DriveShaft Journey
+kit|314067ea|Pink Sunset Baller
+kit|35b11e27|
+kit|35dfc5af|
+kit|36d6adbb|Kinetic Dominator
+kit|36e73a73|Beer Nuts Yosemite
+kit|36f4b1b2|
+kit|37a43daf|Sweet Land Caddy
+kit|37b4d614|Hornet Growler
+kit|38db3490|Erotic Journey
+kit|38dbf713|Status RSX
+kit|396e7a82|
+kit|3a637067|
+kit|3bc3e9f7|
+kit|3cb4ba66|Kyle's Mallard
+kit|3f2a0cf3|Dr Sheehan's Airboat
+kit|3f707695|Bareback Cypher
+kit|3f82b740|Celebration Caddy
+kit|3fdae70e|Yesteryear Boomazoom
+kit|403b6182|Queen Bee Paragon
+kit|418215c2|Seaspray Emerus
+kit|421c7c91|Beer Monster Marshall
+kit|446e4517|
+kit|45cac0f8|Bogskimmer Sea Sparrow
+kit|46d98aa4|Cultist Nightblade
+kit|46dfa44f|Hellraiser Avarus
+kit|46f03f68|Cellerica Shamal
+kit|483cd1d0|
+kit|48c11098|
+kit|490c0408|Trippin' Picador
+kit|4a48c34c|Survivor Riata
+kit|4b2d2d9d|
+kit|4c11961c|Burnished Alvino
+kit|4e34a0d5|Royal Ruby Emerus
+kit|4ebcb975|Broken Oak Bobcat
+kit|50883601|Mosaic Dibnah
+kit|5146cde3|Cold Case L35P
+kit|51f511dc|Red Apple Orchard Rancher
+kit|526c57b9|Turbo Ruiner
+kit|534c361a|Brimstone Golfer
+kit|537ee853|Big Cat Furia
+kit|53f706eb|Swampy Sal's Caddy
+kit|55d2367e|Gold Rush Tempesta
+kit|568917c0|Ambergris Torlan
+kit|56cefbb3|Buttermilk Comet Retro
+kit|58aa0cbe|Daisy Stanier
+kit|5ba71c65|Black Dragon Maverick
+kit|5c07a028|
+kit|5c1e5464|Trash Rebel
+kit|5c2da8fa|
+kit|5c4b4037|
+kit|5cc52481|
+kit|5e8ef6cd|
+kit|5f1b3379|
+kit|5f3a5be2|Tempesta
+kit|619d1f5c|Gravekeeper Walton
+kit|61b99994|Double T
+kit|632f5612|Black Widow Emerus
+kit|63a09d9a|Lacewing Maverick
+kit|64515f9b|
+kit|645305ce|
+kit|65ac24f1|Thicc Esskey
+kit|65ef5216|King of Swing Youga
+kit|669d46bc|Springtime Sungrazer
+kit|6a8f503d|Shining Sea Squalo
+kit|6c8848f1|
+kit|6d2f22dc|Camo Caddy
+kit|6d686ade|Seashell Boomazoom
+kit|6e42f79b|Emilio's Lectro
+kit|6ec04c31|
+kit|6ee4bce0|
+kit|6f1efbd7|DriveShaft Marshall
+kit|6f2b0961|
+kit|70df9e28|DriveShaft Devanity
+kit|712b218c|Love Fist Shamal
+kit|72b922bc|
+kit|72c66294|Rampant Stallion
+kit|735ec08d|Glamor Caddy
+kit|7428dfe9|
+kit|74d4c27a|
+kit|74fc6096|Lagoon Schafter
+kit|770c2153|Atlantic Volatus
+kit|7721af4b|
+kit|77b518f2|Twinstripe Vigero
+kit|79cbf7c9|Spec Ops Boomazoom
+kit|79d10781|
+kit|79e2877b|
+kit|7a73e6ea|Sunset Sanchez
+kit|7b053f0a|Chrome Street Blazer
+kit|7b889598|Blazing Mallard
+kit|7bad172a|Murica Dominator
+kit|7d619dc5|Jason's Squalo
+kit|7e7c4236|Henshaw Rhode
+kit|7ec36336|Dogfight FCR
+kit|7f3252b7|Kowaachobee Airboat
+kit|7f7dc726|
+kit|7ff6b297|Pacific Manchez
+kit|80255e69|Gilded Dubsta
+kit|80bcf7b3|
+kit|811407e3|
+kit|82271314|Red Queen Dubsta
+kit|82641850|
+kit|8300a562|
+kit|8367f319|
+kit|837e43b6|Diamond Jubilee
+kit|867e1133|Tactical Caddy
+kit|8749544a|DriveShaft Youga
+kit|87501c2a|
+kit|8765a4a1|Smush! Ganado
+kit|88dc07a7|
+kit|8a5430cf|Cheshire Rebel
+kit|8bd29649|
+kit|8c15816f|Azalea Street Blazer
+kit|8e6abbbe|She's All That Blista
+kit|8f842006|Dirt Rocket Zombie Bobber
+kit|9129d639|Burning Cypher
+kit|92772724|Honeycomb Emerus
+kit|969dfe31|
+kit|9789190a|Fatstaks Dubsta
+kit|99f63944|Nightlight Schafter
+kit|9a6fa054|
+kit|9bf8f077|Donk Boomazoom
+kit|9cfd1970|Ocean Pearl CB69
+kit|9d2d2556|Dante's Vitello
+kit|9daf7626|
+kit|9ddd0a6e|
+kit|9f0fc47c|
+kit|9fbb8d0f|Cotton Candy Devanity
+kit|a01e3b91|Fruit Outlet Walton
+kit|a15322a7|
+kit|a1613b42|Blue Drake Penumbra
+kit|a1fa81f9|Meteor Duster
+kit|a2181f36|
+kit|a2af9359|
+kit|a5f07d52|
+kit|a5fc669a|Oubliette Coquette
+kit|a6678999|Cherry Popper Boxville
+kit|a703f269|
+kit|a80211b2|
+kit|a8afbecf|Gold Scarab Windsor
+kit|aa2412b9|Shrimp and Save Shifter
+kit|aa87c1c9|Rudolph Tao
+kit|ab1ad20a|
+kit|abdc7b7b|Muckspreader Bandito
+kit|ac584927|
+kit|adbd45ed|
+kit|ae2f6d34|Finns Reclaimer
+kit|af71f266|Immortal BMX
+kit|b1315f87|Pussycat Mammatus
+kit|b18f7182|Punk Putter Caddy
+kit|b275fd85|
+kit|b28a4ecb|Anarchist Dominator
+kit|b5185308|Speedy Boomazoom
+kit|b5e2a933|Sunrise Emperor
+kit|b5fbda3e|
+kit|b637068f|Revolutionary Azure
+kit|b7c942f8|GILF Windsor
+kit|b7d2ed87|
+kit|b7ef1a57|Westbound Azure
+kit|b7f4eb23|
+kit|b852dc90|Naughty Boy Airboat
+kit|b8530947|Blood Fever Sovereign
+kit|ba083fa7|
+kit|ba8c8e0e|Peacock Sovereign
+kit|beffab5d|
+kit|bf432176|Chameleon Elegy
+kit|c1642d0e|Drifter Elegy
+kit|c1c1e7e8|Third Eye Youga
+kit|c1c2b33a|Venomous Marshall
+kit|c2f60698|Nugget Boomazoom
+kit|c4513279|Flamingo Bobcat
+kit|c46acf92|Lowrider Caddy
+kit|c55a915d|Sandblasted Cliffhanger
+kit|c5c83d4d|Blue Silk Walton
+kit|c60d5f39|Hung Carbon RS
+kit|c67f51f8|Cousin Carlo's Akane
+kit|c6b07af5|Pink Licorice Astron
+kit|c7833a34|Monster Futo
+kit|c7f161b9|Silver Bullet Mallard
+kit|c80b936b|Seafoam Picador
+kit|c83e9fc3|Donk Verus
+kit|c8aafbb3|
+kit|c91a1358|
+kit|c952ab2a|
+kit|c9ff270b|Street Art Squalo
+kit|ca6b1a16|
+kit|ca7bc3d0|Candyman Scorcher
+kit|cb3a9fd8|Booty Bang Cavalcade
+kit|cd3a5d4b|Glacier Erode
+kit|d0a2e0e5|Alpha Bison
+kit|d4e77e1f|Battler Picador
+kit|d50f585e|Soaring Phoenix
+kit|d693412e|Gator Shack Bison
+kit|d7c0919d|
+kit|d7c5bf8c|Cellerica Caddy
+kit|d8b03e72|
+kit|d8fb92df|Dot Matrix Dibnah
+kit|d915651a|Pop Art Cypher
+kit|dce8433f|Acid Youga
+kit|de18c1db|
+kit|deafa80c|
+kit|e083e71f|
+kit|e1a4f886|Ghost Cruiser
+kit|e3229ce3|Mojito Tempesta
+kit|e45b9e4d|Royal Sanchez
+kit|e4a8586c|Booty Bang Nimbus
+kit|e5f6cd18|Partytime Caddy
+kit|e7c3b9a5|
+kit|e8689239|
+kit|e911179b|Rocket Slamvan
+kit|e95c6021|Bullion Gauntlet
+kit|eb5090fa|DIY Chavos
+kit|eb73d48f|Dragonfly Volatus
+kit|ec0dafbb|
+kit|ec6dd54a|Millionaire BMX
+kit|ee05b1a1|Pharaoh Sanchez
+kit|eeb29300|
+kit|f043d880|
+kit|f0791fb8|
+kit|f13a3748|Citrus Ganado
+kit|f1508669|
+kit|f3939953|Getaway Grouse
+kit|f47383d1|Party Girl Penumbra
+kit|f55db7a2|Darkling Dominator
+kit|f631d500|
+kit|f6a84189|Tormentor Street Blazer
+kit|f7c2d2ad|
+kit|f8a90741|
+kit|f8b13f4b|Flower Child Woodland
+kit|f9da6b9d|
+kit|faba755b|DriveShaft Gauntlet
+kit|fb625129|Tap-Tap Walton
+kit|fbc312fd|Vapid Dominator Buggy
+kit|fd08fdf5|Emerald Zombie Bobber
+kit|fd0d78a2|Glitterbomb APOC
+kit|fd35e4aa|
+kit|fdc63d86|Venturas BLVD Elegy
+kit|fef736ed|DriveShaft Banshee
+kit|ff38c8ad|
+kit|ff57b260|Stolen Valor 300-H
+kit|fff5c79a|Mud Crasher Rancher
+race|063f3aef|
+race|0afacab5|ambrosiagroup
+race|138ed13e|
+race|1545ad16|
+race|1759b54c|
+race|1cd960c4|
+race|2c40df1a|
+race|2df90ee6|
+race|351391b1|sports
+race|35dfe3cc|
+race|3998e6ec|
+race|39ef7a77|
+race|3a97b294|
+race|3bc1fa0e|
+race|3cb1207f|
+race|3dd1f261|lcgroup
+race|40500734|
+race|45ed32eb|
+race|4849131c|
+race|520f3da1|
+race|5d32a699|vcgroup
+race|62fc6d09|
+race|688c41e4|hamletboonespeedwaygroup
+race|7a88f79b|
+race|8a528867|
+race|933828f9|
+race|959544ac|
+race|968b33a9|
+race|9c5ee034|super
+race|a9710164|
+race|aad55c3d|
+race|b9dffa52|
+race|ba1e9b50|
+race|ba36579a|muscle
+race|bc6ebba5|
+race|bf54853b|
+race|c84cb7ac|
+race|c85c8052|
+race|cd8a21a6|
+race|d88ca927|
+race|dc4de70d|
+race|e2b74c00|
+race|e9bf7da0|
+race|ecd5c9f9|
+race|f2f6f630|
+race|f45d9cda|thrillbillymudclubgroup
+race|f600aec8|
+race|fc237a04|
+race|feb8ff99|gellhornracewaygroup
+race|ff7f818a|
+slot|1a4b1e08|2163727e
+slot|1a4b1e08|5fe3c3ea
+slot|1a4b1e08|70e97b95
+slot|1a4b1e08|889f3695
+slot|1a4b1e08|ab25ee93
+slot|1a4b1e08|ae6567c4
+slot|1a4b1e08|cbc14f15
+slot|1a4b1e08|dfbba237
+slot|28c1baf5|2163727e
+slot|28c1baf5|5fe3c3ea
+slot|28c1baf5|70e97b95
+slot|28c1baf5|889f3695
+slot|28c1baf5|ab25ee93
+slot|28c1baf5|ae6567c4
+slot|28c1baf5|cbc14f15
+slot|28c1baf5|dfbba237
+slot|76fb5767|2163727e
+slot|76fb5767|5fe3c3ea
+slot|76fb5767|70e97b95
+slot|76fb5767|889f3695
+slot|76fb5767|ab25ee93
+slot|76fb5767|ae6567c4
+slot|76fb5767|cbc14f15
+slot|76fb5767|dfbba237
+slot|8544f3fa|2163727e
+slot|8544f3fa|5fe3c3ea
+slot|8544f3fa|70e97b95
+slot|8544f3fa|889f3695
+slot|8544f3fa|ab25ee93
+slot|8544f3fa|ae6567c4
+slot|8544f3fa|cbc14f15
+slot|8544f3fa|dfbba237
+thing|64cc6f26|wymandeviantvehicle
+thing|5e4079bb|wymankitcarvehicle
+thing|cc5a1921|wymanmambavehicle
+thing|d2ab4b7d|wymanriatavehicle
+thing|252dbd4a|wymantransgressorvehicle
+thing|bb9f12f8|Meteorite #134
+thing|e7996c30|Meteorite #183
+thing|62d8e946|Ocio doubloons #1
+thing|398596a0|Ocio doubloons #2
+thing|4753323b|Ocio doubloons #3
+thing|cd743e73|Ocio doubloons #4
+thing|071074bd|
+thing|07fd127d|
+thing|0897d401|
+thing|0b005831|
+thing|0eab5dc3|
+thing|0fc46161|
+thing|132900c2|
+thing|163f266d|
+thing|17f9e48a|
+thing|18d179a9|
+thing|19a8ef4d|
+thing|19b975a3|
+thing|19f6efc3|
+thing|1a3167ab|
+thing|1cad7306|
+thing|26be5e24|
+thing|327c5ee3|
+thing|3d123c64|
+thing|3d3c36d9|
+thing|43f3c766|
+thing|449c4b78|
+thing|4713c128|
+thing|5150dc58|
+thing|51abdf52|
+thing|52ca67d4|
+thing|55d8953c|
+thing|63dcf56e|
+thing|6cf6367d|
+thing|71ca0186|
+thing|77bd371d|
+thing|7ab7fafd|
+thing|7b3febdb|
+thing|84fc8ee3|
+thing|8a694f28|
+thing|90b13046|
+thing|96e5ab65|
+thing|9a8b6ce0|
+thing|9b1cce13|
+thing|9ba76995|
+thing|9ff046de|
+thing|a87f5412|
+thing|aa05517f|
+thing|b2296b50|
+thing|b251a511|
+thing|b755f1bf|
+thing|ca99d304|
+thing|d017a90b|
+thing|d0e50a3a|
+thing|d90c7ac5|
+thing|dac0b894|
+thing|e1662969|
+thing|e188c624|
+thing|e889845c|
+thing|eb6492c5|
+thing|f15f6c85|
+thing|f551b2ae|
+thing|f563683a|
+thing|fef58c2f|

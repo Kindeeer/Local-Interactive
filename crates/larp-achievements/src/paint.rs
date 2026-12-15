@@ -6,6 +6,7 @@
 
 use larp_formats::gfx;
 use std::ffi::c_void;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
@@ -114,12 +115,124 @@ impl Canvas {
         }
     }
 
+    /// `rgb` on the pixels from `x0` to `x1` of row `y`.
+    fn run(px: &mut [u8], w: u32, y: u32, (x0, x1): (u32, u32), [r, g, b]: Rgb) {
+        if x0 < x1 {
+            let row = (y * w) as usize;
+            let span = (row + x0 as usize) * 4..(row + x1 as usize) * 4;
+            for p in px[span].as_chunks_mut::<4>().0 {
+                *p = [b, g, r, p[3]];
+            }
+        }
+    }
+
     /// `rgb` over the pixel at `(x, y)` by `a`.
+    #[inline]
     fn put(px: &mut [u8], w: u32, x: u32, y: u32, [r, g, b]: Rgb, a: f32) {
         let i = ((y * w + x) * 4) as usize;
         for (n, c) in [b, g, r].into_iter().enumerate() {
             let under = f32::from(px[i + n]);
             px[i + n] = (under + (f32::from(c) - under) * a).round() as u8;
+        }
+    }
+
+    /// Blurs what is inside `(x0, y0, x1, y1)`, `r` far: three box blurs,
+    /// each along the rows and then the columns.
+    pub(crate) fn blur(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), r: f32) {
+        let clamp = |v: f32, n: u32| v.round().clamp(0.0, n as f32) as usize;
+        let (x0, x1) = (clamp(x0, self.w), clamp(x1, self.w));
+        let (y0, y1) = (clamp(y0, self.h), clamp(y1, self.h));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let r = (r.round() as usize).max(1);
+        let row = self.w as usize;
+        let px = self.px();
+        // One line of `n` pixels `step` apart, from pixel `from`.
+        let mut sums: Vec<[u32; 3]> = Vec::new();
+        let mut line = |from: usize, step: usize, n: usize| {
+            sums.clear();
+            sums.push([0; 3]);
+            for i in 0..n {
+                let p = (from + i * step) * 4;
+                let last = sums[i];
+                sums.push(std::array::from_fn(|c| last[c] + u32::from(px[p + c])));
+            }
+            for i in 0..n {
+                let (a, b) = (i.saturating_sub(r), (i + r + 1).min(n));
+                let p = (from + i * step) * 4;
+                for c in 0..3 {
+                    px[p + c] = ((sums[b][c] - sums[a][c]) / (b - a) as u32) as u8;
+                }
+            }
+        };
+        for _ in 0..3 {
+            for y in y0..y1 {
+                line(y * row + x0, 1, x1 - x0);
+            }
+            for x in x0..x1 {
+                line(y0 * row + x, row, y1 - y0);
+            }
+        }
+    }
+
+    /// The pixels, 0x00RRGGBB each, row by row.
+    pub(crate) fn words(&mut self) -> &mut [u32] {
+        self.px();
+        // SAFETY: the same pixels: 32 bits each, on a boundary of 4 bytes
+        // (a DIB section's are), ours while the canvas lives.
+        unsafe { std::slice::from_raw_parts_mut(self.bits.cast(), (self.w * self.h) as usize) }
+    }
+
+    /// The pixels of `from`, `w` by `h`, at `(x0, y0)`, the corners rounded
+    /// by `r`.
+    pub(crate) fn lay(&mut self, x0: f32, y0: f32, (w, h): (u32, u32), from: &[u32], r: f32) {
+        let (cw, ch) = (self.w, self.h);
+        let (x0, y0) = (x0.round().max(0.0) as u32, y0.round().max(0.0) as u32);
+        let px = self.px();
+        for y in 0..h.min(ch.saturating_sub(y0)) {
+            for x in 0..w.min(cw.saturating_sub(x0)) {
+                let [b, g, red, _] = from[(y * w + x) as usize].to_le_bytes();
+                let corner = (x as f32) < r || (x as f32) > w as f32 - r - 1.0;
+                let a = if corner {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    (0.5 - rounded_distance(0.0, 0.0, w as f32, h as f32, r, fx, fy))
+                        .clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                Self::put(px, cw, x0 + x, y0 + y, [red, g, b], a);
+            }
+        }
+    }
+
+    /// The picture's corners rounded by `r` into `under`, and a line along
+    /// its edge (its colour and how thick).
+    pub(crate) fn round_off(&mut self, r: f32, under: Rgb, line: Option<(Rgb, f32)>) {
+        let (w, h) = (self.w, self.h);
+        let (rgb, t) = line.unwrap_or((under, 0.0));
+        let near = (r.max(t) + 2.0).ceil() as u32;
+        let px = self.px();
+        for y in 0..h {
+            let ends = y < near || y + near >= h;
+            for x in 0..w {
+                // Only what is near an edge.
+                if !ends && x >= near && x + near < w {
+                    continue;
+                }
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let d = rounded_distance(0.0, 0.0, w as f32, h as f32, r, fx, fy);
+                if t > 0.0 {
+                    let a = (d + t + 0.5).clamp(0.0, 1.0);
+                    if a > 0.0 {
+                        Self::put(px, w, x, y, rgb, a);
+                    }
+                }
+                let a = (d + 0.5).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    Self::put(px, w, x, y, under, a);
+                }
+            }
         }
     }
 
@@ -133,9 +246,8 @@ impl Canvas {
         let (w, h) = (self.w, self.h);
         let px = self.px();
         for y in (y0.max(0.0) as u32)..(y1.ceil().max(0.0) as u32).min(h) {
-            for x in (x0.max(0.0) as u32)..(x1.ceil().max(0.0) as u32).min(w) {
-                Self::put(px, w, x, y, rgb, 1.0);
-            }
+            let xs = (x0.max(0.0) as u32, (x1.ceil().max(0.0) as u32).min(w));
+            Self::run(px, w, y, xs, rgb);
         }
     }
 
@@ -163,9 +275,44 @@ impl Canvas {
 
     /// A rectangle with corners rounded by `r`.
     pub(crate) fn rounded(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, rgb: Rgb) {
-        self.shape((x0, y0, x1, y1), rgb, |x, y| {
-            rounded_distance(x0, y0, x1, y1, r, x, y)
-        });
+        let d = |x: f32, y: f32| rounded_distance(x0, y0, x1, y1, r, x, y);
+        // What is wholly inside (a pixel and more from the edge, clear of
+        // the corners) is filled row by row; the rest is smoothed.
+        let (w, h) = (self.w, self.h);
+        let inner = |from: f32, to: f32, end: u32| -> (u32, u32) {
+            let from = (from.ceil().max(0.0) as u32).min(end);
+            (from, (to.floor().max(0.0) as u32).clamp(from, end))
+        };
+        let bow = r.max(1.0) + 1.0;
+        let (wide, narrow) = (inner(x0 + 1.0, x1 - 1.0, w), inner(x0 + bow, x1 - bow, w));
+        let (tall, middle) = (inner(y0 + 1.0, y1 - 1.0, h), inner(y0 + bow, y1 - bow, h));
+        let xs = (
+            (x0.floor() - 1.0).max(0.0) as u32,
+            ((x1.ceil() + 1.0).max(0.0) as u32).min(w),
+        );
+        let ys = (y0.floor() - 1.0).max(0.0) as u32..((y1.ceil() + 1.0).max(0.0) as u32).min(h);
+        let px = self.px();
+        for y in ys {
+            let solid = if (middle.0..middle.1).contains(&y) {
+                wide
+            } else if (tall.0..tall.1).contains(&y) {
+                narrow
+            } else {
+                (xs.1, xs.1)
+            };
+            let solid = if solid.0 < solid.1 {
+                solid
+            } else {
+                (xs.1, xs.1)
+            };
+            for x in (xs.0..solid.0).chain(solid.1..xs.1) {
+                let a = (0.5 - d(x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    Self::put(px, w, x, y, rgb, a);
+                }
+            }
+            Self::run(px, w, y, solid, rgb);
+        }
     }
 
     pub(crate) fn disc(&mut self, cx: f32, cy: f32, r: f32, rgb: Rgb) {
@@ -240,6 +387,17 @@ impl Canvas {
         self.shape((cx - r, cy - r, cx + r, cy + r), rgb, |x, y| {
             polygon_distance(&points, x, y)
         });
+    }
+
+    /// A shape by the points of its edge.
+    pub(crate) fn polygon(&mut self, points: &[(f32, f32)], rgb: Rgb) {
+        let far = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        let over = points.iter().fold(far, |(x0, y0, x1, y1), &(x, y)| {
+            (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+        });
+        if !points.is_empty() {
+            self.shape(over, rgb, |x, y| polygon_distance(points, x, y));
+        }
     }
 
     /// A padlock `s` high with its middle at `(cx, cy)`.
@@ -434,58 +592,27 @@ impl Canvas {
     }
 
     /// `icon` scaled into the square at `(x0, y0)`, `size` wide, its corners
-    /// rounded by `r`; grey and darker with `grey`.
+    /// rounded by `r`; grey and darker with `grey`. It is scaled once for
+    /// its size and kept with the icon.
     pub(crate) fn icon(&mut self, x0: f32, y0: f32, size: f32, r: f32, icon: &Icon, grey: bool) {
-        let (w, h) = (self.w, self.h);
+        let (w, h) = (i64::from(self.w), i64::from(self.h));
+        let n = size.round().max(1.0) as u32;
+        let (x0, y0) = (x0.round() as i64, y0.round() as i64);
+        let scaled = icon.scaled(n, r, grey);
         let px = self.px();
-        let (iw, ih) = (icon.w as f32, icon.h as f32);
-        let n = ((iw.max(ih) / size).ceil() as usize).clamp(1, 8);
-        let at = |x: u32, y: u32| &icon.bgra[((y * icon.w + x) * 4) as usize..][..4];
-        let ys = y0.floor().max(0.0) as u32..((y0 + size).ceil().max(0.0) as u32).min(h);
-        for y in ys {
-            for x in x0.floor().max(0.0) as u32..((x0 + size).ceil().max(0.0) as u32).min(w) {
-                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let edge = (0.5 - rounded_distance(x0, y0, x0 + size, y0 + size, r, fx, fy))
-                    .clamp(0.0, 1.0);
-                if edge <= 0.0 {
+        for row in 0..i64::from(n) {
+            let y = y0 + row;
+            if y < 0 || y >= h {
+                continue;
+            }
+            let from = &scaled[(row * i64::from(n)) as usize..][..n as usize];
+            for (col, &[r, g, b, a]) in from.iter().enumerate() {
+                let x = x0 + col as i64;
+                if a == 0 || x < 0 || x >= w {
                     continue;
                 }
-                // Bilinear, in the icon's pixels, at n x n points across the
-                // pixel when the icon is larger (so that it is averaged).
-                let mut c = [0f32; 4];
-                for j in 0..n {
-                    for i in 0..n {
-                        let ox = (i as f32 + 0.5) / n as f32;
-                        let oy = (j as f32 + 0.5) / n as f32;
-                        let sx = ((x as f32 + ox - x0) / size * iw - 0.5).clamp(0.0, iw - 1.0);
-                        let sy = ((y as f32 + oy - y0) / size * ih - 0.5).clamp(0.0, ih - 1.0);
-                        let (ax, ay) = (sx.floor() as u32, sy.floor() as u32);
-                        let (bx, by) = ((ax + 1).min(icon.w - 1), (ay + 1).min(icon.h - 1));
-                        let (tx, ty) = (sx - ax as f32, sy - ay as f32);
-                        for (p, wgt) in [
-                            (at(ax, ay), (1.0 - tx) * (1.0 - ty)),
-                            (at(bx, ay), tx * (1.0 - ty)),
-                            (at(ax, by), (1.0 - tx) * ty),
-                            (at(bx, by), tx * ty),
-                        ] {
-                            let a = f32::from(p[3]) / 255.0;
-                            for k in 0..3 {
-                                c[k] += f32::from(p[k]) * a * wgt / (n * n) as f32;
-                            }
-                            c[3] += a * wgt / (n * n) as f32;
-                        }
-                    }
-                }
-                if c[3] <= 0.0 {
-                    continue;
-                }
-                let (mut b, mut g, mut r) = (c[0] / c[3], c[1] / c[3], c[2] / c[3]);
-                if grey {
-                    let l = (0.11 * b + 0.59 * g + 0.30 * r) * 0.55;
-                    (b, g, r) = (l, l, l);
-                }
-                let rgb = [r.round() as u8, g.round() as u8, b.round() as u8];
-                Self::put(px, w, x, y, rgb, edge * c[3]);
+                let (x, y) = (x as u32, y as u32);
+                Self::put(px, w as u32, x, y, [r, g, b], f32::from(a) / 255.0);
             }
         }
     }
@@ -706,6 +833,128 @@ pub(crate) struct Icon {
     pub(crate) w: u32,
     pub(crate) h: u32,
     pub(crate) bgra: Vec<u8>,
+    /// As last scaled: coloured, and grey.
+    pub(crate) kept: [Mutex<Option<Scaled>>; 2],
+}
+
+/// An icon scaled to `size` with corners of `r`: RGBA, row by row.
+pub(crate) struct Scaled {
+    size: u32,
+    r: f32,
+    rgba: Arc<Vec<[u8; 4]>>,
+}
+
+impl Icon {
+    /// It as `size` by `size` pixels, kept for the next time.
+    fn scaled(&self, size: u32, r: f32, grey: bool) -> Arc<Vec<[u8; 4]>> {
+        let mut kept = self.kept[usize::from(grey)]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(s) = kept.as_ref().filter(|s| s.size == size && s.r == r) {
+            return s.rgba.clone();
+        }
+        let rgba = Arc::new(self.scale(size, r, grey));
+        *kept = Some(Scaled {
+            size,
+            r,
+            rgba: rgba.clone(),
+        });
+        rgba
+    }
+
+    /// It `w` by `h` (all of it, whatever its shape), 0x00RRGGBB each.
+    pub(crate) fn resized(&self, w: u32, h: u32) -> Vec<u32> {
+        let step = (self.w as f32 / w as f32, self.h as f32 / h as f32);
+        let n = (step.0.max(step.1).ceil() as usize).clamp(1, 8);
+        // The points looked at along a side: the pixel, the next one, and
+        // how much of that.
+        let along = |size: u32, step: f32, of: u32| -> Vec<(usize, usize, f32)> {
+            (0..size as usize * n)
+                .map(|i| {
+                    let at = ((i as f32 + 0.5) / n as f32 * step - 0.5).clamp(0.0, of as f32 - 1.0);
+                    let first = at as usize;
+                    (first, (first + 1).min(of as usize - 1), at.fract())
+                })
+                .collect()
+        };
+        let (xs, ys) = (along(w, step.0, self.w), along(h, step.1, self.h));
+        let mut out = Vec::with_capacity((w * h) as usize);
+        for rows in ys.chunks_exact(n) {
+            for columns in xs.chunks_exact(n) {
+                let mut sum = [0f32; 3];
+                for &(y0, y1, fy) in rows {
+                    for &(x0, x1, fx) in columns {
+                        let at = |x: usize, y: usize| (y * self.w as usize + x) * 4;
+                        for (p, part) in [
+                            (at(x0, y0), (1.0 - fx) * (1.0 - fy)),
+                            (at(x1, y0), fx * (1.0 - fy)),
+                            (at(x0, y1), (1.0 - fx) * fy),
+                            (at(x1, y1), fx * fy),
+                        ] {
+                            for c in 0..3 {
+                                sum[c] += f32::from(self.bgra[p + c]) * part;
+                            }
+                        }
+                    }
+                }
+                let [b, g, r] = sum.map(|s| (s / (n * n) as f32).round() as u32);
+                out.push(r << 16 | g << 8 | b);
+            }
+        }
+        out
+    }
+
+    fn scale(&self, size: u32, r: f32, grey: bool) -> Vec<[u8; 4]> {
+        let side = size as f32;
+        let (iw, ih) = (self.w as f32, self.h as f32);
+        let n = ((iw.max(ih) / side).ceil() as usize).clamp(1, 8);
+        let at = |x: u32, y: u32| &self.bgra[((y * self.w + x) * 4) as usize..][..4];
+        let mut out = Vec::with_capacity((size * size) as usize);
+        for y in 0..size {
+            for x in 0..size {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let edge =
+                    (0.5 - rounded_distance(0.0, 0.0, side, side, r, fx, fy)).clamp(0.0, 1.0);
+                // Bilinear, in the icon's pixels, at n x n points across the
+                // pixel when the icon is larger (so that it is averaged).
+                let mut c = [0f32; 4];
+                for j in 0..n {
+                    for i in 0..n {
+                        let ox = (i as f32 + 0.5) / n as f32;
+                        let oy = (j as f32 + 0.5) / n as f32;
+                        let sx = ((x as f32 + ox) / side * iw - 0.5).clamp(0.0, iw - 1.0);
+                        let sy = ((y as f32 + oy) / side * ih - 0.5).clamp(0.0, ih - 1.0);
+                        let (ax, ay) = (sx.floor() as u32, sy.floor() as u32);
+                        let (bx, by) = ((ax + 1).min(self.w - 1), (ay + 1).min(self.h - 1));
+                        let (tx, ty) = (sx - ax as f32, sy - ay as f32);
+                        for (p, wgt) in [
+                            (at(ax, ay), (1.0 - tx) * (1.0 - ty)),
+                            (at(bx, ay), tx * (1.0 - ty)),
+                            (at(ax, by), (1.0 - tx) * ty),
+                            (at(bx, by), tx * ty),
+                        ] {
+                            let a = f32::from(p[3]) / 255.0;
+                            for k in 0..3 {
+                                c[k] += f32::from(p[k]) * a * wgt / (n * n) as f32;
+                            }
+                            c[3] += a * wgt / (n * n) as f32;
+                        }
+                    }
+                }
+                if edge <= 0.0 || c[3] <= 0.0 {
+                    out.push([0; 4]);
+                    continue;
+                }
+                let (mut b, mut g, mut r) = (c[0] / c[3], c[1] / c[3], c[2] / c[3]);
+                if grey {
+                    let l = (0.11 * b + 0.59 * g + 0.30 * r) * 0.55;
+                    (b, g, r) = (l, l, l);
+                }
+                out.push([r, g, b, edge * c[3] * 255.0].map(|v| v.round() as u8));
+            }
+        }
+        out
+    }
 }
 
 /// The picture in the file at `path` (PNG, JPEG, BMP or GIF, read with
@@ -713,10 +962,46 @@ pub(crate) struct Icon {
 pub(crate) fn load_icon(path: &std::path::Path) -> Option<Icon> {
     use std::os::windows::ffi::OsStrExt;
 
+    use windows_sys::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromFile, Ok};
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a bitmap made from a terminated name.
+    bitmap(|bitmap| unsafe { GdipCreateBitmapFromFile(name.as_ptr(), bitmap) == Ok })
+}
+
+/// The picture in `bytes` (a PNG's or a JPEG's), as [`load_icon`] reads a
+/// file.
+pub(crate) fn read_picture(bytes: &[u8]) -> Option<Icon> {
+    use windows_sys::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromStream, Ok};
+    use windows_sys::Win32::UI::Shell::SHCreateMemStream;
+    /// The first functions of every COM object, the stream's too.
+    #[repr(C)]
+    struct Unknown {
+        query: usize,
+        add: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+    }
+    // SAFETY: a stream over a copy of the bytes, released once the bitmap
+    // was read and disposed of (`bitmap` does both before it returns).
+    unsafe {
+        let stream = SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32);
+        if stream.is_null() {
+            return None;
+        }
+        let read = bitmap(|bitmap| GdipCreateBitmapFromStream(stream, bitmap) == Ok);
+        let functions = *stream.cast::<*const Unknown>();
+        ((*functions).release)(stream);
+        read
+    }
+}
+
+/// The pixels of the bitmap that `make` makes with GDI+.
+fn bitmap(
+    make: impl FnOnce(*mut *mut windows_sys::Win32::Graphics::GdiPlus::GpBitmap) -> bool,
+) -> Option<Icon> {
     use windows_sys::Win32::Graphics::GdiPlus::{
-        BitmapData, GdipBitmapLockBits, GdipBitmapUnlockBits, GdipCreateBitmapFromFile,
-        GdipDisposeImage, GdipGetImageHeight, GdipGetImageWidth, GdiplusStartup,
-        GdiplusStartupInput, GpBitmap, ImageLockModeRead, Ok, Rect,
+        BitmapData, GdipBitmapLockBits, GdipBitmapUnlockBits, GdipDisposeImage, GdipGetImageHeight,
+        GdipGetImageWidth, GdiplusStartup, GdiplusStartupInput, GpBitmap, ImageLockModeRead, Ok,
+        Rect,
     };
     const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
     static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -734,19 +1019,17 @@ pub(crate) fn load_icon(path: &std::path::Path) -> Option<Icon> {
     if !started {
         return None;
     }
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a bitmap made from a terminated name, its bits read while
-    // locked, then disposed of.
+    // SAFETY: the bitmap made, its bits read while locked, then disposed of.
     unsafe {
         let mut bitmap: *mut GpBitmap = std::ptr::null_mut();
-        if GdipCreateBitmapFromFile(name.as_ptr(), &mut bitmap) != Ok || bitmap.is_null() {
+        if !make(&mut bitmap) || bitmap.is_null() {
             return None;
         }
         let (mut w, mut h) = (0u32, 0u32);
         GdipGetImageWidth(bitmap.cast(), &mut w);
         GdipGetImageHeight(bitmap.cast(), &mut h);
         let mut icon = None;
-        if (1..=1024).contains(&w) && (1..=1024).contains(&h) {
+        if (1..=1280).contains(&w) && (1..=1280).contains(&h) {
             let rect = Rect {
                 X: 0,
                 Y: 0,
@@ -768,10 +1051,27 @@ pub(crate) fn load_icon(path: &std::path::Path) -> Option<Icon> {
                     bgra.extend_from_slice(std::slice::from_raw_parts(row, (w * 4) as usize));
                 }
                 GdipBitmapUnlockBits(bitmap, &mut data);
-                icon = Some(Icon { w, h, bgra });
+                icon = Some(Icon {
+                    w,
+                    h,
+                    bgra,
+                    kept: Default::default(),
+                });
             }
         }
         GdipDisposeImage(bitmap.cast());
         icon
+    }
+}
+
+#[cfg(test)]
+impl Icon {
+    pub(crate) fn plain(w: u32, h: u32) -> Icon {
+        Icon {
+            w,
+            h,
+            bgra: (0..w * h * 4).map(|i| (i % 251) as u8 | 0x80).collect(),
+            kept: Default::default(),
+        }
     }
 }

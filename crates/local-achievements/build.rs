@@ -1,8 +1,7 @@
 //! A private build may carry its own files (icons, sounds, names): with
 //! `LOCAL_ACHIEVEMENTS_BUNDLE` set to a folder, every file under it is built
-//! into the DLL and put into the mod's folder on the first start (where one
-//! of the same name is already there, that one is kept). Without it the DLL
-//! carries nothing.
+//! into the DLL, which reads it from itself. Without it the DLL carries
+//! nothing.
 
 use std::path::{Path, PathBuf};
 
