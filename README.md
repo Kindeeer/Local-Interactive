@@ -188,7 +188,7 @@ It only reads: nothing in the game or in its saves is changed.
 
 ## Known limits
 
-- Tested on **VODKA 0.7.0 and 0.7.1 with GTA VI 1.0.2.1** only. On other builds the checklist may not read, and can be ticked by hand.
+- Tested on **VODKA 0.7.0 and 0.7.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy (PortWatch). On other builds the checklist may not read, and can be ticked by hand.
 - The arrow on the map and the pause work only on GTA VI 1.0.2.1; on other versions they are left out.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
 - The DLL is large (about 650 MB) because the map and its photos are inside.
