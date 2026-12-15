@@ -8,11 +8,11 @@ use std::sync::{Mutex, PoisonError};
 use super::checklist::word;
 use super::{
     ACCENT_CHOICES, Board, BoardData, Capture, Config, DEFAULT_ACCENT, Device, Glyph, Image, Lang,
-    NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_RIGHT, NAV_UP,
-    NoticeTheme, Press, Prompts, ROWS, Row, Settings, accent_of, change_config, choose_theme,
-    config, end_capture, gear, glyph, glyphs, hex_text, host, key_or_pad, notice_canvas, paint,
-    pal, press, pressed_prompt, rounded_mask, sample_data, scale, settings_choose, settings_step,
-    small_top, use_list_look, words,
+    NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_MENU, NAV_RIGHT,
+    NAV_UP, NoticeTheme, Press, Prompts, ROWS, Row, Settings, accent_of, change_config,
+    choose_theme, config, end_capture, gear, glyph, glyphs, hex_text, host, key_or_pad,
+    notice_canvas, paint, pal, press, pressed_prompt, rounded_mask, sample_data, scale,
+    settings_choose, settings_step, small_top, use_list_look, words,
 };
 
 /// What is chosen in the window.
@@ -215,6 +215,12 @@ pub(crate) fn input(b: &mut Board, acts: u32, pressed: u32) {
     }
     if pressed & NAV_BACK != 0 {
         return leave(b);
+    }
+    // Start (Menu, Options), the game's own pause button: the window's
+    // button, as it pauses the game to begin playing.
+    if pressed & NAV_MENU != 0 {
+        press(b, Press::Gear);
+        return choose(b, Spot::Go);
     }
     let theme = theme_now(config());
     if pressed & (NAV_FILTER | NAV_FILTER_BACK) != 0 {
@@ -617,7 +623,18 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<(Spot, Area)>> 
     // The button, then the prompts.
     let cy = TALL - 43.0;
     let go = word(lang, "@w_go");
-    let x = right - s.wide(go, NAME) - 64.0;
+    // A pad's Start (Menu, Options) in front: it is the button's.
+    let start = (d.device != Device::Keys)
+        .then(|| glyphs(d.device, &d.config).done.into_iter().next())
+        .flatten();
+    let start_w = match &start {
+        Some(g) => {
+            let mut scratch = paint::Canvas::new(1, 1)?;
+            glyph(&mut scratch, g, -1000.0, -1000.0, 0.9 * k) / k + 10.0
+        }
+        None => 0.0,
+    };
+    let x = right - s.wide(go, NAME) - 64.0 - start_w;
     let at = [x, cy - 25.0, right, cy + 25.0];
     if w.spot == Spot::Go {
         s.area(grown(at, 6.0), 31.0, pal().white);
@@ -630,7 +647,10 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<(Spot, Area)>> 
         (accent, DARK)
     };
     s.area(at, 25.0, back);
-    s.text(x + 32.0, cy - 15.5, go, NAME, front);
+    if let Some(g) = &start {
+        glyph(&mut s.c, g, (x + 22.0) * k, cy * k, 0.9 * k);
+    }
+    s.text(x + 32.0 + start_w, cy - 15.5, go, NAME, front);
     spots.push((Spot::Go, at));
     footer(&mut s.c, d, w, (left * k, cy * k), waits, k);
     Some(spots)
@@ -921,6 +941,7 @@ fn footer(
         confirm,
         back,
         filter,
+        done,
         ..
     } = glyphs(d.device, &d.config);
     let keys = d.device == Device::Keys;
@@ -958,6 +979,7 @@ fn footer(
     ];
     if !keys {
         prompts.push((&filter[..], &theme, lit(&sides, filter.len())));
+        prompts.push((&done[..], word(lang, "@w_go"), lit(&[Press::Gear], 1)));
     }
     prompts.push((&back[..1], words.close, lit(&[Press::Back], 1)));
     let mut x = x;

@@ -103,6 +103,14 @@ fn start() {
     );
     #[cfg(feature = "pilot")]
     pilot::run(&folder);
+    // The photo pack: beside the dll, else in the mod's folder.
+    let pack = larp_achievements::PACK_FILE;
+    match larp_achievements::open_pack(&[folder.join(pack), home.join(pack)]) {
+        Ok(at) => tracing::info!(at = %at.display(), "the photo pack"),
+        Err(why) => {
+            tracing::warn!(%why, "no photo pack: the map's places show without their photos")
+        }
+    }
     static MOD: std::sync::OnceLock<overlay::Mod> = std::sync::OnceLock::new();
     let host = MOD.get_or_init(|| overlay::Mod { folder });
     larp_achievements::set_host(host);

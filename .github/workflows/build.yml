@@ -16,13 +16,24 @@ jobs:
         run: cargo test --locked -p larp-achievements -p larp-formats -p local-achievements
       - name: Build
         run: cargo build --locked --release -p local-achievements
-      - name: Pack
+      - name: Zip's files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out/mods | Out-Null
           Copy-Item target/release/local_achievements.dll out/mods/
           Copy-Item README.md, LICENSE out/
+      - name: The photo pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pak | Out-Null
+          $env:LOCAL_ACHIEVEMENTS_PACK = "$PWD/pak/local_achievements.pak"
+          cargo test --locked --release -p larp-achievements --lib make_pack -- --ignored
+          Get-FileHash pak/local_achievements.pak -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
         with:
           name: local-achievements
           path: out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local_achievements.pak
+          path: pak/local_achievements.pak

@@ -51,6 +51,7 @@
 @move=двигать
 @zoom=масштаб
 @enlarge=Увеличить фото
+@map_pack=Пакет фото не найден|Положите local_achievements.pak рядом с local_achievements.dll, чтобы видеть фото мест. Он есть на странице релиза.
 @guide=Вести сюда
 @unguide=Прекратить ведение
 @navigate=навигация

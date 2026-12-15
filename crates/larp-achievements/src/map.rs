@@ -490,9 +490,9 @@ pub(crate) fn secret(place: usize) -> bool {
     !p.step.is_empty() && title(p).is_some_and(|t| t.1)
 }
 
-/// The photos to be shown of a place.
+/// The photos to be shown of a place: none without the map's pack.
 pub(crate) fn photos_of(place: usize) -> &'static [usize] {
-    if secret(place) {
+    if secret(place) || !super::pack::has_pack() {
         &[]
     } else {
         &data().places[place].photos
@@ -1515,7 +1515,8 @@ pub(crate) fn turned(i: usize, n: usize, on: bool) -> usize {
 /// The photo of the animal or vehicle chosen beside the checklist.
 fn photo_met(s: &State) -> Option<usize> {
     let of = &data().species[s.species.filter(|_| s.at == CHECKLIST)?];
-    of.photo.filter(|_| of.what != WEAPONS)
+    of.photo
+        .filter(|_| of.what != WEAPONS && super::pack::has_pack())
 }
 
 /// Whether what is chosen beside the checklist has a photo, to be looked at

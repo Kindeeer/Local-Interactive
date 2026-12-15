@@ -51,6 +51,7 @@
 @move=mover
 @zoom=zoom
 @enlarge=Ampliar foto
+@map_pack=Pacote de fotos não encontrado|Coloque local_achievements.pak ao lado de local_achievements.dll para ver as fotos dos lugares. Ele está na página da versão.
 @guide=Guiar até aqui
 @unguide=Parar de guiar
 @navigate=navegação

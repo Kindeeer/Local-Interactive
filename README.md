@@ -3,11 +3,11 @@
 ![Local Achievements](assets/banner.png)
 
 Achievements, a 100% checklist and a map for **GTA VI on PC** (VODKA, LarpCity and other builds), kept on **your PC only**.
-One mod file: `local_achievements.dll` in the `mods` folder.
+Two files in the `mods` folder: the mod, `local_achievements.dll` (about 30 MB, with the map), and the photo pack, `local_achievements.pak` (about 650 MB).
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-[What's new](#whats-new-in-300) · [Install](#install) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
+[What's new](#whats-new-in-310) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
 
 - **Unlock notices** with the sound you choose (a chime, Xbox, PS4, PS5 or Steam style): a platinum one, and a count when several land at once.
 - **The list on F7** (or the Xbox / PS button): unlocked and locked, progress bars, points, percent, dates, tabs and search.
@@ -17,6 +17,14 @@ One mod file: `local_achievements.dll` in the `mods` folder.
 - **Pads, keyboard and mouse**: the button prompts follow what you use.
 - **13 languages.**
 - **No account, no network, no keys.** Nothing goes to Xbox Live or anywhere else. Game save files are never opened or changed.
+
+## What's new in 3.1.0
+
+- **The photos are their own file**: the photos of places are in `local_achievements.pak`, beside the DLL. The DLL, with the map, is now about 30 MB, so an update that changes only the mod is small. The pack changes only when the photos do.
+- **Without the pack** everything works (the achievements, the checklist, the map with its pins, guiding to a place and the descriptions); only the photos of places are missing, and the page's header says where to put the pack.
+- **Screenshots**: the list stays on screen while a screenshot tool is in front (Win+Shift+S, the Snipping Tool, ShareX, Lightshot, Greenshot), so it is in the picture.
+
+**Coming from 3.0.0:** replace `mods\local_achievements.dll` and put `local_achievements.pak` beside it.
 
 ## What's new in 3.0.0
 
@@ -30,7 +38,7 @@ One mod file: `local_achievements.dll` in the `mods` folder.
 - **The map**, a new tab: one list on the left, the map on the right, show all or hide all, photos of places, and an arrow where you stand.
 - **The game pauses** while the page is open, with the game blurred behind it (a setting).
 - **One folder**: everything the mod keeps is in `mods\Local-interactives\`: `local_achievements.txt` and the log `local_achievements.log`.
-- **Bigger download** (about 650 MB): the map and its photos are inside the DLL. Nothing is fetched from the internet.
+- **Bigger download**: the map and its photos (since 3.1.0 in their own pack). Nothing is fetched from the internet.
 
 **Coming from 2.0.0:** replace `mods\local_achievements.dll`. On the first start your progress, settings and ticks are moved from `mods\local-achievements\` into `mods\Local-interactives\local_achievements.txt`; after that the old folder can be deleted. Your own icons, names, sounds and theme files are no longer used.
 
@@ -67,11 +75,44 @@ The styles are the mod's own drawings: no logos or console artwork.
 1. Close the game.
 2. Download `local-achievements-<version>.zip` from [Releases](../../releases) and unzip it into your emulator's folder
    (where `vodka.exe` is), so that you have `mods\local_achievements.dll`.
-3. Start the game, load a save and press **F7**.
+3. Download `local_achievements.pak` from the same release and put it beside the DLL: `mods\local_achievements.pak`
+   (or in `mods\Local-interactives\`). Without it the places have no photos; everything else works. See [Photos on the map](#photos-on-the-map).
+4. Start the game, load a save and press **F7**.
+
+**On Kelvaroq:** in the launcher, Mods → **Add a mod…** and choose `local_achievements.dll`; then **Open mods folder** and put
+`local_achievements.pak` there too.
+
+**Updating:** the pack changes only when the map or its photos do. Its SHA-256 is in each release's notes: if it is the same as
+the one you have, download only the zip.
 
 Play in **borderless window** mode: the overlay is a window over the game and may not show in exclusive fullscreen.
 
-To turn it off, delete `mods\local_achievements.dll`.
+To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pak`).
+
+## Photos on the map
+
+The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 650 MB).
+Without it everything works, the map too; only the places have no photos. To get them:
+
+**VODKA and other builds with a `mods` folder**
+1. Open the [latest release](../../releases/latest) and download **`local_achievements.pak`** (under *Assets*).
+2. Put it in the same `mods` folder as `local_achievements.dll`:
+   ```
+   <emulator folder>\mods\local_achievements.dll
+   <emulator folder>\mods\local_achievements.pak
+   ```
+   (`mods\Local-interactives\local_achievements.pak` works too.)
+3. Start the game, open the **Map** tab and choose a place: its photo is there.
+
+**Kelvaroq**
+1. Download **`local_achievements.pak`** from the [latest release](../../releases/latest).
+2. In the Kelvaroq launcher go to **Mods** and click **Open mods folder**.
+3. Put `local_achievements.pak` in that folder, beside `local_achievements.dll`.
+4. Start the game and open the **Map** tab.
+
+**Still no photos?** The page's header shows *Photo pack not found*. Check that the file is named exactly `local_achievements.pak`
+(Windows may hide the `.pak`), that it is in the folder named above, and that it comes from the same release as the DLL.
+The log `mods\Local-interactives\local_achievements.log` says where the mod looked and why it did not use a pack.
 
 ## Controls
 
@@ -153,7 +194,9 @@ Something sounds wrong in your language? Open an issue.
 | `mods\Local-interactives\local_achievements.txt` | Everything the mod keeps: your progress, settings, checklist ticks and copies of your progress, each in its own part (`[[achievements.ini]]`, ...). |
 | `mods\Local-interactives\local_achievements.log` | What the mod did in the last run. Send it with a bug report. If the folder cannot be made, it is in `%TEMP%`. |
 
-The icons, names, sounds, map and photos are inside the DLL.
+| `mods\local_achievements.pak` | The photos of places (or in `mods\Local-interactives\`). |
+
+The map, its icons, the names and the sounds are inside the DLL.
 
 <details>
 <summary>Every setting (the <code>[[achievements.ini]]</code> part)</summary>
@@ -186,14 +229,19 @@ If the emulator already has these achievements built in, the mod stands aside so
 The checklist reads the running game's own counts (statistics, found collectibles, completed missions) after a save is loaded and as the game saves.
 It only reads: nothing in the game or in its saves is changed.
 
-**Performance:** the mod only draws when a notice or the list is on screen, and it reads the progress in the background as the game saves. In our tests there was no fps drop you could notice.
+**Performance:**
+- The mod draws only while a notice or the list is on screen; the rest of the time it draws nothing.
+- The checklist reads the progress on a thread of its own, so the game does not wait for it: about 10 seconds once after a save is
+  loaded (7 to 15 s in our tests), then about 1 to 1.5 seconds each time the game saves (about once a minute).
+- The map and the photo pack are not loaded into memory as a whole: only the parts of the map and the photos you look at are read from the disk.
+- In our tests there was no fps drop you could notice.
 
 ## Known limits
 
 - Tested on **VODKA 0.7.0 and 0.7.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
 - The arrow on the map and the pause work only on GTA VI 1.0.2.1; on other versions they are left out.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
-- The DLL is large (about 650 MB) because the map and its photos are inside.
+- The photo pack is large (about 650 MB); it can be left out, and the map works without it.
 - Some antivirus programs may flag the DLL: it reads the game's memory and the keyboard while the game runs. The SHA-256 of each release is in its notes.
 - If the Xbox button opens the Xbox Game Bar as well, turn that off in Windows: Settings → Gaming → Game Bar → "Open Game Bar using this button on a controller".
 - Exclusive fullscreen may hide the overlay.

@@ -278,9 +278,79 @@ fn game_area() -> Option<(i32, i32, u32, u32)> {
 }
 
 /// Whether the game (or a window of ours) is in front, for the page: a test
-/// build shows it behind other windows too.
+/// build shows it behind other windows too. A screenshot tool in front
+/// counts as the game, so that what is on the screen is in the picture.
 fn game_in_front() -> bool {
-    cfg!(feature = "pilot") || in_front()
+    cfg!(feature = "pilot") || in_front() || shot_in_front()
+}
+
+/// The programs that take a picture of the screen, by their file's name:
+/// Windows' own (the snip of Win+Shift+S, and the Snipping Tool) and a few
+/// well known ones.
+const SHOT_TOOLS: [&str; 6] = [
+    "screenclippinghost.exe",
+    "snippingtool.exe",
+    "screensketch.exe",
+    "sharex.exe",
+    "lightshot.exe",
+    "greenshot.exe",
+];
+
+/// Whether a screenshot tool is in front (see `SHOT_TOOLS`). The answer for
+/// the last window asked about is kept, as it is asked at each repaint.
+fn shot_in_front() -> bool {
+    static LAST: AtomicIsize = AtomicIsize::new(0);
+    static WAS: AtomicBool = AtomicBool::new(false);
+    // SAFETY: a plain query.
+    let front = unsafe { wm::GetForegroundWindow() };
+    if front.is_null() {
+        return false;
+    }
+    if LAST.swap(front as isize, Ordering::Relaxed) == front as isize {
+        return WAS.load(Ordering::Relaxed);
+    }
+    let shot = program_of(front).is_some_and(|name| is_shot_tool(&name));
+    WAS.store(shot, Ordering::Relaxed);
+    shot
+}
+
+/// Whether `file` (a program's path or name) is one of `SHOT_TOOLS`.
+fn is_shot_tool(file: &str) -> bool {
+    let name = file
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(file)
+        .to_ascii_lowercase();
+    SHOT_TOOLS.contains(&name.as_str())
+}
+
+/// The path of the program that has `hwnd`.
+fn program_of(hwnd: HWND) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    let mut pid = 0u32;
+    // SAFETY: a window handle (possibly stale); the id is written to `pid`.
+    unsafe { wm::GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: opening a process to read its name only; closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters; the handle is open.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
+    };
+    // SAFETY: the handle opened above.
+    unsafe { CloseHandle(process) };
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
 /// The same, for the keyboard.
@@ -1117,6 +1187,11 @@ fn typed(vk: u32, scan: u32) -> Option<u16> {
     (n == 1).then_some(out[0])
 }
 
+/// Whether a Windows key is held (left or right).
+fn windows_key_held() -> bool {
+    held(0x5B) || held(0x5C)
+}
+
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == wm::HC_ACTION as i32 && !crate::built_in() {
         // SAFETY: for HC_ACTION, `lparam` is the key's KBDLLHOOKSTRUCT.
@@ -1142,6 +1217,12 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 );
             }
             return 1;
+        }
+        // With a Windows key held, the keys are Windows' own shortcuts
+        // (Win+Shift+S for a screenshot, Win+G, ...): they all go on.
+        if windows_key_held() {
+            // SAFETY: passing the event on, as every hook must.
+            return unsafe { wm::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
         }
         // The page's key, with just its modifiers held; let go, it is
         // swallowed if it went down as the page's.
@@ -1777,10 +1858,51 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    /// The screenshot tools are known by their program's name, wherever it
+    /// is and however it is written.
+    #[test]
+    fn screenshot_tools_are_known() {
+        assert!(is_shot_tool(
+            r"C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\ScreenClippingHost.exe"
+        ));
+        assert!(is_shot_tool(
+            r"C:\Program Files\WindowsApps\X\SnippingTool\SnippingTool.exe"
+        ));
+        assert!(is_shot_tool("ShareX.exe"));
+        assert!(!is_shot_tool(r"C:\Windows\explorer.exe"));
+        assert!(!is_shot_tool(r"C:\Games\vodka.exe"));
+    }
+
+    /// The keys held are one for the whole program: one test at a time.
+    static KEYS: Mutex<()> = Mutex::new(());
+
+    /// Win+Shift+S over the page: with a Windows key held the keys are
+    /// Windows' (the hook passes them on), and not once it is let go.
+    #[test]
+    fn a_windows_key_held_is_seen() {
+        let _keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+        let_go_of_keys();
+        assert!(!windows_key_held());
+        note_key(0x5B, true, true);
+        assert!(windows_key_held());
+        note_key(0xA0, true, true);
+        note_key(b'S', true, true);
+        assert!(windows_key_held());
+        note_key(b'S', false, true);
+        note_key(0xA0, false, true);
+        note_key(0x5B, false, true);
+        assert!(!windows_key_held());
+        note_key(0x5C, true, true);
+        assert!(windows_key_held());
+        note_key(0x5C, false, true);
+        assert!(!windows_key_held());
+    }
+
     /// Alt+Tab out of the game: neither key stays held (a Tab that did
     /// took R1's place, and R1 did nothing).
     #[test]
     fn alt_tab_leaves_no_key_held() {
+        let _keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
         const TAB: u8 = 0x09;
         assert!(!note_key(VK_LMENU as u8, true, true));
         assert!(!note_key(TAB, true, true));

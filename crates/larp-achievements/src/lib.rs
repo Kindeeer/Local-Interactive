@@ -50,6 +50,7 @@ mod host;
 pub mod keys;
 mod map;
 mod map_page;
+mod pack;
 mod paint;
 mod store;
 mod welcome;
@@ -59,6 +60,7 @@ pub use guide::{Arrow, guide_now, guide_picture, guiding};
 use host::host;
 pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, set_host};
 pub use map::{map_focused, map_moves};
+pub use pack::{PACK_FILE, open_pack};
 pub use store::{kept_file, move_file_in, move_in};
 
 /// A program with the achievements built in (VODKA) creates a named event
@@ -5835,6 +5837,8 @@ struct BoardData {
     whole: Option<checklist::Whole>,
     /// The map's places found, of how many, when its tab shows.
     found: Option<(u32, u32)>,
+    /// The map's tab shows without the map's pack (told in the header).
+    no_pack: bool,
     /// The map is gone into.
     on_map: bool,
     /// The search's button shows the photo of the place chosen in the list.
@@ -6628,6 +6632,9 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     };
     c.text(pad, 24.0 * k, title, title_f, pal().white);
     c.text(pad + 2.0 * k, 76.0 * k, about, small_f, pal().subtle);
+    let words_end = pad
+        + c.width(title, title_f)
+            .max(2.0 * k + c.width(about, small_f));
     // (The checklist has its own in its left column.)
     let count = if let Some(found) = d.found {
         checklist::of(lang, found)
@@ -6667,7 +6674,14 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             sub.push(String::new());
         }
     }
-    c.text_right(right, 76.0 * k, &sub.join("  ·  "), small_f, pal().muted);
+    let sub = sub.join("  ·  ");
+    c.text_right(right, 76.0 * k, &sub, small_f, pal().muted);
+    // Without the map's pack: where it goes, between the title and the
+    // count (not over the map).
+    if d.no_pack {
+        let end = (bw - pad - c.width(&count, title_f)).min(right - c.width(&sub, small_f));
+        map_page::no_pack(&mut c, d, (words_end + 28.0 * k, end - 28.0 * k), k);
+    }
     let (bar_y, bar_t) = (112.0 * k, 8.0 * k);
     c.rounded(
         pad,
@@ -7565,6 +7579,7 @@ fn show_board() {
         on_gear: GEAR_FOCUS.load(Ordering::Relaxed),
         whole: checklist.then(checklist::whole),
         found: (filter == Filter::Map).then(map::found),
+        no_pack: filter == Filter::Map && !pack::has_pack(),
         on_map: map_focused(),
         photo: checklist && deep && map::has_photo(),
         turns: matches!(filter, Filter::Map | Filter::Checklist) && map::turns(),
@@ -11478,6 +11493,7 @@ mod tests {
             on_gear: false,
             whole: None,
             found: None,
+            no_pack: false,
             on_map: false,
             photo: false,
             turns: false,
@@ -11620,6 +11636,40 @@ mod tests {
         }
     }
 
+    /// The header of a map without its pack, in every language (written
+    /// out when `VODKA_ACHIEVEMENTS_PREVIEW` is set).
+    #[test]
+    fn the_header_without_a_pack_is_painted() {
+        let (got, _, config) = sample();
+        let preview = std::env::var_os("VODKA_ACHIEVEMENTS_PREVIEW").map(PathBuf::from);
+        for lang in Lang::ALL {
+            let config = Config {
+                lang,
+                ..config.clone()
+            };
+            let names = BTreeMap::new();
+            let mut d = data_for(
+                &got,
+                &config,
+                &names,
+                Hidden::Folded,
+                0,
+                Device::Xbox,
+                BTreeMap::new(),
+            );
+            d.found = Some((62, 3449));
+            d.no_pack = true;
+            let (name, detail) = checklist::text(lang, "@map_pack");
+            assert!(!name.is_empty() && !detail.is_empty(), "{lang:?}");
+            let image = paint_board(&d, 1920, 1080).expect("the page");
+            if let Some(dir) = &preview {
+                let head = format!("P6 {} {} 255\n", image.width, image.height);
+                let bytes = [head.as_bytes(), image.pixels.as_flattened()].concat();
+                std::fs::write(dir.join(format!("no-pack-{}.ppm", lang.code())), bytes).unwrap();
+            }
+        }
+    }
+
     /// The welcome window, in every language and style: no text is cut
     /// (`welcome::paint` sees to that), and all of it can be chosen.
     #[test]
@@ -11654,6 +11704,9 @@ mod tests {
             d.welcome = Some(Welcome { spot, again: false });
             d.settings = Some(Settings::default());
             shown(&format!("welcome-{}", lang.code()), &d, 1920, 1080);
+            // A PlayStation pad's prompts are the longest (Options).
+            d.device = Device::PlayStation;
+            shown(&format!("welcome-{}-ps", lang.code()), &d, 1920, 1080);
             // Waiting for a key, then told that it is taken.
             d.device = Device::Keys;
             for refused in [false, true] {

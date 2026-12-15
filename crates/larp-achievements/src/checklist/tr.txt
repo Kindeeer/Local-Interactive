@@ -51,6 +51,7 @@
 @move=taşı
 @zoom=yakınlaştır
 @enlarge=Fotoğrafı büyüt
+@map_pack=Fotoğraf paketi bulunamadı|Yerlerin fotoğraflarını görmek için local_achievements.pak dosyasını local_achievements.dll'nin yanına koy. Sürüm sayfasında bulunur.
 @guide=Buraya yönlendir
 @unguide=Yönlendirmeyi durdur
 @navigate=navigasyon

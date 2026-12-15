@@ -51,6 +51,7 @@
 @move=이동
 @zoom=확대/축소
 @enlarge=사진 확대
+@map_pack=사진 팩을 찾을 수 없음|장소 사진을 보려면 local_achievements.pak을 local_achievements.dll 옆에 두세요. 릴리스 페이지에 있습니다.
 @guide=여기로 안내
 @unguide=안내 중지
 @navigate=길 안내

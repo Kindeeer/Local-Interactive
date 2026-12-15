@@ -25,20 +25,10 @@ const DARK: Rgb = [0x10, 0x10, 0x12];
 
 // ------------------------------------------------------------ the pictures
 
-/// Every picture of the map: a head, where each is, and then they
-/// themselves. It stays in the program's file until it is looked at.
+/// The map's tiles, signs and heat maps: a head, where each is, and then they
+/// themselves. It stays in the program's file until it is looked at. The
+/// photos are in the pack beside the program (see `pack`).
 static FILE: &[u8] = include_bytes!("map/map.bin");
-/// The photos, in the same way; more than one file, as together they are
-/// larger than a file may be where the source is kept.
-static PHOTOS: [&[u8]; 7] = [
-    include_bytes!("map/photos-1.bin"),
-    include_bytes!("map/photos-2.bin"),
-    include_bytes!("map/photos-3.bin"),
-    include_bytes!("map/photos-4.bin"),
-    include_bytes!("map/photos-5.bin"),
-    include_bytes!("map/photos-6.bin"),
-    include_bytes!("map/photos-7.bin"),
-];
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Blob {
@@ -47,24 +37,28 @@ pub(crate) enum Blob {
     Heat(usize),
 }
 
-fn word(at: usize) -> usize {
-    word_of(FILE, at)
-}
-
 fn word_of(file: &[u8], at: usize) -> usize {
     file.get(at..at + 4)
         .and_then(|b| b.try_into().ok())
         .map_or(0, u32::from_le_bytes) as usize
 }
 
-/// How many tiles, photos, icons and heat maps there are.
+fn word(at: usize) -> usize {
+    word_of(FILE, at)
+}
+
+/// How many tiles, photos (none without the pack), signs and heat maps
+/// there are.
 fn counts() -> [usize; 4] {
-    let photos = PHOTOS.iter().map(|f| word_of(f, 4)).sum();
+    let photos = super::pack::pack().map_or(0, |p| p.photos.iter().map(|f| word_of(f, 4)).sum());
     [word(4), photos, word(12), word(16)]
 }
 
 fn photo_file(mut i: usize) -> &'static [u8] {
-    for file in PHOTOS {
+    let Some(pack) = super::pack::pack() else {
+        return &[];
+    };
+    for file in pack.photos.iter().copied() {
         let n = word_of(file, 4);
         if i < n {
             let (from, len) = (word_of(file, 8 + i * 8), word_of(file, 12 + i * 8));
@@ -519,7 +513,12 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
         }
         (None, Some(met)) => {
             let of = &map::data().species[met];
-            Some((map::heat_name(lang, of.key).to_owned(), of.photo?, 1, 1))
+            Some((
+                map::heat_name(lang, of.key).to_owned(),
+                shown(of.photo)?,
+                1,
+                1,
+            ))
         }
         _ => None,
     });
@@ -985,11 +984,15 @@ fn met(c: &mut Canvas, d: &BoardData, species: usize, k: f32) {
     let accent = accent_of(&d.config);
     let (w, h) = (c.w as f32, c.h as f32);
     let m = 10.0 * k;
-    let tall = if of.photo.is_some() { CARD } else { 92.0 } * k;
+    let tall = if shown(of.photo).is_some() {
+        CARD
+    } else {
+        92.0
+    } * k;
     let top = h - m - tall;
     card_under(c, (m, top, w - m, h - m), k);
     let mut left = m + 18.0 * k;
-    if let Some(i) = of.photo {
+    if let Some(i) = shown(of.photo) {
         let (x, y) = (m + 8.0 * k, top + 8.0 * k);
         let tall = (CARD - 16.0) * k;
         let r = (x, y, x + tall * 16.0 / 9.0, y + tall);
@@ -997,7 +1000,7 @@ fn met(c: &mut Canvas, d: &BoardData, species: usize, k: f32) {
             left = r.2 + 16.0 * k;
         }
     }
-    let photo = of.photo.map(|_| {
+    let photo = shown(of.photo).map(|_| {
         let x0 = m + 8.0 * k;
         (
             x0 / k,
@@ -1062,7 +1065,7 @@ fn arm(c: &mut Canvas, d: &BoardData, weapon: usize, k: f32) {
     c.fill(pal().card);
     let m = 18.0 * k;
     let foot = 84.0 * k;
-    if let Some(i) = of.photo {
+    if let Some(i) = shown(of.photo) {
         let wide = (w - 2.0 * m).min((h - foot - 2.0 * m) * 16.0 / 9.0);
         let tall = wide * 9.0 / 16.0;
         let x = ((w - wide) / 2.0).round();
@@ -1083,6 +1086,55 @@ fn arm(c: &mut Canvas, d: &BoardData, weapon: usize, k: f32) {
         .join("  ·  ");
     let text = c.fitted(&text, f, w - 2.0 * m);
     c.text(m, small_top(h - foot + 44.0 * k, f), &text, f, pal().muted);
+}
+
+/// An animal's, vehicle's or weapon's photo, if the pack is there to show it.
+fn shown(photo: Option<usize>) -> Option<usize> {
+    photo.filter(|_| super::pack::has_pack())
+}
+
+/// In the page's header, between `x0` and `x1`, without the map's pack:
+/// where the pack goes, as the photos of places are in it.
+pub(crate) fn no_pack(c: &mut Canvas, d: &BoardData, (x0, x1): (f32, f32), k: f32) {
+    let (name, detail) = checklist::text(d.config.lang, "@map_pack");
+    let (name_f, detail_f) = (paint::font(16.0 * k, 700), paint::font(13.0 * k, 400));
+    let room = x1 - x0 - 28.0 * k;
+    if room < 160.0 * k {
+        return;
+    }
+    let name = c.fitted(name, name_f, room);
+    let lines = wrapped(c, detail, detail_f, room, 3);
+    // In the middle of the header, above its bar.
+    let tall = 38.0 * k + lines.len() as f32 * 17.0 * k;
+    let y0 = (58.0 * k - tall / 2.0).max(10.0 * k);
+    let y1 = y0 + tall;
+    let e = 1.5 * k;
+    c.rounded(
+        x0 - e,
+        y0 - e,
+        x1 + e,
+        y1 + e,
+        10.0 * k,
+        super::accent_of(&d.config),
+    );
+    c.rounded(x0, y0, x1, y1, 9.0 * k, pal().card);
+    c.text(
+        x0 + 14.0 * k,
+        small_top(y0 + 19.0 * k, name_f),
+        &name,
+        name_f,
+        pal().white,
+    );
+    for (i, line) in lines.iter().enumerate() {
+        let y = y0 + 39.0 * k + i as f32 * 17.0 * k;
+        c.text(
+            x0 + 14.0 * k,
+            small_top(y, detail_f),
+            line.trim_end(),
+            detail_f,
+            pal().muted,
+        );
+    }
 }
 
 /// A card's ground over the map.
@@ -1742,7 +1794,7 @@ mod tests {
         // The last one ends where the file does.
         let at = HEAD + tiles * 12 + (icons + heats - 1) * 8;
         assert_eq!(word(at) + word(at + 4), FILE.len());
-        for file in PHOTOS {
+        for file in super::super::pack::pack().unwrap().photos.iter().copied() {
             let at = word_of(file, 4) * 8;
             assert_eq!(word_of(file, at) + word_of(file, at + 4), file.len());
         }

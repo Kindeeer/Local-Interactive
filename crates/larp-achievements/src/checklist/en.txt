@@ -51,6 +51,7 @@
 @move=move
 @zoom=zoom
 @enlarge=Enlarge photo
+@map_pack=Photo pack not found|Put local_achievements.pak beside local_achievements.dll to see the photos of places. It is on the release page.
 @guide=Guide here
 @unguide=Stop guiding
 @navigate=navigate

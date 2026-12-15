@@ -2588,6 +2588,7 @@ mod tests {
                             | "@set"
                             | "@tutorial"
                             | "@sound_style"
+                            | "@map_pack"
                             | "@story"
                             | "@explore"
                             | "@discover"

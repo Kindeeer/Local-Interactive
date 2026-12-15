@@ -51,6 +51,7 @@
 @move=移动
 @zoom=缩放
 @enlarge=放大照片
+@map_pack=未找到照片包|将 local_achievements.pak 放在 local_achievements.dll 旁边即可查看地点照片。可在发布页面下载。
 @guide=导航到这里
 @unguide=停止导航
 @navigate=导航

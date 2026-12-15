@@ -51,6 +51,7 @@
 @move=déplacer
 @zoom=zoom
 @enlarge=Agrandir la photo
+@map_pack=Pack de photos introuvable|Place local_achievements.pak à côté de local_achievements.dll pour voir les photos des lieux. Il est sur la page de la version.
 @guide=Me guider ici
 @unguide=Arrêter le guidage
 @navigate=navigation

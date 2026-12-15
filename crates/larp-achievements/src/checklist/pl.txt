@@ -51,6 +51,7 @@
 @move=przesuń
 @zoom=przybliż
 @enlarge=Powiększ zdjęcie
+@map_pack=Brak paczki zdjęć|Połóż local_achievements.pak obok local_achievements.dll, żeby zobaczyć zdjęcia miejsc. Jest na stronie wydania.
 @guide=Prowadź tutaj
 @unguide=Przestań prowadzić
 @navigate=nawigacja

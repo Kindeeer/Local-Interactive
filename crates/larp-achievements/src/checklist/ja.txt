@@ -51,6 +51,7 @@
 @move=移動
 @zoom=ズーム
 @enlarge=写真を拡大
+@map_pack=写真パックが見つかりません|場所の写真を表示するには、local_achievements.pak を local_achievements.dll と同じ場所に置いてください。リリースページにあります。
 @guide=ここへ案内
 @unguide=案内をやめる
 @navigate=ナビ
