@@ -186,6 +186,8 @@ If the emulator already has these achievements built in, the mod stands aside so
 The checklist reads the running game's own counts (statistics, found collectibles, completed missions) after a save is loaded and as the game saves.
 It only reads: nothing in the game or in its saves is changed.
 
+**Performance:** the mod only draws when a notice or the list is on screen, and it reads the progress in the background as the game saves. In our tests there was no fps drop you could notice.
+
 ## Known limits
 
 - Tested on **VODKA 0.7.0 and 0.7.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
