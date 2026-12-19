@@ -3,20 +3,45 @@
 ![Local Achievements](assets/banner.png)
 
 Achievements, a 100% checklist and a map for **GTA VI on PC** (VODKA, LarpCity and other builds), kept on **your PC only**.
-Two files in the `mods` folder: the mod, `local_achievements.dll` (about 30 MB, with the map), and the photo pack, `local_achievements.pak` (about 650 MB).
+Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, with the map), and the photo pack, `local_achievements.pak` (about 670 MB).
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-[What's new](#whats-new-in-310) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
+[What's new](#whats-new-in-400) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
 
 - **Unlock notices** with the sound you choose (a chime, Xbox, PS4, PS5 or Steam style): a platinum one, and a count when several land at once.
 - **The list on F7** (or the Xbox / PS button): unlocked and locked, progress bars, points, percent, dates, tabs and search.
 - **A 100% checklist**: what the game counts towards 100%, and the extras it does not ("True 100%"), ticked from the running game by itself.
 - **A map of Leonida** inside the mod: collectibles, places, animals and vehicles, with photos and where you are.
+- **Over the game**: what is nearby, an arrow to the place you chose, and timers for places that come back.
+- **Statistics**: what the game counts of your save.
 - **6 notice styles** that colour the list too, one of them your own.
 - **Pads, keyboard and mouse**: the button prompts follow what you use.
-- **13 languages.**
+- **14 languages.**
 - **No account, no network, no keys.** Nothing goes to Xbox Live or anywhere else. Game save files are never opened or changed.
+
+## What's new in 4.0.0
+
+- **Ukrainian**: 14 languages now, with the achievements, the checklist and the map.
+- **Statistics**, a new tab: what the game counts of your save (time played, money, fights, the police, travel...), for the whole save and for Jason and Lucia, with their criminal profiles.
+- **The last session**: as the game starts, a card says what you got done last time (things done, achievements, percent of the game). It goes once you play.
+- **Nearby**, a card over the game: the nearest things you still need, of the kinds switched on in the map, with an arrow, how far, how far up or down, and what each is.
+- **Tags**: places the game does not record say **Mark it yourself**; places that come back after a while (robberies, cash machines) say **Comes back**. On the map, in the lists and in Nearby.
+- **Robbery timers**: when a robbed store, bank or gang operation is back. They start by themselves as the game counts a robbery, or by hand on any place that comes back; to the second, waiting while the game's time stands, and dropped when an older save is loaded.
+- **Guide to any place**, done ones too: the arrow over the game shows the way, how far and how far up or down.
+- **Closest to done**: over the checklist, the lines nearest their end, with a button that guides to the nearest place still missing.
+- **Checklist notices**: when a line goes up, a bubble with its bar and today's count beside your best day.
+- **Simple or full checklist**: one section at a time with bars and milestones, or every line at once.
+- **Arrange on screen**: put the notices, Nearby, the summary, the guide arrow and the list window anywhere. Drag them with the mouse, or pick one with Tab and move it with the arrows; Del puts one back, Reset all puts all back.
+- **Window size and position** in the settings, or drag the list's lower right corner.
+- **New map icons**: services are grey, collectibles coloured, what is done is faded with a tick, and places that come back have a clock.
+- **More on the map**: unique animals, landmarks, yellow loot boxes, safehouses, airports, helipads, marinas, and police, hospitals and fire stations. More places, photos and descriptions.
+- **More on a place's card**: what is near it, where it is (on a roof, underwater, in a cave...), a rating for vehicles and weapons, and the gun shops that sell a weapon.
+- **Search** types only while its box is chosen (click it or press Ctrl+F); a click anywhere else leaves it, so letters are the page's keys again.
+- **Two monitors**: the game on one and other windows on the other. The pad works always; a click on the page gives the keyboard back to the game.
+- **Lighter**: the pads are read less often and the notices redraw only what changed.
+
+**Coming from 3.1.0:** replace both files, `mods\local_achievements.dll` and `local_achievements.pak`. The pack of 3.1.0 does not work with 4.0.0, nor the other way round. Your progress, settings and ticks stay.
 
 ## What's new in 3.1.0
 
@@ -91,7 +116,7 @@ To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pa
 
 ## Photos on the map
 
-The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 650 MB).
+The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 670 MB).
 Without it everything works, the map too; only the places have no photos. To get them:
 
 **VODKA and other builds with a `mods` folder**
@@ -120,13 +145,17 @@ The log `mods\Local-interactives\local_achievements.log` says where the mod look
 |---|---|---|---|
 | Open or close the page | F7 | Xbox button | PS button |
 | Choose | arrows, mouse | d-pad, stick | d-pad, stick |
-| Tabs (list, checklist, map), and the gear after them | Tab | LB / RB | L1 / R1 |
+| Tabs (list, checklist, statistics, map), and the gear after them | Tab | LB / RB | L1 / R1 |
 | Scroll a page, or the next section | PgUp / PgDn | LT / RT | L2 / R2 |
-| Search | type, or click | Y | Triangle |
+| Search | Ctrl+F, or click the box | Y | Triangle |
+| Guide to the chosen place | G | RS | R3 |
 | Settings | the gear | X | Square |
 | Back | Esc | B | Circle |
 
 On the map the sticks move and the triggers zoom; the prompts at the bottom of the page show every key and button.
+In the search box letters type; elsewhere they are the page's keys. A click anywhere outside the box leaves it.
+
+**Arrange on screen** (in the settings): drag with the mouse, or Tab to pick and the arrows to move; Del puts the chosen one back, Esc is done. On a pad: the shoulder buttons pick, the d-pad or the left stick moves.
 
 Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key and the pad button that open the page can be changed.
 
@@ -135,23 +164,29 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key
 - **What counts**: the lines the game itself counts towards 100%, with how far each is.
 - **True 100%**: the extras the game does not count, marked as such.
 - **Where the ticks come from**: `auto` reads the running game whenever the page opens, `button` only when you ask, `manual` reads nothing and you tick by hand. Your own ticks are kept apart and a reading never removes them.
-- A few things leave no trace in the game's data; those are ticked by hand.
+- A few things leave no trace in the game's data; those say **Mark it yourself** and are ticked by hand.
+- **Simple** view: one section at a time, with bars and milestones. **Full**: every line, with "Expand all".
+- **Closest to done** and **Nearby** over the lists: what is nearest its end, and what is close to you, with a button that guides there.
 
 ## The map
 
 - Collectibles, places, missions, shops and services, and where animals and vehicles are most often found.
-- Photos of almost every place (over 5,300 of about 5,500), numbered places, the districts' names, and an arrow where you are.
-- The unique weapon variants: where each one is and how to get it.
-- Hints for places in all 13 languages.
+- Photos of most places (over 5,500 of about 6,300), numbered places, the districts' names, and an arrow where you are.
+- The icons: services grey, collectibles coloured, what is done faded with a tick, a clock on places that come back.
+- A place's card: its photo, a hint, what is near it and where it is (on a roof, underwater...). Tags say **Mark it yourself** or **Comes back**.
+- Timers for places that come back (stores, banks, gang operations, cash machines): they start as the game counts a robbery, or by hand.
+- The unique weapon variants: where each one is and how to get it, and the gun shops that sell a weapon. Vehicles and weapons have a rating.
+- Hints for places in all 14 languages.
 - Choose a line in the checklist and the map shows where it is.
 - Everything is inside the DLL: nothing is loaded from the internet.
 
 ## Settings
 
-Open the page and choose the gear. The settings are in groups: Controls, Customization, Sound, General and Other.
+Open the page and choose the gear. The settings are in groups: Controls, Window, Customization, Sound, General, Hints & progress and Other.
 
 - **Open with a key**: a key alone, or with Ctrl, Shift or Alt.
 - **Open with the pad**: the Xbox / PS button, or 2-3 buttons held together. A Default button puts either back.
+- **Window size and position**, and **Arrange on screen**: the notices, Nearby, the summary, the guide arrow and the list window, where you put them.
 - **Where notices show**: the four corners, or the middle at the top or the bottom.
 - **Notice style**, with a sample. On Custom, Y / Triangle or the Edit button opens its editor.
 - **How long notices stay.**
@@ -159,6 +194,7 @@ Open the page and choose the gear. The settings are in groups: Controls, Customi
 - **Language**: the game's, Windows', or one you pick.
 - **Checklist**: read by itself, on a button, or by hand; hide mission names.
 - **Pause the game** while the page is open.
+- **Checklist notices**, the **summary at start**, the **Nearby** card and how far it looks, and the **checklist view** (simple or full).
 - **Back up** your progress, and **restore** the last copy.
 
 ## Languages
@@ -182,6 +218,7 @@ Picked from the game's language, from Windows', or by you in the settings.
 | 简体中文 (Simplified Chinese) | `zh-hans` | ✅ | in English | ✅ |
 | 繁體中文 (Traditional Chinese) | `zh-hant` | ✅ | in English | ✅ |
 | Türkçe (Turkish) | `tr` | ✅ | in English | in English |
+| Українська (Ukrainian) | `uk` | ✅ | ✅ | ✅ |
 
 The short descriptions of missions are in English and Polish.
 
@@ -191,9 +228,8 @@ Something sounds wrong in your language? Open an issue.
 
 | File | What |
 |---|---|
-| `mods\Local-interactives\local_achievements.txt` | Everything the mod keeps: your progress, settings, checklist ticks and copies of your progress, each in its own part (`[[achievements.ini]]`, ...). |
+| `mods\Local-interactives\local_achievements.txt` | Everything the mod keeps: your progress, settings, checklist ticks, timers, the last sessions and copies of your progress, each in its own part (`[[achievements.ini]]`, ...). |
 | `mods\Local-interactives\local_achievements.log` | What the mod did in the last run. Send it with a bug report. If the folder cannot be made, it is in `%TEMP%`. |
-
 | `mods\local_achievements.pak` | The photos of places (or in `mods\Local-interactives\`). |
 
 The map, its icons, the names and the sounds are inside the DLL.
@@ -214,9 +250,15 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `accent` | a colour such as `#6BBF3A` |
 | `custom_layout`, `custom_accent`, `custom_background`, `custom_effect`, `custom_list` | the Custom style, as its editor sets it |
 | `list_scale`, `list_side`, `list_opacity` | 70-130, `middle` / `left` / `right`, 50-100 |
+| `list_width`, `list_height` | the page's size in percent (dragging its corner sets them) |
 | `checklist` | `auto`, `button`, `manual` |
 | `hide_missions` | `on`, `off` |
 | `pause_game` | `on`, `off` |
+| `popup_lines`, `session_summary`, `nearby` | `on`, `off` |
+| `nearby_range` | metres, such as `300` |
+| `checklist_view` | `simple`, `full` |
+| `checklist_closest`, `checklist_nearby` | `on`, `off` |
+| `notice_place`, `nearby_place`, `summary_place`, `guide_place`, `list_place` | `auto`, or `x, y` in thousandths of the game's width and height (Arrange on screen sets them) |
 
 </details>
 
@@ -239,9 +281,11 @@ It only reads: nothing in the game or in its saves is changed.
 ## Known limits
 
 - Tested on **VODKA 0.7.0 and 0.7.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
-- The arrow on the map and the pause work only on GTA VI 1.0.2.1; on other versions they are left out.
+- Where you are (the arrow on the map, the guide arrow, Nearby) and the pause work only on GTA VI 1.0.2.1; on other versions they are left out.
+- The timers do not read the game's clock: its time is worked out from how long the game ran (about a game minute every 6 seconds), so it is an estimate.
+- Some things the game does not record (Scoop containers, safes, yellow loot boxes...) say **Mark it yourself** and are ticked by hand.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
-- The photo pack is large (about 650 MB); it can be left out, and the map works without it.
+- The photo pack is large (about 670 MB); it can be left out, and the map works without it.
 - Some antivirus programs may flag the DLL: it reads the game's memory and the keyboard while the game runs. The SHA-256 of each release is in its notes.
 - If the Xbox button opens the Xbox Game Bar as well, turn that off in Windows: Settings → Gaming → Game Bar → "Open Game Bar using this button on a controller".
 - Exclusive fullscreen may hide the overlay.
