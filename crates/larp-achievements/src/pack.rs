@@ -18,9 +18,9 @@ pub const PACK_FILE: &str = "local_achievements.pak";
 const FORMAT: u32 = 1;
 /// The number of the data in it: one more each time the photos change, so
 /// that a pack of other data is not used.
-pub(crate) const DATA: u32 = 2;
-/// How many parts: seven files of photos.
-const PARTS: usize = 7;
+pub(crate) const DATA: u32 = 3;
+/// How many parts: eight files of photos.
+const PARTS: usize = 8;
 /// Where the parts start: a multiple of this.
 #[cfg(test)]
 const ALIGN: usize = 16;
@@ -182,6 +182,7 @@ const SOURCES: [&str; PARTS] = [
     "photos-5.bin",
     "photos-6.bin",
     "photos-7.bin",
+    "photos-8.bin",
 ];
 
 /// The pack made from the parts in `dir`.

@@ -7,12 +7,14 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// A picture painted for the overlay: `pixels` row by row, `mask` (when
-/// given) the pixels that are part of it.
+/// given) the pixels that are part of it, `alpha` (when given) how opaque
+/// each of those is, 0 to 255 (else wholly).
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<[u8; 3]>,
     pub mask: Option<Vec<bool>>,
+    pub alpha: Option<Vec<u8>>,
 }
 
 /// Paints the picture for an output `width` x `height`; `None` if it does
@@ -29,11 +31,13 @@ pub enum LastInput {
 }
 
 /// Where the player is in the world, in metres, and which way they look
-/// (east and north, one long).
+/// (east and north, one long); `z` how high their feet are, about, in
+/// metres over the sea.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Here {
     pub x: f32,
     pub y: f32,
+    pub z: f32,
     pub ahead: (f32, f32),
 }
 
@@ -108,6 +112,17 @@ pub trait Host: Send + Sync {
     /// Where the player is now, and which way they look, for the map.
     fn here(&self) -> Option<Here> {
         None
+    }
+    /// How long the game went on (its clocks running: not paused, not in
+    /// its menus) since the program started, in milliseconds; None where
+    /// that cannot be told. The places' timers go by it.
+    fn played_ms(&self) -> Option<u64> {
+        None
+    }
+    /// The criminal profiles of Jason and Lucia (-100 to +10), as far as
+    /// they are known now; asking looks for them where they are not.
+    fn profile(&self) -> [Option<f32>; 2] {
+        [None, None]
     }
     /// Opens a web page in the user's browser; nothing else goes online.
     fn open_page(&self, _url: &str) {}

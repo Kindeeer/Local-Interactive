@@ -4,7 +4,7 @@
 //! the reports is VODKA's (`larp-hle`'s `gameinput::playstation`).
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
@@ -13,7 +13,7 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HIDD_ATTRIBUTES, HIDP_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid,
-    HidD_GetPreparsedData, HidP_GetCaps,
+    HidD_GetPreparsedData, HidD_SetNumInputBuffers, HidP_GetCaps,
 };
 use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::Input::XboxController::{
     XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START,
     XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y,
 };
+use windows_sys::Win32::UI::Input::{GetRawInputDeviceList, RAWINPUTDEVICELIST};
 
 const SONY: u16 = 0x054C;
 
@@ -186,8 +187,33 @@ fn hid_paths() -> Vec<Vec<u16>> {
     paths
 }
 
+/// How many input devices Windows has: cheap to ask, unlike the list of
+/// the HID devices with their paths. None when it cannot tell.
+fn devices_now() -> Option<u32> {
+    let mut n = 0u32;
+    // SAFETY: only the count is asked for (no list).
+    let got = unsafe {
+        GetRawInputDeviceList(
+            std::ptr::null_mut(),
+            &mut n,
+            size_of::<RAWINPUTDEVICELIST>() as u32,
+        )
+    };
+    (got != u32::MAX).then_some(n)
+}
+
+/// How often it is seen whether a device came, and how long at most until
+/// the devices are listed again anyway.
+const DEVICES_EVERY: Duration = Duration::from_secs(2);
+const LISTED_AGAIN: Duration = Duration::from_secs(30);
+
+/// How often a pad is read at most (some 125 times a second): its reports
+/// come up to a thousand times a second, the page looks at it 60 times.
+const READ_EVERY: Duration = Duration::from_millis(8);
+
 /// Reads the first PlayStation pad found until it goes away, then looks
-/// again, on its own thread.
+/// again, on its own thread: when one more device is there, or after a
+/// while.
 pub fn run() {
     std::thread::spawn(|| {
         loop {
@@ -201,7 +227,15 @@ pub fn run() {
             *STATE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-            std::thread::sleep(Duration::from_secs(2));
+            // (Listing the devices costs: only when they changed, or now
+            // and then.)
+            let (since, had) = (Instant::now(), devices_now());
+            while since.elapsed() < LISTED_AGAIN {
+                std::thread::sleep(DEVICES_EVERY);
+                if had.is_some() && devices_now() != had {
+                    break;
+                }
+            }
         }
     });
 }
@@ -248,6 +282,9 @@ fn read_pad(path: &[u16], bluetooth_path: bool) {
         tracing::info!(?pad, "reading a PlayStation pad");
         let bluetooth = bluetooth_path || length > 64;
         let mut report = vec![0u8; length];
+        // (Few reports kept between two reads: the next one read is recent.)
+        // SAFETY: an open device.
+        unsafe { HidD_SetNumInputBuffers(handle, 2) };
         loop {
             let mut got = 0u32;
             // SAFETY: a buffer of the device's input report length.
@@ -268,6 +305,7 @@ fn read_pad(path: &[u16], bluetooth_path: bool) {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(state);
             }
+            std::thread::sleep(READ_EVERY);
         }
         tracing::info!("the PlayStation pad went away");
     }

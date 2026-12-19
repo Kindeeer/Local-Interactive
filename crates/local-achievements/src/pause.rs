@@ -10,7 +10,7 @@
 //! not pause (it does not always) is not "unpaused". Menu is pressed once
 //! as the page closes: a game that does not go on is left as it is.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -87,13 +87,24 @@ struct State {
     clocks: Clocks,
     /// The clocks could be read the last time.
     readable: bool,
+    /// When they were last looked at.
+    looked: Option<Instant>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     is: Is::Idle,
     clocks: Clocks::NEW,
     readable: false,
+    looked: None,
 });
+/// How long the game went on (its clocks running) since the mod started,
+/// in ms; and whether its clocks were ever seen going (read, they may not
+/// be clocks: of another build of the game).
+static PLAYED: AtomicU64 = AtomicU64::new(0);
+static EVER_READ: AtomicBool = AtomicBool::new(false);
+/// The most one look adds to it (the looks are some 50 ms apart; one much
+/// later is not all played).
+const ONE_LOOK: Duration = Duration::from_secs(1);
 /// The Menu button is down for the game.
 static DOWN: AtomicBool = AtomicBool::new(false);
 /// 1: the game is on its way back to the player, its menu still there.
@@ -148,6 +159,15 @@ pub fn tick() -> bool {
     s.readable = words.is_some();
     if let Some(clocks) = words {
         s.clocks.seen(clocks, now);
+        if s.clocks.run(now) {
+            EVER_READ.store(true, Ordering::Release);
+        }
+    }
+    if let Some(at) = s.looked.replace(now)
+        && s.readable
+        && s.clocks.run(now)
+    {
+        PLAYED.fetch_add(played(now - at), Ordering::AcqRel);
     }
     let was = s.is;
     if was == Is::Idle && !open {
@@ -208,6 +228,20 @@ pub fn going() -> bool {
 pub fn running() -> bool {
     let s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     s.readable && s.clocks.run(Instant::now())
+}
+
+/// How long the game went on since the mod started, in ms (not paused, not
+/// in its menus, the mod's page shut or not); None until its clocks are
+/// seen going, and where they cannot be (the real time is gone by then).
+pub fn played_ms() -> Option<u64> {
+    EVER_READ
+        .load(Ordering::Acquire)
+        .then(|| PLAYED.load(Ordering::Acquire))
+}
+
+/// What a look `since` the last one adds to the time played.
+fn played(since: Duration) -> u64 {
+    since.min(ONE_LOOK).as_millis() as u64
 }
 
 /// The game draws its frames (its title screen's too): the first of its
@@ -334,5 +368,11 @@ mod tests {
         p.paused = false;
         p.go(2000, false);
         assert!(!p.paused && p.presses == 2 && p.is == Is::Idle);
+    }
+
+    #[test]
+    fn a_late_look_adds_little_to_the_time_played() {
+        assert_eq!(played(Duration::from_millis(50)), 50);
+        assert_eq!(played(Duration::from_secs(30)), 1000);
     }
 }

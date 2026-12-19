@@ -61,6 +61,7 @@ native_story_vehicle_c174e22c|s|120113|Repair shop card in the mine tunnel north
 door_nancy_garage|s|6156|Computer in the hut by the radio mast|Komputer w budce przy maszcie radiowym
 standout_nancys_crawler|s|6156|Computer in the hut by the radio mast|Komputer w budce przy maszcie radiowym
 door_b64bddf4d4646d19|s|789987|Two numbers on a target; hint on a clipboard in the gun shop|Dwie liczby na tarczy; podpowiedź na podkładce w sklepie z bronią
+native_safe_4b696e6465656572|s|2512|Sticky note under the desk lamp in the back office|Karteczka pod lampką na biurku w biurze na zapleczu
 native_activity_location_afb47cad|s|7700|Brian gives it to you by phone|Brian podaje go przez telefon
 native_activity_location_6edea84d|s|92665|Message on Vanessa's laptop (password MuffinsQueen15)|Wiadomość na laptopie Vanessy (hasło MuffinsQueen15)
 standout_vanessas_growler|s|92665|Message on Vanessa's laptop (password MuffinsQueen15)|Wiadomość na laptopie Vanessy (hasło MuffinsQueen15)
@@ -101,7 +102,7 @@ native_safe_bc54875da33de512|v||Note on the table in the ground-floor camera roo
 native_safe_beca8990e82941be|v||Green note above the calendar in the staff room|Zielona kartka nad kalendarzem w pokoju pracowników
 native_safe_448871add0d716e9|v||Note under the counter, in the left corner|Kartka pod ladą, w rogu po lewej
 native_safe_f7ac6de73f924ae4|v||Threaten the clerk to get the code|Zagroź kasjerowi, a poda kod
-native_safe_30dc219c89e774bf|v||Look for a note in the back room or threaten the staff|Szukaj kartki na zapleczu albo zagroź obsłudze
+native_safe_30dc219c89e774bf|d|3562|Most often 3562; if not, look for a note in the back room or threaten the staff|Najczęściej 3562; jeśli nie pasuje, szukaj kartki na zapleczu albo zagroź obsłudze
 native_safe_256adfcb2eb4267d|v||Green sticky note on the table in the garage|Zielona karteczka na stole w garażu
 native_safe_47316e0f2532c700|v||Look for a note in the back room or threaten the staff|Szukaj kartki na zapleczu albo zagroź obsłudze
 native_safe_b307ccad842f5eb1|v||Sticky note on the wooden desk in the back room|Karteczka na drewnianym biurku na zapleczu

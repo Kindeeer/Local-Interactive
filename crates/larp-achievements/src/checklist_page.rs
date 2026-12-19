@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::checklist::{self, Goal, Had, Reading};
 use super::{
-    BAR_GAP, Board, BoardData, Column, GAP, GEAR_FOCUS, Item, PAD, PLATINUM, Place, Press,
+    BAR_GAP, Board, BoardData, Column, Filter, GAP, GEAR_FOCUS, Item, PAD, PLATINUM, Place, Press,
     accent_of, arc, chevron, inner_place, layout, magnifier, map, map_page, paint, pal, press,
     progress_bar, scroll_bar, small_top, words,
 };
@@ -14,7 +14,7 @@ use super::{
 /// Where the columns' lists start on the page, under a card of each column's
 /// own, at 1080 rows.
 pub(crate) const TOP: f32 = 304.0;
-const CARD: std::ops::Range<f32> = 196.0..294.0;
+pub(crate) const CARD: std::ops::Range<f32> = 196.0..294.0;
 /// The boxes in a row for things without a name, and how far apart the rows
 /// are.
 pub(crate) const DOTS: u32 = 24;
@@ -33,6 +33,20 @@ pub(crate) fn spans(bw: f32) -> (Span, Span) {
 static STEP_SPOTS: Mutex<(Span, Span)> = Mutex::new(((0.0, 0.0), (0.0, 0.0)));
 /// The mouse is over the right column.
 static OVER_RIGHT: AtomicBool = AtomicBool::new(false);
+
+/// The left column and the right one, whichever of them is gone into.
+pub(crate) fn columns(d: &BoardData) -> (Column, Column) {
+    let chosen = Column {
+        items: d.items.clone(),
+        selected: d.selected,
+        scroll: d.scroll,
+    };
+    if d.deep {
+        (d.other.clone(), chosen)
+    } else {
+        (chosen, d.other.clone())
+    }
+}
 
 /// Paints both columns on the page.
 pub(crate) fn paint(c: &mut paint::Canvas, d: &BoardData, size: Span, k: f32) -> Option<()> {
@@ -102,7 +116,7 @@ pub(crate) fn paint_layers(c: &mut paint::Canvas, d: &BoardData, size: Span, k: 
 }
 
 /// A column's rows and its scroll bar; with `lit` the one chosen is ringed.
-fn list(
+pub(crate) fn list(
     c: &mut paint::Canvas,
     d: &BoardData,
     column: &Column,
@@ -169,7 +183,8 @@ fn summary(c: &mut paint::Canvas, d: &BoardData, (x0, x1): Span, k: f32) {
         pal().muted,
     );
     let big = paint::font(23.0 * k, 600);
-    let text = c.fitted(&checklist::of(lang, whole.things), big, room);
+    // (The ring is the game's 100%; the number is all there is to do.)
+    let text = c.fitted(&checklist::of(lang, whole.every), big, room);
     c.text(x, small_top(cy + 10.0 * k, big), &text, big, pal().white);
 }
 
@@ -179,6 +194,9 @@ const RED: paint::Rgb = [0xe0, 0x3c, 0x3c];
 const RED_WORD: paint::Rgb = [0xff, 0x7d, 0x78];
 /// A place robbed that the game does not have as completed (100%) yet.
 pub(crate) const ROBBED: paint::Rgb = [0xf2, 0xc2, 0x3c];
+/// The tag of a place that comes back once had (`again_pill`): a calm
+/// blue, neither the yellow of ticking by hand nor the accent.
+pub(crate) const AGAIN: paint::Rgb = [0x8f, 0xc3, 0xe0];
 
 /// A red "!" `size` across, from `x`, its middle at `cy`.
 fn alarm(c: &mut paint::Canvas, (x, cy): Span, size: f32) {
@@ -288,6 +306,364 @@ fn title(c: &mut paint::Canvas, d: &BoardData, goal: &Goal, (x0, x1): Span, k: f
         pal().muted,
     );
     progress_bar(c, (x, right), top + 77.0 * k, k, part, part_rgb);
+    // The milestones on the bar, and how far the next one is.
+    let of = if goal.done() {
+        goal.line_all()
+    } else {
+        goal.line_need()
+    };
+    // (None of a line of money: $10 and $25 on the way to $100,000 are no
+    // steps of it.)
+    if !goal.counts_things() {
+        return;
+    }
+    milestone_ticks(c, (x, right), top + 77.0 * k, 5.0 * k, k, (goal.have, of));
+    if let Some(m) = milestones(of).find(|&m| m > goal.have) {
+        let f = paint::font(12.5 * k, 600);
+        let t = checklist::word(lang, "@milestone")
+            .replacen("{}", &(m - goal.have).to_string(), 1)
+            .replacen("{}", &m.to_string(), 1);
+        c.text_right(right, small_top(top + 90.0 * k, f), &t, f, GOLD);
+    }
+}
+
+/// The milestones' colour.
+const GOLD: paint::Rgb = [0xe6, 0xcb, 0x72];
+/// Milestones of a line of so many and more.
+const MILESTONES_FROM: u32 = 20;
+
+/// The milestones on the way to `of`: 10, 25, 50, 100, 250 and so on, below
+/// it (none for a short line).
+pub(crate) fn milestones(of: u32) -> impl Iterator<Item = u32> {
+    const ALL: [u32; 10] = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+    ALL.into_iter()
+        .filter(move |&m| of >= MILESTONES_FROM && m < of)
+}
+
+/// Marks on a bar `t` thick at `y`, from `x0` to `x1`, for the milestones
+/// of `of`: golden those passed.
+fn milestone_ticks(
+    c: &mut paint::Canvas,
+    (x0, x1): Span,
+    y: f32,
+    t: f32,
+    k: f32,
+    (have, of): (u32, u32),
+) {
+    for m in milestones(of) {
+        let x = x0 + (x1 - x0) * m as f32 / of as f32;
+        let rgb = if have >= m { GOLD } else { pal().subtle };
+        let r = 1.5 * k;
+        c.rounded(x - r, y - 3.0 * k, x + r, y + t + 3.0 * k, r, rgb);
+    }
+}
+
+/// A ring of how far, `r` round at `(cx, cy)`, with `text` in it.
+fn ring(
+    c: &mut paint::Canvas,
+    (cx, cy): Span,
+    r: f32,
+    k: f32,
+    part: f32,
+    text: &str,
+    d: &BoardData,
+) {
+    let t = (r * 0.22).max(3.0 * k);
+    c.ring(cx, cy, r, t, pal().track);
+    arc(c, (cx, cy), r, t, part, accent_of(&d.config));
+    if !text.is_empty() {
+        let f = paint::font((r * 0.42).max(11.0 * k), 700);
+        let tw = c.width(text, f);
+        c.text(cx - tw / 2.0, small_top(cy, f), text, f, pal().white);
+    }
+}
+
+/// A line near its end: a ring of how far, its name, how many it still
+/// needs and how far its nearest place is; for the first (and the one
+/// chosen) the button that guides there.
+fn aim_row(c: &mut paint::Canvas, aim: &checklist::Aim, at: &Row, d: &BoardData) {
+    let (y, w, k) = (at.y, at.w, at.k);
+    let lang = d.config.lang;
+    let accent = accent_of(&d.config);
+    card(c, at, 0.0, pal().card, accent);
+    let right = w - 14.0 * k;
+    let g = &aim.goal;
+    let of = if g.done() {
+        g.line_all()
+    } else {
+        g.line_need()
+    };
+    let part = g.have as f32 / of.max(1) as f32;
+    let left = checklist::word(lang, "@aim_left").replacen("{}", &aim.left.to_string(), 1);
+    let sub = match aim.far {
+        Some(m) => format!("{left} · {}", super::guide::far_text(lang, m)),
+        None => left,
+    };
+    // Where its place is, as its words say.
+    let sub = match map::spot(aim.place) {
+        Some(s) => format!("{sub} · {}", s.word(lang)),
+        None => sub,
+    };
+    let guiding = super::guide::to() == Some(aim.place);
+    let key = if guiding {
+        "@aim_stop"
+    } else if aim.far.is_none() {
+        "@aim_none"
+    } else {
+        "@aim_go"
+    };
+    let f = paint::font(14.0 * k, 700);
+    let word = checklist::word(lang, key);
+    // Chosen, the button that presses it shows beside it (where it does
+    // something: not while where the player is is unknown).
+    let glyph_w = if at.chosen && (guiding || aim.far.is_some()) {
+        confirm_width(c, d.device, &d.config, k) + 8.0 * k
+    } else {
+        0.0
+    };
+    // (A small one's button: its words, up to a half of the row.)
+    let small_bw = (c.width(word, f) + 24.0 * k).min(w * 0.55);
+    if aim.first {
+        let r = 26.0 * k;
+        let (cx, cy) = (14.0 * k + r, y + 40.0 * k);
+        ring(c, (cx, cy), r, k, part, &format!("{}/{}", g.have, of), d);
+        let x = cx + r + 14.0 * k;
+        let name_f = paint::font(19.0 * k, 700);
+        let name = c.fitted(checklist::word(lang, g.line.key), name_f, right - x);
+        c.text(
+            x,
+            small_top(cy - 11.0 * k, name_f),
+            &name,
+            name_f,
+            pal().white,
+        );
+        let sub_f = paint::font(14.0 * k, 600);
+        let sub = c.fitted(&sub, sub_f, right - x);
+        c.text(x, small_top(cy + 12.0 * k, sub_f), &sub, sub_f, accent);
+    } else {
+        let r = 15.0 * k;
+        let (cx, cy) = (14.0 * k + r, at.cy());
+        ring(c, (cx, cy), r, k, part, "", d);
+        let x = cx + r + 12.0 * k;
+        let room = if at.chosen || guiding {
+            right - x - small_bw - 10.0 * k - glyph_w
+        } else {
+            right - x
+        };
+        let name_f = paint::font(15.5 * k, 600);
+        let name = c.fitted(checklist::word(lang, g.line.key), name_f, room);
+        c.text(
+            x,
+            small_top(cy - 9.0 * k, name_f),
+            &name,
+            name_f,
+            pal().white,
+        );
+        let sub_f = paint::font(13.0 * k, 400);
+        let sub = c.fitted(&sub, sub_f, room);
+        c.text(x, small_top(cy + 10.0 * k, sub_f), &sub, sub_f, pal().muted);
+    }
+    // The button: always on the first, on another while it is chosen.
+    if aim.first || at.chosen || guiding {
+        let (bg, fg) = if guiding || aim.far.is_none() {
+            (pal().track, pal().white)
+        } else {
+            (accent, [0x10, 0x10, 0x12])
+        };
+        let bw = if aim.first {
+            (c.width(word, f) + 24.0 * k).min(right - 14.0 * k - glyph_w)
+        } else {
+            small_bw
+        };
+        let (bx, by, bh) = if aim.first {
+            (14.0 * k, y + 74.0 * k, 28.0 * k)
+        } else {
+            (right - bw, at.cy() - 13.0 * k, 26.0 * k)
+        };
+        let text = c.fitted(word, f, bw - 24.0 * k);
+        c.rounded(bx, by, bx + bw, by + bh, bh / 2.0, bg);
+        c.text(bx + 12.0 * k, small_top(by + bh / 2.0, f), &text, f, fg);
+        if glyph_w > 0.0 {
+            // After the first's button, before a small one's.
+            let end = if aim.first {
+                bx + bw + glyph_w
+            } else {
+                bx - 8.0 * k
+            };
+            confirm_glyph(c, d, end, by + bh / 2.0, k);
+        }
+    }
+}
+
+/// A place nearby not done yet: its sign as on the map, its name, how far
+/// (and how far up or down) and what it is; chosen, the button that guides
+/// to it.
+fn near_row(c: &mut paint::Canvas, near: &super::corner::Near, at: &Row, d: &BoardData) {
+    let (w, k, cy) = (at.w, at.k, at.cy());
+    let lang = d.config.lang;
+    let accent = accent_of(&d.config);
+    let data = map::data();
+    let p = &data.places[near.place];
+    card(c, at, 0.0, pal().card, accent);
+    let right = w - 14.0 * k;
+    let style = map_page::Style::of(near.place);
+    let timer = map::cooldown::status(near.place);
+    let grey = timer.is_some_and(|t| t.grey);
+    map_page::sign(c, (14.0 * k + 15.0 * k, cy), 15.0 * k, p.icon, style, grey);
+    // (Above or under: a thin arrow up or down at its mark's right.)
+    if let Some(rise) = near.rise {
+        let at = (14.0 * k + 30.0 * k + 5.0 * k, cy);
+        super::guide::up_or_down(c, at, 18.0 * k, rise > 0, accent);
+    }
+    let x = 14.0 * k + 30.0 * k + 12.0 * k;
+    let guiding = super::guide::to() == Some(near.place);
+    let mut end = right;
+    if at.chosen || guiding {
+        let key = match (guiding, at.chosen) {
+            (true, true) => "@near_stop",
+            (true, false) => "@near_on",
+            _ => "@near_go",
+        };
+        let word = checklist::word(lang, key);
+        let f = paint::font(14.0 * k, 700);
+        let glyph_w = if at.chosen {
+            confirm_width(c, d.device, &d.config, k) + 8.0 * k
+        } else {
+            0.0
+        };
+        let bw = (c.width(word, f) + 24.0 * k).min(w * 0.5);
+        let (bx, by, bh) = (right - bw, cy - 13.0 * k, 26.0 * k);
+        let (bg, fg) = if guiding {
+            (pal().track, pal().white)
+        } else {
+            (accent, [0x10, 0x10, 0x12])
+        };
+        let text = c.fitted(word, f, bw - 24.0 * k);
+        c.rounded(bx, by, bx + bw, by + bh, bh / 2.0, bg);
+        c.text(bx + 12.0 * k, small_top(cy, f), &text, f, fg);
+        if glyph_w > 0.0 {
+            confirm_glyph(c, d, bx - 8.0 * k, cy, k);
+        }
+        end = bx - glyph_w - 10.0 * k;
+    } else if !map::photos_of(near.place).is_empty() {
+        end = map_page::camera(c, (end, cy), k, pal().card);
+    }
+    let name_f = paint::font(15.5 * k, 600);
+    let name = c.fitted(&map::place_name(lang, near.place), name_f, end - x);
+    c.text(
+        x,
+        small_top(cy - 9.0 * k, name_f),
+        &name,
+        name_f,
+        pal().white,
+    );
+    // How far (up or down, and where it is, in the accent), then what it
+    // is; where it is before how far up, where both do not fit.
+    let sub_f = paint::font(13.0 * k, 400);
+    let far = super::guide::far_text(lang, near.far);
+    // Its timer runs: when it is there again, first.
+    let far = match timer.map(|t| map::cooldown::told(lang, &t)) {
+        Some(told) if !told.is_empty() => format!("{} · {far}", told[0]),
+        _ => far,
+    };
+    let far_w = c.width(&far, sub_f);
+    let up = (near.rise).map(|r| format!(" · {}", super::guide::rise_text(lang, r)));
+    let at = map::spot(near.place).map(|s| format!(" · {}", s.word(lang)));
+    let up_w = up.as_ref().map_or(0.0, |t| c.width(t, sub_f));
+    let at_w = at.as_ref().map_or(0.0, |t| c.width(t, sub_f));
+    // Its tags first, always (ticked by hand, comes back), as on the map's
+    // card: what follows is cut to what they leave.
+    let x = tag_pills(c, lang, near.place, (x, cy + 10.0 * k), k, HAND_ROW);
+    let up = up.filter(|_| at.is_none() || far_w + up_w + at_w <= end - x);
+    let far = cut(c, &far, sub_f, end - x);
+    c.text(x, small_top(cy + 10.0 * k, sub_f), &far, sub_f, pal().muted);
+    let mut x = x + c.width(&far, sub_f);
+    for t in [up, at].into_iter().flatten() {
+        let t = cut(c, &t, sub_f, end - x);
+        c.text(x, small_top(cy + 10.0 * k, sub_f), &t, sub_f, accent);
+        x += c.width(&t, sub_f);
+    }
+    // What it is, unless its name already says it (its kind, or one of it:
+    // as the corner's card, `corner::kind_tag`).
+    let kind = map::layer_name(lang, &data.layers[p.layer]);
+    let named = map::place_name(lang, near.place);
+    let what = format!(" · {kind}");
+    if x < end && super::corner::kind_tag(lang, near.place, &named).is_some() {
+        let what = cut(c, &what, sub_f, end - x);
+        c.text(
+            x,
+            small_top(cy + 10.0 * k, sub_f),
+            &what,
+            sub_f,
+            pal().subtle,
+        );
+    }
+}
+
+/// How wide [`confirm_glyph`] draws.
+fn confirm_width(
+    c: &mut paint::Canvas,
+    device: super::Device,
+    config: &super::Config,
+    k: f32,
+) -> f32 {
+    let confirm = super::glyphs(device, config).confirm;
+    confirm.first().map_or(0.0, |g| {
+        super::prompt_width(c, std::slice::from_ref(g), "", k) - 8.0 * k
+    })
+}
+
+/// The pad's (or keys') button that chooses, ending at `right`; its width.
+fn confirm_glyph(c: &mut paint::Canvas, d: &BoardData, right: f32, cy: f32, k: f32) -> f32 {
+    let confirm = super::glyphs(d.device, &d.config).confirm;
+    let Some(g) = confirm.first() else {
+        return 0.0;
+    };
+    let w = super::prompt_width(c, std::slice::from_ref(g), "", k) - 8.0 * k;
+    super::glyph(c, g, right - w, cy, k);
+    w
+}
+
+/// The checklist's view: two halves, simple and full, the one on lit.
+fn view_row(c: &mut paint::Canvas, simple: bool, at: &Row, d: &BoardData) {
+    let (y, w, k, cy) = (at.y, at.w, at.k, at.cy());
+    let lang = d.config.lang;
+    let accent = accent_of(&d.config);
+    if at.chosen {
+        card(c, at, 0.0, pal().page, accent);
+    }
+    let f = paint::font(14.0 * k, 600);
+    let right = w - 10.0 * k;
+    let title = checklist::word(lang, "@view").to_uppercase();
+    c.text(10.0 * k, small_top(cy, f), &title, f, pal().muted);
+    let half = 96.0 * k;
+    let (h0, h1) = (y + 8.0 * k, y + at.ch - 8.0 * k);
+    let x0 = right - 2.0 * half;
+    // Chosen: the button that switches it, beside it.
+    if at.chosen {
+        confirm_glyph(c, d, x0 - 10.0 * k, cy, k);
+    }
+    c.rounded(x0, h0, right, h1, (h1 - h0) / 2.0, pal().card);
+    for (i, (key, on)) in [("@view_simple", simple), ("@view_full", !simple)]
+        .into_iter()
+        .enumerate()
+    {
+        let x = x0 + i as f32 * half;
+        if on {
+            c.rounded(
+                x + 2.0 * k,
+                h0 + 2.0 * k,
+                x + half - 2.0 * k,
+                h1 - 2.0 * k,
+                (h1 - h0) / 2.0,
+                accent,
+            );
+        }
+        let word = c.fitted(checklist::word(lang, key), f, half - 12.0 * k);
+        let tw = c.width(&word, f);
+        let rgb = if on { [0x10, 0x10, 0x12] } else { pal().white };
+        c.text(x + (half - tw) / 2.0, small_top(cy, f), &word, f, rgb);
+    }
 }
 
 /// Where a row is painted.
@@ -392,6 +768,112 @@ pub(crate) fn pill(
     x
 }
 
+/// The words for ticking by hand as a tag: without their brackets, the
+/// first letter big ("(zaznacz samemu)" is "Zaznacz samemu").
+pub(crate) fn hand_tag(word: &str) -> String {
+    let bare = word.trim_matches(|c: char| {
+        matches!(c, '(' | ')' | '\u{ff08}' | '\u{ff09}') || c.is_whitespace()
+    });
+    let mut chars = bare.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Its letters' size on a card at 1080 rows (as [`pill`]'s), and in a row.
+pub(crate) const HAND_CARD: f32 = 13.0;
+pub(crate) const HAND_ROW: f32 = 11.5;
+
+/// How wide the pill of ticking by hand (`tags_of`) is, its letters `size`
+/// high at 1080 rows.
+#[cfg(test)]
+pub(crate) fn hand_width(c: &mut paint::Canvas, lang: super::Lang, k: f32, size: f32) -> f32 {
+    let tag = hand_tag(checklist::word(lang, "@by_hand"));
+    tag_width(c, &tag, k, size)
+}
+
+/// How wide a tag's pill (`tag_pill`) of `text` is.
+fn tag_width(c: &mut paint::Canvas, text: &str, k: f32, size: f32) -> f32 {
+    let f = paint::font(size * k, 600);
+    c.width(text, f) + 16.0 * k * size / HAND_CARD
+}
+
+/// A tag's pill of `text` on `back` from `left`, its middle at `cy`, its
+/// letters `size` high at 1080 rows; where it ends.
+fn tag_pill(
+    c: &mut paint::Canvas,
+    (text, back): (&str, paint::Rgb),
+    (left, cy): Span,
+    k: f32,
+    size: f32,
+) -> f32 {
+    let f = paint::font(size * k, 600);
+    let s = k * size / HAND_CARD;
+    let right = left + tag_width(c, text, k, size);
+    let (r, dark) = (11.0 * s, [0x10, 0x10, 0x12]);
+    c.rounded(left, cy - r, right, cy + r, r, back);
+    c.text(left + 8.0 * s, small_top(cy, f), text, f, dark);
+    right
+}
+
+/// A place's tags, as every view of it shows them, first: ticked by hand
+/// ("Zaznacz samemu", yellow), and comes back once had ("Odnawia się",
+/// `AGAIN`).
+pub(crate) fn tags_of(lang: super::Lang, place: usize) -> Vec<(String, paint::Rgb)> {
+    let mut tags = Vec::new();
+    if map::by_hand(place) {
+        tags.push((hand_tag(checklist::word(lang, "@by_hand")), ROBBED));
+    }
+    if map::cooldown::repeats(place) {
+        tags.push((checklist::word(lang, "@again_tag").to_owned(), AGAIN));
+    }
+    tags
+}
+
+/// How wide `place`'s tags (`tag_pills`) are, with the gap after each.
+pub(crate) fn tags_width(
+    c: &mut paint::Canvas,
+    lang: super::Lang,
+    place: usize,
+    k: f32,
+    size: f32,
+) -> f32 {
+    (tags_of(lang, place).iter())
+        .map(|(t, _)| tag_width(c, t, k, size) + 8.0 * k)
+        .sum()
+}
+
+/// `place`'s tags (`tags_of`) from `left`, their middle at `cy`, always
+/// (what follows them is cut to what they leave); where what follows
+/// starts.
+pub(crate) fn tag_pills(
+    c: &mut paint::Canvas,
+    lang: super::Lang,
+    place: usize,
+    (left, cy): Span,
+    k: f32,
+    size: f32,
+) -> f32 {
+    let mut x = left;
+    for (text, back) in tags_of(lang, place) {
+        x = tag_pill(c, (&text, back), (x, cy), k, size) + 8.0 * k;
+    }
+    x
+}
+
+/// `text` cut to `room` (with "…"), or nothing where not even "…" fits:
+/// what follows the tags (`tag_pills`), which always show.
+pub(crate) fn cut(c: &mut paint::Canvas, text: &str, f: paint::Font, room: f32) -> String {
+    if c.width(text, f) <= room {
+        text.to_owned()
+    } else if c.width("…", f) > room {
+        String::new()
+    } else {
+        c.fitted(text, f, room)
+    }
+}
+
 /// `text` with other letters, as long: what is blurred can not be read
 /// however one looks at it.
 fn scrambled(text: &str) -> String {
@@ -451,6 +933,36 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             let about = c.fitted(about, f, right - x);
             c.text(x, small_top(cy + 11.0 * k, f), &about, f, pal().muted);
         }
+        Item::AimHead(open) | Item::NearHead(open) => {
+            if at.chosen {
+                card(c, at, 0.0, pal().page, accent);
+            }
+            let f = paint::font(14.0 * k, 600);
+            chevron(c, (18.0 * k, cy), 6.0 * k, *open, accent);
+            let w = words(lang);
+            let word = if *open { w.collapse } else { w.expand };
+            c.text_right(right, small_top(cy, f), word, f, pal().muted);
+            let mut room = right - c.width(word, f) - 16.0 * k - 34.0 * k;
+            if at.chosen {
+                let end = right - c.width(word, f) - 8.0 * k;
+                room -= confirm_glyph(c, d, end, cy, k) + 8.0 * k;
+            }
+            let key = if matches!(item, Item::NearHead(_)) {
+                "@near_title"
+            } else {
+                "@aim_title"
+            };
+            let title = checklist::word(lang, key).to_uppercase();
+            let title = c.fitted(&title, f, room);
+            c.text(34.0 * k, small_top(cy, f), &title, f, accent);
+        }
+        Item::Near(near) => near_row(c, near, at, d),
+        Item::NearNone(range) => {
+            let f = paint::font(13.5 * k, 400);
+            let text = checklist::word(lang, "@near_none").replacen("{}", &range.to_string(), 1);
+            let text = c.fitted(&text, f, right - 34.0 * k);
+            c.text(34.0 * k, small_top(cy, f), &text, f, pal().subtle);
+        }
         Item::Unfold(more) => {
             if at.chosen {
                 card(c, at, 0.0, pal().page, accent);
@@ -486,6 +998,8 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             c.text(x, small_top(up, name_f), &name, name_f, pal().white);
             progress_bar(c, (x, right), cy + 14.0 * k, k, *far, accent);
         }
+        Item::Aim(aim) => aim_row(c, aim, at, d),
+        Item::View(simple) => view_row(c, *simple, at, d),
         Item::Goal(goal) => {
             let x = 14.0 * k;
             // The one whose steps show stays lit while they are gone into.
@@ -523,7 +1037,29 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             } else {
                 pal().name_locked
             };
-            c.text(x, small_top(cy, f), &name, f, rgb);
+            // In the simple view a thin bar under each, with its milestones.
+            let simple = d.config.simple;
+            let ny = if simple { cy - 5.0 * k } else { cy };
+            c.text(x, small_top(ny, f), &name, f, rgb);
+            if simple {
+                let of = if goal.done() {
+                    goal.line_all()
+                } else {
+                    goal.line_need()
+                };
+                let by = cy + 11.0 * k;
+                let t = 3.0 * k;
+                let part = goal.have as f32 / of.max(1) as f32;
+                let bar = if goal.done() { PLATINUM } else { accent };
+                c.rounded(x, by, end, by + t, t / 2.0, pal().track);
+                if part > 0.0 {
+                    let fill = ((end - x) * part.min(1.0)).max(t);
+                    c.rounded(x, by, x + fill, by + t, t / 2.0, bar);
+                }
+                if goal.counts_things() {
+                    milestone_ticks(c, (x, end), by, t, k, (goal.have, of));
+                }
+            }
         }
         Item::Count(goal) => {
             card(c, at, 0.0, pal().card, accent);
@@ -550,6 +1086,13 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             };
             let top = small_top(cy, arrow_f) - 2.0 * k;
             let r = w - 18.0 * k;
+            // Where the game is read, the number only shows what there is.
+            if !checklist::numbers_by_hand() {
+                c.text_right(r, small_top(cy, f), &count, f, pal().white);
+                *STEP_SPOTS.lock().unwrap_or_else(PoisonError::into_inner) =
+                    ((0.0, 0.0), (0.0, 0.0));
+                return;
+            }
             c.text_right(r, top, "›", arrow_f, lit(Press::Right));
             let number = r - arrow - gap;
             c.text_right(number, small_top(cy, f), &count, f, pal().white);
@@ -568,6 +1111,7 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             }
         }
         Item::Map(of) => map_page::row(c, of, at, d),
+        Item::StatGroup(_) | Item::Stat(_) => super::stats_page::row(c, item, at, d),
         Item::Dots { have, need, all } => {
             // As many as it is of, so many to a row.
             let step = w / DOTS as f32;
@@ -652,7 +1196,14 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
                 let front = paint::mix(tint, pal().white, 0.45);
                 r = pill(c, r, cy, k, who, (back, front)) - 8.0 * k;
             }
-            let note = if s.had == Had::Tried {
+            // Its place's timer runs: when it is there again, before all.
+            let timer = (map::place_of_step(&s.place_key()))
+                .and_then(map::cooldown::status)
+                .map(|t| map::cooldown::told(lang, &t))
+                .and_then(|t| t.into_iter().next());
+            let note = if timer.is_some() {
+                Some("")
+            } else if s.had == Had::Tried {
                 Some(checklist::tried(s.step.line, true))
             } else if alarmed {
                 Some("@missable")
@@ -664,17 +1215,21 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             if let Some(note) = note.filter(|_| !s.veiled) {
                 // It gives way to the name.
                 let f = paint::font(14.0 * k, 400);
-                let t = checklist::word(lang, note);
+                let t = timer
+                    .as_deref()
+                    .unwrap_or_else(|| checklist::word(lang, note));
                 let tw = c.width(t, f);
                 // (The mark alone says it too, where the name is long.)
                 let wide = c.width(s.step.name(lang), paint::font(17.0 * k, 600));
-                let least = if alarmed || s.had == Had::Tried {
+                let least = if alarmed || s.had == Had::Tried || timer.is_some() {
                     wide
                 } else {
                     180.0 * k
                 };
                 if r - tw - x > least + 12.0 * k {
-                    let rgb = if s.had == Had::Tried {
+                    let rgb = if timer.is_some() {
+                        accent
+                    } else if s.had == Had::Tried {
                         ROBBED
                     } else if alarmed {
                         RED_WORD
@@ -717,7 +1272,9 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
 pub(crate) fn pointer(b: &mut Board, x: f32, y: f32, click: bool) -> bool {
     let l = b.layout();
     let (left, right) = spans(l.bw);
-    if map::has(b.line) && (b.deep || x >= right.0) {
+    // (The statistics have no map, whatever line the checklist was last on.)
+    let map = b.filter == Filter::Checklist && map::has(b.line);
+    if map && (b.deep || x >= right.0) {
         return beside_map(b, &l, (x, y), click);
     }
     let on_right = x >= right.0;
@@ -762,13 +1319,16 @@ pub(crate) fn pointer(b: &mut Board, x: f32, y: f32, click: bool) -> bool {
         b.choose();
         return true;
     }
-    // A line is shown, and gone into only by the right column itself (or,
-    // where a map is there, by another click).
-    if matches!(b.items[i], Item::Goal(_)) {
+    // A line (or a group of the statistics) is shown, and gone into only by
+    // the right column itself (or, where a map is there, by another click).
+    if matches!(b.items[i], Item::Goal(_) | Item::StatGroup(_)) {
         b.settle(false);
-        if !moved && map::has(b.line) {
+        if !moved && map {
             b.go_in();
         }
+    } else if moved && matches!(b.items[i], Item::Near(_)) {
+        // (A place nearby shows on the map first; another click guides.)
+        b.settle(false);
     } else {
         b.choose();
     }
@@ -830,6 +1390,71 @@ pub(crate) fn wheel(b: &mut Board, by: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first line near its end, chosen: its button's words are whole
+    /// with the button that presses it beside them, in every language, for
+    /// the pads and the keys.
+    #[test]
+    fn the_aim_button_fits_beside_its_glyph() {
+        let mut c = paint::Canvas::new(1, 1).unwrap();
+        let (left, _) = spans(1440.0);
+        let right = left.1 - left.0 - 14.0;
+        let f = paint::font(14.0, 700);
+        for lang in super::super::Lang::ALL {
+            let config = super::super::Config {
+                lang,
+                ..Default::default()
+            };
+            for device in [
+                super::super::Device::Xbox,
+                super::super::Device::PlayStation,
+                super::super::Device::Keys,
+            ] {
+                let glyph_w = confirm_width(&mut c, device, &config, 1.0) + 8.0;
+                assert!(glyph_w > 8.0, "{lang:?} {device:?}");
+                let word = checklist::word(lang, "@aim_go");
+                let bw = c.width(word, f) + 24.0;
+                assert!(bw <= right - 14.0 - glyph_w, "{lang:?} {device:?}: {word}");
+            }
+        }
+    }
+
+    /// A place nearby, chosen: its button's words are whole with the button
+    /// that presses it beside them and room left for its name, and the line
+    /// when nothing is near is whole, in every language.
+    #[test]
+    fn the_nearby_rows_fit() {
+        let mut c = paint::Canvas::new(1, 1).unwrap();
+        let (left, _) = spans(1440.0);
+        let w = left.1 - left.0;
+        let right = w - 14.0;
+        let f = paint::font(14.0, 700);
+        let none_f = paint::font(13.5, 400);
+        for lang in super::super::Lang::ALL {
+            let config = super::super::Config {
+                lang,
+                ..Default::default()
+            };
+            for device in [
+                super::super::Device::Xbox,
+                super::super::Device::PlayStation,
+                super::super::Device::Keys,
+            ] {
+                let glyph_w = confirm_width(&mut c, device, &config, 1.0) + 8.0;
+                for key in ["@near_go", "@near_on", "@near_stop"] {
+                    let word = checklist::word(lang, key);
+                    let bw = c.width(word, f) + 24.0;
+                    assert!(bw <= w * 0.5, "{lang:?}: {word}");
+                    let name_room = right - bw - glyph_w - 10.0 - 56.0;
+                    assert!(name_room >= 80.0, "{lang:?} {device:?}: {word}");
+                }
+            }
+            let none = checklist::word(lang, "@near_none");
+            assert_eq!(none.matches("{}").count(), 1, "{lang:?}");
+            let none = none.replacen("{}", "1000", 1);
+            assert!(c.width(&none, none_f) <= right - 34.0, "{lang:?}: {none}");
+        }
+    }
 
     #[test]
     fn a_scrambled_name_tells_nothing() {

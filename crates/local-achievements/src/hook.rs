@@ -4,11 +4,12 @@
 //!
 //! Before each achievements progress update the title asks for that
 //! request's token, handing over its method, URL and body: the body carries
-//! the progress. Ours reads it (`larp_achievements::noted_update`) and then
-//! calls the stub as it was, so the title, and whatever runtime the
-//! emulator gives it, see no difference. It is the title's code, not the
-//! emulator's, so this works on any build that runs the title (VODKA,
-//! LarpCity's NVIDIA, AMD and Arc builds...).
+//! the progress. Ours copies it, for a thread of its own to read
+//! (`larp_achievements::noted_update`), and then calls the stub as it was,
+//! so the title, and whatever runtime the emulator gives it, see no
+//! difference. It is the title's code, not the emulator's, so this works
+//! on any build that runs the title (VODKA, LarpCity's NVIDIA, AMD and Arc
+//! builds...).
 //!
 //! The stub is found by its bytes, not its address: they are the GDK's,
 //! and stay the same while the title is built with the same GDK. Its first
@@ -186,6 +187,36 @@ type Token = unsafe extern "system" fn(
 /// The stub as it was (the displaced instructions, then a jump back).
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
+/// Hands an update's body to the thread that reads them, one after another
+/// (started with the first): the game's own thread only copies it. What is
+/// read of it is written to files, and may wait for the page.
+fn hand_on(body: Vec<u8>) {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{Sender, channel};
+    static TO: OnceLock<Option<Sender<Vec<u8>>>> = OnceLock::new();
+    let to = TO.get_or_init(|| {
+        let (to, from) = channel::<Vec<u8>>();
+        let reads = move || {
+            while let Ok(body) = from.recv() {
+                let read = std::panic::catch_unwind(|| larp_achievements::noted_update(&body));
+                if read.is_err() {
+                    tracing::warn!("an achievements update stopped on an error");
+                }
+            }
+        };
+        let started = std::thread::Builder::new()
+            .name("local-achievements-updates".into())
+            .spawn(reads);
+        started
+            .map_err(|e| tracing::warn!("the updates' thread did not start: {e}"))
+            .ok()
+            .map(|_| to)
+    });
+    if let Some(to) = to {
+        let _ = to.send(body);
+    }
+}
+
 fn text(p: *const c_char) -> String {
     if p.is_null() {
         return String::new();
@@ -220,7 +251,7 @@ unsafe extern "system" fn token(
             // SAFETY: the title hands a body of `body_size` bytes, valid for
             // the call; it is only read, and only here.
             let body = unsafe { std::slice::from_raw_parts(body.cast::<u8>(), body_size) };
-            larp_achievements::noted_update(body);
+            hand_on(body.to_vec());
         } else if larp_achievements::is_endpoint(&url) {
             tracing::info!(method, body_size, "achievements request not read");
         }

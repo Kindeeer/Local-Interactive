@@ -345,6 +345,8 @@ impl Table {
         let mut add = |row: usize| {
             let all = Self::row(mem, row)?;
             out.all += all.len();
+            #[cfg(feature = "pilot")]
+            dump_row(mem, row, &all);
             for (one, at) in all.into_iter().filter(|(one, _)| names.contains(&one.0)) {
                 out.rows.extend(Self::value(mem, one, at).map(|n| (one, n)));
             }
@@ -379,6 +381,9 @@ impl Table {
             if whose == THE_SAVE && value != 0 && wanted.any.contains(&name) {
                 got.any.insert((name, of));
             }
+            if wanted.stats.contains(&name) {
+                got.stats.insert((name, of, whose), value);
+            }
             if value != 0 && wanted.marks.contains(&(name, whose)) {
                 got.marks.insert((name, whose));
             }
@@ -387,6 +392,41 @@ impl Table {
         got.rows = wanted.rows.iter().filter(done).copied().collect();
         got
     }
+}
+
+/// Every row of the tables read, with its kind and value: only in a build
+/// for tests.
+#[cfg(feature = "pilot")]
+static DUMPED: Mutex<Vec<(Single, u8, u32)>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "pilot")]
+fn dump_row(mem: &Memory, row: usize, all: &[(Single, usize)]) {
+    let Some(kinds) = mem.bytes(row, Table::PLACES) else {
+        return;
+    };
+    let kinds = kinds.iter().filter(|k| **k != Table::EMPTY);
+    let mut d = DUMPED.lock().unwrap_or_else(PoisonError::into_inner);
+    for (&(one, at), &kind) in all.iter().zip(kinds) {
+        let raw = mem
+            .bytes(at, Table::VALUE + 8)
+            .map_or(0, |m| word(&m, Table::VALUE) ^ (at + Table::VALUE) as u32);
+        d.push((one, kind, raw));
+    }
+}
+
+/// The rows dumped, in a file beside the log, then forgotten.
+#[cfg(feature = "pilot")]
+fn write_dump(folder: &Path) {
+    use std::fmt::Write;
+    let rows = std::mem::take(&mut *DUMPED.lock().unwrap_or_else(PoisonError::into_inner));
+    if rows.is_empty() {
+        return;
+    }
+    let mut out = String::from("kind\tname\tof\twhose\tvalue\n");
+    for ((a, b, c), k, v) in rows {
+        let _ = writeln!(out, "{k}\t{a:08x}\t{b:08x}\t{c:08x}\t{v:08x}");
+    }
+    let _ = std::fs::write(folder.join("test-all-statistics.tsv"), out);
 }
 
 /// The statistics: of the tables that have a place at one of `hits` the one
@@ -447,6 +487,7 @@ fn names(wanted: &Wanted) -> HashSet<u32> {
         .chain(wanted.marks.iter().map(|m| m.0))
         .chain(wanted.any.iter().copied())
         .chain(wanted.rows.iter().map(|r| r.0.0))
+        .chain(wanted.stats.iter().copied())
         .chain([PROGRESS])
         .collect()
 }
@@ -490,15 +531,30 @@ fn of_the_tables(c: &Counts, completed: bool) -> Counts {
     }
 }
 
-/// The game tells less than it did: another save, one from before.
+/// The game tells less than it did: another save, one from before. One
+/// counter a single lower and nothing else is not one: the game takes one back
+/// now and then as it plays on (seen just after its own save).
 fn fewer(had: &Counts, now: &Counts) -> bool {
-    let share = |(of, n): (&u32, &f32)| now.shares.get(of).is_some_and(|s| s + 0.01 < *n);
-    let counter = |(of, n): (&(u32, u32), &u32)| now.counters.get(of).is_some_and(|c| c < n);
+    let shares: Vec<u32> = (had.shares.iter())
+        .filter(|(of, n)| now.shares.get(of).is_some_and(|s| s + 0.01 < **n))
+        .map(|(of, _)| *of)
+        .collect();
+    let counters: Vec<((u32, u32), u32)> = (had.counters.iter())
+        .filter_map(|(of, n)| Some((*of, n - now.counters.get(of).filter(|c| *c < n)?)))
+        .collect();
     let done = match (&had.completed, &now.completed) {
         (Some(had), Some(now)) => !had.is_subset(now),
         _ => false,
     };
-    had.shares.iter().any(share) || had.counters.iter().any(counter) || done
+    let one_back = shares.is_empty() && !done && matches!(counters[..], [(_, 1)]);
+    if one_back || shares.is_empty() && counters.is_empty() && !done {
+        if one_back {
+            tracing::info!(counter = ?counters[0].0, "checklist: one counter a single lower: not another save");
+        }
+        return false;
+    }
+    tracing::info!(?shares, ?counters, done, "checklist: lower than it was");
+    true
 }
 
 /// The game's table of what can be done, among it the places to rob: laid out
@@ -1405,7 +1461,7 @@ fn nowhere() -> bool {
 
 /// The game's own heaps: private memory it reads and writes, what is next to
 /// each other as one.
-fn regions() -> Vec<(usize, usize)> {
+pub(crate) fn regions() -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut at = 0x1_0000usize;
     loop {
@@ -1445,7 +1501,7 @@ fn memory() -> Memory<'static> {
 
 /// Copies the memory at `base` into `to`: through the system, so that a
 /// region the game frees meanwhile is a failure and not a crash.
-fn copy(base: usize, to: &mut [u8]) -> bool {
+pub(crate) fn copy(base: usize, to: &mut [u8]) -> bool {
     let mut got = 0usize;
     // SAFETY: this process's memory, into a buffer of its stated length.
     let ok = unsafe {
@@ -1541,6 +1597,45 @@ struct Got {
     glanced: Option<Counts>,
     /// What the tables said and the kinds met as it was loaded.
     loaded: Option<(Counts, HashSet<u32>)>,
+    /// A look found less than before: another save, which the list is to be
+    /// told of before what was read of it.
+    gone: bool,
+    /// A glance found only the statistics that always move (time played,
+    /// distances) moved: taken in, with no look for it.
+    stats_moved: bool,
+}
+
+/// The same, but for the statistics, which move all the time as the game is
+/// played (time, distances): what is news of a look or a glance.
+fn same_but_stats(a: &Counts, b: &Counts) -> bool {
+    // (Each of them named: one added later is compared or left out here.)
+    let Counts {
+        shares,
+        counters,
+        marks,
+        any,
+        missions,
+        found,
+        met,
+        rows,
+        challenges,
+        races,
+        completed,
+        vaults,
+        stats: _,
+    } = a;
+    *shares == b.shares
+        && *counters == b.counters
+        && *marks == b.marks
+        && *any == b.any
+        && *missions == b.missions
+        && *found == b.found
+        && *met == b.met
+        && *rows == b.rows
+        && *challenges == b.challenges
+        && *races == b.races
+        && *completed == b.completed
+        && *vaults == b.vaults
 }
 
 /// Where the challenges were, and how the looks for them went; kept from one
@@ -1659,6 +1754,7 @@ impl Got {
         };
         if self.counts.as_ref().is_some_and(less) {
             self.over();
+            self.gone = true;
         }
         self.places = places;
         if let Some(had) = &self.counts {
@@ -1668,7 +1764,7 @@ impl Got {
             }
         }
         // (The same save again: the game told its progress once more.)
-        let again = self.before.counts.as_ref() == Some(&counts);
+        let again = (self.before.counts.as_ref()).is_some_and(|b| same_but_stats(b, &counts));
         let last = self.before.met.last().filter(|_| again);
         let met = met.or_else(|| self.met.as_ref().or(last).cloned());
         if self.loaded.is_none()
@@ -1676,7 +1772,13 @@ impl Got {
         {
             self.loaded = Some((of_the_tables(&counts, false), met.clone()));
         }
-        let news = self.counts.as_ref() != Some(&counts) || self.met != met || self.live != live;
+        // (The statistics that always move are taken, but are no news.)
+        let news = self
+            .counts
+            .as_ref()
+            .is_none_or(|c| !same_but_stats(c, &counts))
+            || self.met != met
+            || self.live != live;
         self.live = live;
         (self.counts, self.met, self.same) = (Some(counts), met, !news);
         news
@@ -1698,6 +1800,15 @@ impl Got {
         if !self.places.things.is_empty() {
             now.found = found(mem, &self.places.things, &self.before.things).0;
             had.found.clone_from(&self.counts.as_ref()?.found);
+        }
+        // The statistics move as the game is played (time, distances): they
+        // are taken in, but are no reason to read it all again.
+        let stats = std::mem::take(&mut now.stats);
+        if let Some(counts) = self.counts.as_mut()
+            && counts.stats != stats
+        {
+            counts.stats = stats;
+            self.stats_moved = true;
         }
         if now == had || self.glanced.as_ref() == Some(&now) {
             return None;
@@ -1854,6 +1965,22 @@ fn no_saves() -> bool {
 /// how often all is read again.
 const GLANCE: Duration = Duration::from_secs(4);
 const AGAIN: Duration = Duration::from_secs(60);
+/// How often the saves' folders are listed, to see whether the game saved.
+const SAVES_EVERY: Duration = Duration::from_secs(2);
+/// How long the heaps walked for a glance are taken to be where they were.
+const REGIONS_KEPT: Duration = Duration::from_secs(30);
+
+/// The game's heaps for a glance: walked again when what was walked is
+/// older than [`REGIONS_KEPT`] (or was dropped, as a glance failed).
+fn kept_regions(
+    kept: &mut Option<(Instant, Vec<(usize, usize)>)>,
+    now: Instant,
+) -> Vec<(usize, usize)> {
+    match kept {
+        Some((at, regions)) if now.saturating_duration_since(*at) < REGIONS_KEPT => regions.clone(),
+        _ => kept.insert((now, regions())).1.clone(),
+    }
+}
 
 fn run() {
     // SAFETY: this thread's own priority.
@@ -1873,6 +2000,10 @@ fn run() {
     // When to glance at the game's tables next, and to read all again while
     // where they are is not known.
     let (mut next_glance, mut next_again) = (Instant::now(), Instant::now());
+    // When to see next whether the game saved.
+    let mut next_saved = Instant::now();
+    // The game's heaps as last walked for a glance, and when.
+    let mut regions: Option<(Instant, Vec<(usize, usize)>)> = None;
     loop {
         let mut work = WORK.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
@@ -1885,10 +2016,14 @@ fn run() {
         {
             last = Some(now);
             got.over();
-            larp_achievements::counts_gone();
             fresh = false;
             finder.all.load();
             sought.wait.load();
+            // (Not while `WORK` is held: the list's page, as it opens, holds
+            // its own lock and asks for the counts, which waits for `WORK`.)
+            drop(work);
+            larp_achievements::counts_gone();
+            work = WORK.lock().unwrap_or_else(PoisonError::into_inner);
         }
         let due = looks.as_ref().is_some_and(|l| now >= l.next);
         if !work.asked && !due && !fresh {
@@ -1902,9 +2037,10 @@ fn run() {
                 got.look_for_challenges(wanted, &mut sought);
             }
             if got.challenged() {
-                larp_achievements::counts_read(got.counts());
+                larp_achievements::counts_read_as(got.counts(), got.whole());
             }
-            if let Some((_, folder)) = &job {
+            if let Some((_, folder)) = job.as_ref().filter(|_| Instant::now() >= next_saved) {
+                next_saved = Instant::now() + SAVES_EVERY;
                 let is = saved(folder);
                 if is > newest {
                     // (The first is of before.)
@@ -1918,10 +2054,32 @@ fn run() {
             let glancing = |_: &_| looks.is_none() && now >= next_glance;
             if let Some((wanted, _)) = job.as_ref().filter(glancing) {
                 next_glance = now + GLANCE;
-                let glance = || got.glance(&memory(), wanted);
-                let glanced = std::panic::catch_unwind(std::panic::AssertUnwindSafe(glance));
+                // (Only when there is something to glance at; the regions are
+                // walked again now and then, and after what they had moved.)
+                let glanced = if got.counts.is_some() && got.watch.is_some() {
+                    let mem = Memory {
+                        regions: kept_regions(&mut regions, now),
+                        copy: &copy,
+                    };
+                    let glance = || got.glance(&mem, wanted);
+                    let glanced = std::panic::catch_unwind(std::panic::AssertUnwindSafe(glance));
+                    glanced.unwrap_or(None)
+                } else {
+                    None
+                };
+                if glanced.is_some() || got.watch.is_none() {
+                    regions = None;
+                }
+                // Only the statistics that always move: shown when the page
+                // is, as it opens it asks for all anyway.
+                if std::mem::take(&mut got.stats_moved)
+                    && glanced.is_none()
+                    && larp_achievements::board_open_now()
+                {
+                    larp_achievements::counts_read_as(got.counts(), got.whole());
+                }
                 let ms = now.elapsed().as_millis() as u64;
-                match glanced.unwrap_or(None) {
+                match glanced {
                     // (Seen as the game loads it: its own reports of the load,
                     // when it makes them, are looked after as ever.)
                     Some(true) => {
@@ -2004,11 +2162,21 @@ fn run() {
             got.look_for_challenges(&wanted, &mut sought);
         }
         more |= got.challenged();
+        // A look found another save: what was read of the one before (and
+        // its highs of the session) is not its.
+        if std::mem::take(&mut got.gone) {
+            larp_achievements::counts_gone();
+        }
         if more || asked {
-            larp_achievements::counts_read(got.counts().filter(|_| more || got.whole()));
+            // (Until all of it is found, what is told of the session begins
+            // from it anew.)
+            let whole = got.whole();
+            larp_achievements::counts_read_as(got.counts().filter(|_| more || whole), whole);
         }
         #[cfg(feature = "pilot")]
         noted(&_folder, got.counts(), due || asked);
+        #[cfg(feature = "pilot")]
+        write_dump(&_folder);
         if let Some(l) = &mut looks {
             l.left = l.left.saturating_sub(u32::from(due));
             l.next = Instant::now() + APART;
@@ -2137,6 +2305,25 @@ mod tests {
     const COUNTERS: &[(u32, u32)] = &[(0x44c9_b543, 0x0a1a_8fe7), (0x61f9_7681, 0)];
 
     #[test]
+    fn one_counter_a_single_lower_is_no_other_save() {
+        let had = Counts {
+            counters: [((1, 2), 10), ((3, 4), 7)].into(),
+            shares: [(5, 40.0)].into(),
+            ..Counts::default()
+        };
+        let with = |counters: &[((u32, u32), u32)], share: f32| Counts {
+            counters: counters.iter().copied().collect(),
+            shares: [(5, share)].into(),
+            ..Counts::default()
+        };
+        assert!(!fewer(&had, &with(&[((1, 2), 10), ((3, 4), 7)], 40.0)));
+        assert!(!fewer(&had, &with(&[((1, 2), 9), ((3, 4), 7)], 40.0)));
+        assert!(fewer(&had, &with(&[((1, 2), 8), ((3, 4), 7)], 40.0)));
+        assert!(fewer(&had, &with(&[((1, 2), 9), ((3, 4), 6)], 40.0)));
+        assert!(fewer(&had, &with(&[((1, 2), 9), ((3, 4), 7)], 30.0)));
+    }
+
+    #[test]
     fn looks_that_fail_come_ever_more_seldom() {
         let now = Instant::now();
         let mut wait = Backoff::default();
@@ -2169,6 +2356,7 @@ mod tests {
         challenges: &NUMBERS,
         races: &RACES,
         places: &PLACES,
+        stats: &[],
     };
     const PLACES: [u32; 4] = [0x5b94_5340, 0xde6d_4501, 0xbf67_d282, 0x1234_5603];
     const RACES: [u64; 3] = [
@@ -3032,6 +3220,71 @@ mod tests {
         assert!(got.add(again));
         assert!(got.counts().unwrap().found.contains(&FOUND[7]));
         assert_eq!(with(&heaps(&game), |mem| got.glance(mem, &WANTED)), None);
+    }
+
+    /// The statistics that move all the time as the game is played (time,
+    /// distances) are taken in by a glance, but are no reason to read all of
+    /// it again; what the checklist counts still is.
+    #[test]
+    fn statistics_that_always_move_are_no_news() {
+        const STATS: Wanted = Wanted {
+            stats: &[0x1111],
+            ..WANTED
+        };
+        let mut game = Game::new();
+        game.met = FOUND[THINGS..THINGS + 3].to_vec();
+        let heaps = |game: &Game| [game.runs(BASE), game.saves()];
+        let look = |game: &Game| {
+            with(&heaps(game), |mem| {
+                search(
+                    mem,
+                    &STATS,
+                    &Before::default(),
+                    Through::All,
+                    &mut Seen::default(),
+                )
+            })
+        };
+        let stat = |got: &Got| got.counts().unwrap().stats[&(0x1111, 5, THE_SAVE)];
+        let mut got = Got::default();
+        assert!(got.add(look(&game)));
+        assert_eq!(stat(&got), 5);
+        let glance = |got: &mut Got, game: &Game| with(&heaps(game), |mem| got.glance(mem, &STATS));
+        assert_eq!(glance(&mut got, &game), None);
+        assert!(!got.stats_moved);
+        // Time goes by: taken in, and no news.
+        let at = (game.statistics.iter()).position(|s| s.0 == (0x1111, 5, THE_SAVE));
+        game.statistics[at.unwrap()].1 = 77;
+        assert_eq!(glance(&mut got, &game), None);
+        assert!(std::mem::take(&mut got.stats_moved));
+        assert_eq!(stat(&got), 77);
+        assert_eq!(glance(&mut got, &game), None);
+        assert!(!got.stats_moved);
+        // Nor is it news to a look.
+        game.statistics[at.unwrap()].1 = 78;
+        assert!(!got.add(look(&game)) && got.same);
+        assert_eq!(stat(&got), 78);
+        // A place robbed is.
+        game.statistics[6].1 = 7;
+        game.statistics[at.unwrap()].1 = 79;
+        assert_eq!(glance(&mut got, &game), Some(false));
+        assert!(got.add(look(&game)));
+        assert_eq!(got.counts().unwrap().counters[&COUNTERS[0]], 7);
+        assert_eq!(glance(&mut got, &game), None);
+    }
+
+    /// A look that finds less than before is another save: it is told so.
+    #[test]
+    fn a_look_that_finds_less_is_another_save() {
+        let game = Game::new();
+        let mut older = Game::new();
+        older.statistics[3].1 = 40.0f32.to_bits();
+        let mut got = Got::default();
+        got.add(Some(of(&game)));
+        assert!(!got.gone);
+        got.add(Some(of(&older)));
+        assert!(got.gone);
+        assert_eq!(got.counts().unwrap().shares[&0], 40.0);
     }
 
     /// Without a saves folder where VODKA has it: one the game was given, in

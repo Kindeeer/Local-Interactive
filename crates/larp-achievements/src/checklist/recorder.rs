@@ -163,7 +163,7 @@ fn view(counts: Counts) -> View {
     }
     let d = map::data();
     // (A place that is a step was told of as that.)
-    for (p, had) in d.places.iter().zip(places_had()) {
+    for (p, had) in d.places.iter().zip(places_had().iter().copied()) {
         if had == Had::Game && p.steps().next().is_none() {
             let layer = &d.layers[p.layer];
             let line = if layer.line.is_empty() {

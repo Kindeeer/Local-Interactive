@@ -6,14 +6,14 @@
 
 use larp_formats::gfx;
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DEFAULT_PITCH,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetTextExtentPoint32W, OUT_DEFAULT_PRECIS,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetTextExtentPoint32W, GetTextFaceW,
+    OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
 };
 
 pub(crate) type Rgb = [u8; 3];
@@ -22,11 +22,56 @@ pub(crate) type Rgb = [u8; 3];
 /// semibold, 700 bold).
 pub(crate) type Font = (&'static str, u32, i32);
 
-/// The system's typeface.
-pub(crate) const FACE: &str = "Segoe UI";
+/// The system's typeface: Windows 11's Segoe UI Variable, whose letters keep
+/// even gaps at every size (the older Segoe UI, smoothed in grey, opens a gap
+/// after an "m" at some sizes), or Segoe UI where it is missing.
+pub(crate) fn face() -> &'static str {
+    const NEW: &str = "Segoe UI Variable Text";
+    static FACE: OnceLock<&'static str> = OnceLock::new();
+    FACE.get_or_init(|| if installed(NEW) { NEW } else { "Segoe UI" })
+}
+
+/// Whether Windows has the typeface `name` (it names another when asked for
+/// one it lacks).
+fn installed(name: &str) -> bool {
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut got = [0u16; 64];
+    // SAFETY: a DC and a font made here, the font selected out and both
+    // released before returning; the face is written into `got`.
+    let n = unsafe {
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return false;
+        }
+        let font = CreateFontW(
+            -16,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            u32::from(DEFAULT_CHARSET),
+            u32::from(OUT_DEFAULT_PRECIS),
+            u32::from(CLIP_DEFAULT_PRECIS),
+            u32::from(ANTIALIASED_QUALITY),
+            u32::from(DEFAULT_PITCH),
+            wide.as_ptr(),
+        );
+        let old = SelectObject(dc, font);
+        let n = GetTextFaceW(dc, got.len() as i32, got.as_mut_ptr());
+        SelectObject(dc, old);
+        DeleteObject(font);
+        DeleteDC(dc);
+        n
+    };
+    let got = String::from_utf16_lossy(&got[..usize::try_from(n).unwrap_or(0).min(got.len())]);
+    got.trim_end_matches('\0').eq_ignore_ascii_case(name)
+}
 
 pub(crate) fn font(px: f32, weight: i32) -> Font {
-    (FACE, px.round().max(6.0) as u32, weight)
+    (face(), px.round().max(6.0) as u32, weight)
 }
 
 pub(crate) fn rgb(hex: u32) -> Rgb {
@@ -41,6 +86,85 @@ pub(crate) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     })
 }
 
+/// The GDI fonts made so far, kept for every canvas of the process until it
+/// ends (a font can be selected into several DCs at once, on any thread):
+/// each is made once, not for every picture. By `Font`; the handles as
+/// numbers.
+static KEPT_FONTS: std::sync::LazyLock<Mutex<std::collections::HashMap<Font, usize>>> =
+    std::sync::LazyLock::new(Default::default);
+/// So many fonts are kept at most (a few sizes for each output's height);
+/// past them a canvas makes its own and deletes them with itself.
+const MOST_KEPT_FONTS: usize = 256;
+
+/// A GDI font of `f`; null where it could not be made.
+fn make_font(f: Font) -> *mut c_void {
+    let name: Vec<u16> = f.0.encode_utf16().chain([0]).collect();
+    // SAFETY: a font made from a terminated name; whoever keeps it deletes
+    // it (or keeps it for the process).
+    unsafe {
+        CreateFontW(
+            -(f.1 as i32),
+            0,
+            0,
+            0,
+            f.2,
+            0,
+            0,
+            0,
+            u32::from(DEFAULT_CHARSET),
+            u32::from(OUT_DEFAULT_PRECIS),
+            u32::from(CLIP_DEFAULT_PRECIS),
+            u32::from(ANTIALIASED_QUALITY),
+            u32::from(DEFAULT_PITCH),
+            name.as_ptr(),
+        )
+    }
+}
+
+/// What was painted already, kept for when it is asked for again: the
+/// `most` used last, by what they were painted of.
+pub(crate) struct Kept<K, V> {
+    most: usize,
+    /// The one used last at the end.
+    all: Vec<(K, V)>,
+}
+
+impl<K: PartialEq, V> Kept<K, V> {
+    pub(crate) const fn new(most: usize) -> Kept<K, V> {
+        Kept {
+            most,
+            all: Vec::new(),
+        }
+    }
+
+    /// What was kept for `key` (it is now the one used last).
+    pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
+        let at = self.all.iter().position(|(k, _)| k == key)?;
+        let one = self.all.remove(at);
+        self.all.push(one);
+        self.all.last().map(|(_, v)| v)
+    }
+
+    /// Keeps `value` for `key`, the one used longest ago let go if there
+    /// are too many.
+    pub(crate) fn put(&mut self, key: K, value: V) {
+        self.all.retain(|(k, _)| *k != key);
+        if self.all.len() >= self.most.max(1) {
+            self.all.remove(0);
+        }
+        self.all.push((key, value));
+    }
+
+    /// The kept ones, the one used last at the end.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &(K, V)> {
+        self.all.iter()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.all = Vec::new();
+    }
+}
+
 pub(crate) struct Canvas {
     dc: *mut c_void,
     bitmap: *mut c_void,
@@ -48,7 +172,11 @@ pub(crate) struct Canvas {
     bits: *mut u8,
     pub(crate) w: u32,
     pub(crate) h: u32,
+    /// The fonts of its own (past those kept for the process), deleted on
+    /// drop.
     fonts: Vec<(Font, *mut c_void)>,
+    /// The DC's font before one of ours was selected into it.
+    old_font: *mut c_void,
 }
 
 impl Canvas {
@@ -102,6 +230,7 @@ impl Canvas {
                 w,
                 h,
                 fonts: Vec::new(),
+                old_font: std::ptr::null_mut(),
             })
         }
     }
@@ -329,6 +458,27 @@ impl Canvas {
         );
     }
 
+    /// A soft shadow under a rectangle with corners rounded by `r`: black,
+    /// `a` of it inside, fading out over `soft` either side of its edge.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn shadow(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, soft: f32, a: f32) {
+        let (w, h) = (self.w, self.h);
+        let soft = soft.max(0.5);
+        let px = self.px();
+        let ys = ((y0 - soft).floor().max(0.0) as u32)..((y1 + soft).ceil().max(0.0) as u32).min(h);
+        for y in ys {
+            for x in
+                ((x0 - soft).floor().max(0.0) as u32)..((x1 + soft).ceil().max(0.0) as u32).min(w)
+            {
+                let d = rounded_distance(x0, y0, x1, y1, r, x as f32 + 0.5, y as f32 + 0.5);
+                let t = ((soft - d) / (2.0 * soft)).clamp(0.0, 1.0);
+                if t > 0.0 {
+                    Self::put(px, w, x, y, [0; 3], a * t * t * (3.0 - 2.0 * t));
+                }
+            }
+        }
+    }
+
     /// A trophy `s` high with its middle at `(cx, cy)`: the cup, its two
     /// handles, the stem and the base.
     pub(crate) fn trophy(&mut self, cx: f32, cy: f32, s: f32, rgb: Rgb, under: Rgb) {
@@ -429,32 +579,34 @@ impl Canvas {
         );
     }
 
+    /// `f`'s GDI font: one kept for the whole process (made once), or,
+    /// past so many of those, one of this canvas's own (deleted on drop).
     fn font(&mut self, f: Font) -> *mut c_void {
         if let Some((_, h)) = self.fonts.iter().find(|(k, _)| *k == f) {
             return *h;
         }
-        let name: Vec<u16> = f.0.encode_utf16().chain([0]).collect();
-        // SAFETY: a font made from a terminated name, deleted on drop.
-        let h = unsafe {
-            CreateFontW(
-                -(f.1 as i32),
-                0,
-                0,
-                0,
-                f.2,
-                0,
-                0,
-                0,
-                u32::from(DEFAULT_CHARSET),
-                u32::from(OUT_DEFAULT_PRECIS),
-                u32::from(CLIP_DEFAULT_PRECIS),
-                u32::from(ANTIALIASED_QUALITY),
-                u32::from(DEFAULT_PITCH),
-                name.as_ptr(),
-            )
-        };
-        self.fonts.push((f, h));
+        let mut kept = KEPT_FONTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&h) = kept.get(&f) {
+            return h as *mut c_void;
+        }
+        let h = make_font(f);
+        if h.is_null() || kept.len() >= MOST_KEPT_FONTS {
+            drop(kept);
+            self.fonts.push((f, h));
+        } else {
+            kept.insert(f, h as usize);
+        }
         h
+    }
+
+    /// Selects the font `h` (from `font`) into the DC.
+    fn select_font(&mut self, h: *mut c_void) {
+        // SAFETY: the canvas's own DC, and a font that outlives it (kept
+        // for the process, or deleted with the canvas).
+        let was = unsafe { SelectObject(self.dc, h) };
+        if self.old_font.is_null() {
+            self.old_font = was;
+        }
     }
 
     /// `text`'s width in `f`.
@@ -462,9 +614,9 @@ impl Canvas {
         let h = self.font(f);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut size = SIZE { cx: 0, cy: 0 };
+        self.select_font(h);
         // SAFETY: the DC, its font and the text's units.
         unsafe {
-            SelectObject(self.dc, h);
             GetTextExtentPoint32W(self.dc, wide.as_ptr(), wide.len() as i32, &mut size);
         }
         size.cx as f32
@@ -475,9 +627,9 @@ impl Canvas {
         let h = self.font(f);
         let wide: Vec<u16> = text.encode_utf16().collect();
         self.px();
+        self.select_font(h);
         // SAFETY: the DC, its font and the text's units.
         unsafe {
-            SelectObject(self.dc, h);
             SetTextColor(
                 self.dc,
                 u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
@@ -735,9 +887,13 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: the objects made in `new` and `font`, released once.
+        // SAFETY: the objects made in `new` and `font`, released once (the
+        // fonts kept for the process are selected out, not deleted).
         unsafe {
             SelectObject(self.dc, self.old);
+            if !self.old_font.is_null() {
+                SelectObject(self.dc, self.old_font);
+            }
             for (_, h) in &self.fonts {
                 DeleteObject(*h);
             }

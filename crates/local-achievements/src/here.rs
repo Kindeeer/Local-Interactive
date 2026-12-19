@@ -21,6 +21,9 @@ const CAMERA: usize = 0xc0;
 const PERSPECTIVE: usize = 0x6d0;
 /// How far the camera is behind who it follows, about, in metres.
 const BEHIND: f32 = 3.0;
+/// How high what the camera turns around is over who it follows' feet,
+/// about, in metres.
+const ABOVE: f32 = 1.5;
 
 /// The game's image; 0 until it is known.
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
@@ -110,6 +113,8 @@ fn seen_from(m: &[f32; 16], &[near, far, fov, aspect]: &[f32; 4]) -> Option<Here
     Some(Here {
         x: at[0] + ahead.0 * level,
         y: at[1] + ahead.1 * level,
+        // (What the camera turns around, then down to the feet.)
+        z: at[2] - back[2] * BEHIND - ABOVE,
         ahead,
     })
 }
@@ -128,6 +133,8 @@ mod tests {
         let lens = [0.1, 5000.0, 50.0, 1.78];
         let here = seen_from(&m, &lens).unwrap();
         assert!((here.x - 100.0).abs() < 0.01 && (here.y - 202.94).abs() < 0.1);
+        // 30 m up, the camera a little over who it follows.
+        assert!((here.z - (30.0 - s * BEHIND - ABOVE)).abs() < 0.01);
         assert!(here.ahead.1 > 0.99);
         // Anything else is none.
         assert!(seen_from(&[0.0; 16], &lens).is_none());

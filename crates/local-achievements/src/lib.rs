@@ -20,6 +20,7 @@ mod overlay;
 mod pause;
 #[cfg(feature = "pilot")]
 mod pilot;
+mod profile;
 mod ps;
 mod stats;
 
@@ -41,19 +42,34 @@ use windows_sys::Win32::Foundation::{CloseHandle, HINSTANCE};
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 
 /// Whether the build has the achievements built in (its event, see
-/// `larp_achievements::BUILT_IN_EVENT`).
+/// `larp_achievements::BUILT_IN_EVENT`). Asked of every key and every
+/// report: the answer is kept for a second.
 pub(crate) fn built_in() -> bool {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use windows_sys::Win32::System::Threading::OpenEventW;
     const SYNCHRONIZE: u32 = 0x0010_0000;
-    let name = larp_achievements::built_in_event_name();
+    static NAME: OnceLock<Vec<u16>> = OnceLock::new();
+    static SINCE: OnceLock<Instant> = OnceLock::new();
+    // When it was last asked, in ms from `SINCE` (0: never), and the answer.
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    static IS: AtomicBool = AtomicBool::new(false);
+    let now = SINCE.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
+    let last = ASKED.load(Ordering::Acquire);
+    if last != 0 && now.saturating_sub(last) < 1000 {
+        return IS.load(Ordering::Acquire);
+    }
+    let name = NAME.get_or_init(larp_achievements::built_in_event_name);
     // SAFETY: a NUL-terminated name; the handle, if any, is closed at once.
     let event = unsafe { OpenEventW(SYNCHRONIZE, 0, name.as_ptr()) };
-    if event.is_null() {
-        return false;
+    let is = !event.is_null();
+    if is {
+        // SAFETY: the handle just opened.
+        unsafe { CloseHandle(event) };
     }
-    // SAFETY: the handle just opened.
-    unsafe { CloseHandle(event) };
-    true
+    IS.store(is, Ordering::Release);
+    ASKED.store(now, Ordering::Release);
+    is
 }
 
 /// The folder this DLL is in.

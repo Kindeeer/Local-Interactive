@@ -6,12 +6,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::{Config, Item, Lang, Progress, config, folded, host, map, progress, store};
 
 mod recorder;
+mod tally;
+
+pub(crate) use tally::{Rose, forget as tally_forget, last_session, shown, unlocked};
 
 /// What the checklist asks the program around for.
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +43,8 @@ pub struct Wanted {
     /// The places of which it is told whether they were completed, by their
     /// hashes; after them, the missions of [`ACTIVE`].
     pub places: &'static [u32],
+    /// The statistics page's: every row of these statistics is told.
+    pub stats: &'static [u32],
 }
 
 /// A row of the statistics: its name, what of and whose.
@@ -83,6 +89,8 @@ pub struct Counts {
     pub completed: Option<HashSet<u32>>,
     /// Those of [`Wanted::places`] whose vault was emptied.
     pub vaults: HashSet<u32>,
+    /// The rows of [`Wanted::stats`], with how much each is.
+    pub stats: HashMap<Single, u32>,
 }
 
 /// The checklist's parts: the game's three, then what it does not count.
@@ -384,7 +392,30 @@ fn wanted() -> Wanted {
         challenges,
         races,
         places,
+        stats: {
+            static STATS: OnceLock<Vec<u32>> = OnceLock::new();
+            STATS.get_or_init(super::stats_page::names)
+        },
     }
+}
+
+/// Whether a list's number may be set by hand: only where nothing is read.
+pub(crate) fn numbers_by_hand() -> bool {
+    config().checklist == Source::Hand
+}
+
+/// The statistics read last (none before they were), unless the checklist
+/// is ticked by hand only.
+pub(crate) fn stat_values() -> Option<HashMap<Single, u32>> {
+    if config().checklist == Source::Hand {
+        return None;
+    }
+    state().counts.as_ref().map(|c| c.stats.clone())
+}
+
+/// How the reading of the counts went.
+pub(crate) fn reading() -> Reading {
+    state().reading
 }
 
 /// What the play recorder watches to learn what it is (`watched.txt`).
@@ -965,7 +996,7 @@ fn veiled(state: &State, had: &[Had], i: usize) -> bool {
 
 // ------------------------------------------------------------ the texts
 
-const TEXTS: [(Lang, &str); 13] = [
+const TEXTS: [(Lang, &str); 14] = [
     (Lang::En, include_str!("checklist/en.txt")),
     (Lang::Pl, include_str!("checklist/pl.txt")),
     (Lang::De, include_str!("checklist/de.txt")),
@@ -979,6 +1010,7 @@ const TEXTS: [(Lang, &str); 13] = [
     (Lang::ZhHans, include_str!("checklist/zh-hans.txt")),
     (Lang::ZhHant, include_str!("checklist/zh-hant.txt")),
     (Lang::Tr, include_str!("checklist/tr.txt")),
+    (Lang::Uk, include_str!("checklist/uk.txt")),
 ];
 
 type Texts = HashMap<&'static str, (&'static str, &'static str)>;
@@ -1044,9 +1076,9 @@ pub(crate) fn word(lang: Lang, key: &str) -> &'static str {
 }
 
 /// `n` with its thousands apart, as `lang` writes them.
-fn grouped(n: u32, lang: Lang) -> String {
+pub(crate) fn grouped(n: u32, lang: Lang) -> String {
     let apart = match lang {
-        Lang::Pl | Lang::Fr | Lang::Ru => '\u{a0}',
+        Lang::Pl | Lang::Fr | Lang::Ru | Lang::Uk => '\u{a0}',
         Lang::De | Lang::Es | Lang::It | Lang::Pt | Lang::Tr => '.',
         _ => ',',
     };
@@ -1324,10 +1356,109 @@ fn bottle_found(was: u32) {
     });
 }
 
+/// What is made of the places for what is done as it is now: how far each
+/// is, and which are still to go to.
+#[derive(Clone)]
+struct Places {
+    had: Arc<Vec<Had>>,
+    open: Arc<Vec<bool>>,
+}
+
+/// What `Places` are made for: the changes so far, and where from.
+type PlacesFor = (u64, Source);
+
+/// The places as last made, and what for: they are asked for often (each
+/// place of a list, each card nearby), and change seldom.
+static PLACES: Mutex<Option<(PlacesFor, Places)>> = Mutex::new(None);
+
+fn places_for() -> PlacesFor {
+    (changes(), config().checklist)
+}
+
+fn places_kept(what_for: PlacesFor) -> Option<Places> {
+    let kept = PLACES.lock().unwrap_or_else(PoisonError::into_inner);
+    (kept.as_ref())
+        .filter(|(kept_for, _)| *kept_for == what_for)
+        .map(|(_, places)| places.clone())
+}
+
+/// The places of `goals` and their steps' `had`, which were made no sooner
+/// than `what_for` was asked for (so that what changed meanwhile is made
+/// again, not kept as new).
+fn places_of(what_for: PlacesFor, goals: &[Goal], had: Vec<Had>) -> Places {
+    if let Some(kept) = places_kept(what_for) {
+        return kept;
+    }
+    let had = places_had_of(goals, had);
+    let open = places_open_of(goals, &had, what_for.1);
+    let places = Places {
+        had: Arc::new(had),
+        open: Arc::new(open),
+    };
+    *PLACES.lock().unwrap_or_else(PoisonError::into_inner) = Some((what_for, places.clone()));
+    places
+}
+
+fn places_now() -> Places {
+    let what_for = places_for();
+    places_kept(what_for).unwrap_or_else(|| {
+        let (goals, had) = goals();
+        places_of(what_for, &goals, had)
+    })
+}
+
 /// How far each place on the map is: as its step, as the user ticked it, or
-/// done along with all of its line.
-pub(crate) fn places_had() -> Vec<Had> {
-    let (goals, had) = goals();
+/// done along with all of its line. (Kept until what is done changes.)
+pub(crate) fn places_had() -> Arc<Vec<Had>> {
+    places_now().had
+}
+
+/// Which places are still to go to, for the lines near their end and for
+/// what is nearby (see `places_open_of`).
+pub(crate) fn places_open() -> Arc<Vec<bool>> {
+    places_now().open
+}
+
+/// Which places are still to go to: those not done, but none of a line
+/// done to its last one, and none that nothing would ever tell done: with
+/// no step and nothing of the game's, whose tick does not count for its
+/// line (a pool table where no one is played against, an arcade machine
+/// the game has no name for). With all ticked by hand: what can be ticked.
+fn places_open_of(goals: &[Goal], had: &[Had], source: Source) -> Vec<bool> {
+    let d = map::data();
+    let done: HashSet<&str> = goals
+        .iter()
+        .filter(|g| g.all_done())
+        .map(|g| g.line.key)
+        .collect();
+    (d.places.iter().zip(had))
+        .map(|(p, had)| {
+            if had.done() {
+                return false;
+            }
+            let layer = &d.layers[p.layer];
+            let mut lines = (p.steps())
+                .filter_map(|step| step.split_once('/'))
+                .map(|(line, _)| line)
+                .peekable();
+            if lines.peek().is_some() {
+                return !lines.all(|line| done.contains(line));
+            }
+            if layer.line.is_empty() {
+                // (Not of the checklist: a thing to tick, as long as it is not.)
+                return true;
+            }
+            let told = if source == Source::Hand {
+                layer.ticks
+            } else {
+                !p.game.is_empty() || layer.each || layer.sets
+            };
+            told && !done.contains(layer.line)
+        })
+        .collect()
+}
+
+fn places_had_of(goals: &[Goal], had: Vec<Had>) -> Vec<Had> {
     let all: HashSet<&str> = goals
         .iter()
         .filter(|g| g.all_done() && places_are_all(g.line))
@@ -1554,6 +1685,11 @@ pub(crate) fn place_had(place: usize) -> Had {
     places_had()[place]
 }
 
+/// The achievements' progress changed: what is made of it is made anew.
+pub(crate) fn progress_changed() {
+    changed();
+}
+
 /// Ticks a place on the map, or takes the tick back.
 pub(crate) fn place_ticked(place: usize, on: bool) {
     let p = &map::data().places[place];
@@ -1731,6 +1867,18 @@ pub(crate) fn follow(config: &Config) {
     }
 }
 
+/// How many times what is done changed: counts read, ticks made.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// A number that is another whenever what is done may have changed.
+pub(crate) fn changes() -> u64 {
+    CHANGES.load(Ordering::Acquire)
+}
+
+fn changed() {
+    CHANGES.fetch_add(1, Ordering::AcqRel);
+}
+
 /// Another save is loaded: what was read of the one before is not its.
 pub fn counts_gone() {
     {
@@ -1739,25 +1887,37 @@ pub fn counts_gone() {
         s.robbed.clear();
         s.reading = Reading::Never;
     }
+    // (After it is so: what is made of it meanwhile is of before.)
+    changed();
+    tally::forget();
     super::refresh_board();
 }
 
 /// The running game's counts, as `Host::read_counts` was asked for (`None`:
 /// they were not found, and what was read before stays).
 pub fn counts_read(found: Option<Counts>) {
-    let (bottle, counted) = {
+    counts_read_as(found, true);
+}
+
+/// The same, with whether all of it was found (`whole`). What is read
+/// right after a save is loaded may lack some of it for a few looks: what
+/// comes with the next look was not done just now, so nothing is told of it
+/// and it is not counted as done today (`tally::told`).
+pub fn counts_read_as(found: Option<Counts>, whole: bool) {
+    let told = found.is_some();
+    let (bottle, counted, rose, robberies) = {
         let mut s = state();
         let at = Instant::now();
         let mut counted = Vec::new();
+        let mut rose = Vec::new();
         let s_ = &mut *s;
         if let (Some(was), Some(now)) = (&s_.counts, &found) {
             let robbed = &mut s_.robbed;
             let many = |c: &Counts, place: u32| c.counters.get(&(ROBBED, place)).copied();
-            robbed.extend(
-                (places_robbed())
-                    .filter(|&p| many(was, p).unwrap_or(0) < many(now, p).unwrap_or(0))
-                    .map(|p| (p, at)),
-            );
+            rose = (places_robbed())
+                .filter(|&p| many(was, p).unwrap_or(0) < many(now, p).unwrap_or(0))
+                .collect();
+            robbed.extend(rose.iter().map(|&p| (p, at)));
             counted.extend((COMPLETABLE.iter()).filter_map(|l| counted_one(l, was, now, robbed)));
         }
         let was = s.counts.as_ref().and_then(bottles_in);
@@ -1772,24 +1932,69 @@ pub fn counts_read(found: Option<Counts>) {
             s.counts = found;
         }
         if sort_out(&mut s) && !s.ticks_frozen {
-            let text = file_text(&s);
-            if let Err(e) = store::write(FILE, &text) {
-                tracing::warn!("checklist: ticks not written: {e}");
-            }
+            write_ticks(text_now(&s));
         }
-        (was.filter(|&was| now == Some(was + 1)), counted)
+        // The game's count of each place's robberies now, by the map's
+        // places (where it is not read whole, only those it has).
+        let robberies: Vec<(usize, u32)> = match &s.counts {
+            Some(c) if told => (listed().steps.iter())
+                .filter_map(|step| {
+                    let Some(Mark::Robbed(place)) = step.mark else {
+                        return None;
+                    };
+                    let n = c.counters.get(&(ROBBED, place)).copied();
+                    let n = if whole { n.or(Some(0)) } else { n }?;
+                    Some((map::place_of_step(&step.tick_key())?, n))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        (
+            was.filter(|&was| now == Some(was + 1)),
+            counted,
+            rose,
+            robberies,
+        )
     };
-    if !counted.is_empty() {
-        change(|ticks| {
-            for step in counted {
-                ticks.insert(format!("{COUNTED}{}", listed().steps[step].tick_key()), 1);
+    changed();
+    // A timer of a robbery the game counts no more (an older save) goes.
+    map::cooldown::counted(&robberies);
+    if !rose.is_empty() {
+        // Their timers start, on the map, with the game's count now.
+        let steps = (listed().steps.iter()).filter_map(|s| match s.mark {
+            Some(Mark::Robbed(place)) if rose.contains(&place) => {
+                let p = map::place_of_step(&s.tick_key())?;
+                let n = robberies
+                    .iter()
+                    .find(|&&(q, _)| q == p)
+                    .map_or(0, |&(_, n)| n);
+                Some((p, n))
             }
+            _ => None,
         });
+        map::cooldown::robbed(&steps.collect::<Vec<_>>());
+    }
+    if !counted.is_empty() {
+        change_as(
+            |ticks| {
+                for step in counted {
+                    ticks.insert(format!("{COUNTED}{}", listed().steps[step].tick_key()), 1);
+                }
+            },
+            true,
+        );
     }
     if let Some(was) = bottle {
         bottle_found(was);
     }
+    changed();
     recorder::counts_read();
+    if told {
+        let rose = tally::told(whole);
+        if !rose.is_empty() {
+            super::lines_rose(rose);
+        }
+    }
     super::refresh_board();
 }
 
@@ -1924,9 +2129,12 @@ impl Goal {
         (told, done): &(ByLine, ByLine),
     ) -> Goal {
         let of = |by_line: &ByLine| by_line.get(line.key).map_or(0, |&n| n.min(line.all));
+        // A number of the user's own counts only where nothing is read: else
+        // it fills from the game and from what is ticked.
         let ticked = (state.ticks.as_ref())
             .and_then(|t| t.get(line.key))
-            .copied();
+            .copied()
+            .filter(|_| source == Source::Hand);
         // Its steps: those the game has, and those done at all. (The
         // strangers are among the optional tasks.)
         let steps = |done: fn(&Had) -> bool| {
@@ -1963,9 +2171,22 @@ impl Goal {
         }
     }
 
+    /// How many the game asks for, and how many there are.
+    pub(crate) fn line_need(&self) -> u32 {
+        self.line.need
+    }
+    pub(crate) fn line_all(&self) -> u32 {
+        self.line.all
+    }
+
     /// The game's need is met.
     pub(crate) fn done(&self) -> bool {
         self.have >= self.line.need
+    }
+
+    /// It counts things, one by one: not money.
+    pub(crate) fn counts_things(&self) -> bool {
+        self.line.unit == Unit::Things
     }
 
     /// All there are.
@@ -2144,9 +2365,42 @@ pub(crate) fn items(config: &Config, query: &str) -> Vec<Item> {
         if config.checklist != Source::Hand {
             out.push(Item::Reading(state().reading));
         }
-        out.push(Item::Unfold(open.contains(&false)));
+        if !plain() {
+            out.push(Item::View(config.simple));
+        }
     }
+    // (The places are made of these goals, not of their own: once.)
+    let places_for = places_for();
     let (goals, had) = goals();
+    if query.is_empty() {
+        let open = places_of(places_for, &goals, had.clone()).open;
+        // What is nearby, as the corner's card has it, while it is on.
+        let me = (config.nearby && !plain()).then(map::me_now).flatten();
+        if let Some(me) = me {
+            out.push(Item::NearHead(config.near));
+            if config.near {
+                let near = super::corner::near(&me, config, NEAR_ROWS);
+                if near.is_empty() {
+                    out.push(Item::NearNone(config.nearby_range));
+                }
+                out.extend(near.into_iter().map(Item::Near));
+            }
+        }
+        let aims = if plain() {
+            Vec::new()
+        } else {
+            aims(&goals, &open)
+        };
+        if !aims.is_empty() {
+            out.push(Item::AimHead(config.aims));
+            if config.aims {
+                out.extend(aims.into_iter().map(Item::Aim));
+            }
+        }
+        if !config.simple || plain() {
+            out.push(Item::Unfold(open.contains(&false)));
+        }
+    }
     for (at, part) in Part::ALL.into_iter().enumerate() {
         let mine: Vec<&Goal> = goals
             .iter()
@@ -2183,6 +2437,92 @@ pub(crate) fn items(config: &Config, query: &str) -> Vec<Item> {
         out.push(Item::NoMatch);
     }
     out
+}
+
+/// A line near its end, with the place of it to go to next.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Aim {
+    pub(crate) goal: Goal,
+    /// Its place not done that is nearest to the player (else its first).
+    pub(crate) place: usize,
+    /// How far that is, in metres, where the player is known.
+    pub(crate) far: Option<u32>,
+    /// How many it still needs: to the game's need, then to all.
+    pub(crate) left: u32,
+    /// The first: the nearest to its end.
+    pub(crate) first: bool,
+}
+
+/// So many lines near their end show over the list.
+const AIMS: usize = 3;
+/// So many places nearby show over them.
+pub(crate) const NEAR_ROWS: usize = 5;
+
+/// The lines nearest to their end that have places on the map still to go
+/// to (`open`, as `places_open` has them): those with the fewest left
+/// first, then the nearest. No lines of the story (where its places are is
+/// not told ahead).
+pub(crate) fn aims(goals: &[Goal], open: &[bool]) -> Vec<Aim> {
+    aims_from(goals, open, map::me_now())
+}
+
+fn aims_from(goals: &[Goal], open: &[bool], me: Option<super::Here>) -> Vec<Aim> {
+    let d = map::data();
+    let mut out: Vec<Aim> = Vec::new();
+    for g in goals.iter().filter(|g| !g.all_done()) {
+        if ["story", "tasks", "strangers"].contains(&g.line.key) || g.line.unit != Unit::Things {
+            continue;
+        }
+        let mine = (d.layers.iter())
+            .filter(|l| l.line == g.line.key)
+            .flat_map(|l| l.places.clone())
+            .filter(|&i| open.get(i).copied().unwrap_or(false));
+        let mut best: Option<(usize, Option<f32>)> = None;
+        for i in mine {
+            let p = &d.places[i];
+            let far = me.map(|m| (p.x - m.x).hypot(p.y - m.y));
+            let nearer = match (best, far) {
+                (None, _) => true,
+                (Some((_, Some(b))), Some(f)) => f < b,
+                _ => false,
+            };
+            if nearer {
+                best = Some((i, far));
+            }
+        }
+        let Some((place, far)) = best else {
+            continue;
+        };
+        let left = if g.done() {
+            g.line.all - g.have
+        } else {
+            g.line.need - g.have
+        };
+        out.push(Aim {
+            goal: g.clone(),
+            place,
+            far: far.map(super::guide::shown_metres),
+            left,
+            first: false,
+        });
+    }
+    out.sort_by(|a, b| {
+        let far = |a: &Aim| a.far.unwrap_or(u32::MAX);
+        (a.left, far(a)).cmp(&(b.left, far(b)))
+    });
+    out.truncate(AIMS);
+    if let Some(a) = out.first_mut() {
+        a.first = true;
+    }
+    out
+}
+
+/// Opens `part` alone (or folds it, if it is the one open).
+pub(crate) fn fold_only(part: Part) {
+    let mut s = state();
+    for (at, p) in Part::ALL.into_iter().enumerate() {
+        s.open[at] = p == part && !s.open[at];
+    }
 }
 
 /// The line `key` as it stands.
@@ -2289,6 +2629,8 @@ pub(crate) fn steps(config: &Config, query: &str, key: &str) -> (Option<Goal>, V
 /// The name of the mission is asked for before its turn.
 pub(crate) fn unveil(shown: &Shown) {
     state().shown.insert(shown.at);
+    // (The names the map keeps are others now.)
+    changed();
 }
 
 /// Ticks steps, or takes the ticks back.
@@ -2320,6 +2662,11 @@ pub(crate) fn head_ticked(head: &Head, tick: Tick) {
     tick_steps(head.steps.clone(), tick != Tick::Off);
 }
 
+/// All there are of a line of the checklist (its "True 100%").
+pub(crate) fn all_of_line(key: &str) -> Option<u32> {
+    LINES.iter().find(|l| l.key == key).map(|l| l.all)
+}
+
 /// How far the whole list is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Whole {
@@ -2332,6 +2679,9 @@ pub(crate) struct Whole {
     /// The single things of the game's lines done, and how many it asks for
     /// (a line of money is one).
     pub(crate) things: (u32, u32),
+    /// The same of all there is, the optional too (the "True 100%"): not of
+    /// the game's 100%, but still to do.
+    pub(crate) every: (u32, u32),
 }
 
 pub(crate) fn whole() -> Whole {
@@ -2380,6 +2730,13 @@ pub(crate) fn whole() -> Whole {
                 Unit::Dollars => (u32::from(g.done()), 1),
             })
             .fold((0, 0), |(a, b), (have, need)| (a + have, b + need)),
+        every: goals
+            .iter()
+            .map(|g| match g.line.unit {
+                Unit::Things => (g.have.min(g.line.all), g.line.all),
+                Unit::Dollars => (u32::from(g.all_done()), 1),
+            })
+            .fold((0, 0), |(a, b), (have, all)| (a + have, b + all)),
     }
 }
 
@@ -2414,9 +2771,51 @@ fn keep(line: &'static Line, n: u32, floor: u32) {
     });
 }
 
+/// How many texts of the ticks were made, and the turn of the last one
+/// written.
+static TURNS: AtomicU64 = AtomicU64::new(0);
+static WRITTEN: Mutex<u64> = Mutex::new(0);
+
+/// The ticks as they are to be written, with their turn. Taken with the
+/// state held: a later text has a later turn.
+fn text_now(state: &State) -> (u64, String) {
+    (TURNS.fetch_add(1, Ordering::AcqRel) + 1, file_text(state))
+}
+
+/// Writes a text of the ticks, unless a later one is written already: of
+/// two writers at once the newer text stays in the file, whoever comes last.
+fn write_ticks((turn, text): (u64, String)) {
+    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(Err(e)) = in_turn(&mut written, turn, || store::write(FILE, &text)) {
+        tracing::warn!("checklist: ticks not written: {e}");
+    }
+}
+
+/// Does `write` when its `turn` is not before the last one `written` (and
+/// then it is the last one, if it went well); None: it was not its turn.
+fn in_turn<E>(
+    written: &mut u64,
+    turn: u64,
+    write: impl FnOnce() -> Result<(), E>,
+) -> Option<Result<(), E>> {
+    if turn < *written {
+        return None;
+    }
+    let done = write();
+    if done.is_ok() {
+        *written = turn;
+    }
+    Some(done)
+}
+
 /// Changes the user's ticks, and writes them down.
 fn change(how: impl FnOnce(&mut BTreeMap<String, u32>)) {
-    let text = {
+    change_as(how, false);
+}
+
+/// The same, for the game (`by_game`: what it ticks is told as it rose).
+fn change_as(how: impl FnOnce(&mut BTreeMap<String, u32>), by_game: bool) {
+    let (text, frozen) = {
         let mut s = state();
         how(ticks(&mut s));
         let s_ = &mut *s;
@@ -2430,15 +2829,15 @@ fn change(how: impl FnOnce(&mut BTreeMap<String, u32>)) {
                 s_.bases.entry(key.clone()).or_insert(far);
             }
         }
-        let text = file_text(&s);
-        if s.ticks_frozen {
-            return;
-        }
-        text
+        (text_now(&s), s.ticks_frozen)
     };
+    changed();
     super::guide::ticked();
-    if let Err(e) = store::write(FILE, &text) {
-        tracing::warn!("checklist: ticks not written: {e}");
+    if !by_game {
+        tally::ticked();
+    }
+    if !frozen {
+        write_ticks(text);
     }
 }
 
@@ -2474,6 +2873,8 @@ pub(crate) fn set_for_tests(counts: Option<Counts>, own: &[(&str, u32)], reading
     s.counts = counts;
     s.reading = reading;
     s.ticks = Some(own.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect());
+    drop(s);
+    changed();
 }
 
 /// What the game has of these lines, in percent.
@@ -2486,6 +2887,23 @@ pub(crate) fn shares_for_tests(pairs: &[(&str, f32)]) -> Counts {
     }
 }
 
+/// The view and the lines near their end over the list are left out (for
+/// the tests of the list as it was).
+#[cfg(test)]
+static PLAIN_FOR_TESTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn plain_for_tests() {
+    PLAIN_FOR_TESTS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn plain() -> bool {
+    #[cfg(test)]
+    return PLAIN_FOR_TESTS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(test))]
+    false
+}
+
 /// Which parts are unfolded; no name was asked for.
 #[cfg(test)]
 pub(crate) fn unfold_for_tests(open: [bool; 4]) {
@@ -2493,6 +2911,8 @@ pub(crate) fn unfold_for_tests(open: [bool; 4]) {
     s.open = open;
     s.shown.clear();
     s.groups.clear();
+    drop(s);
+    changed();
 }
 
 #[cfg(test)]
@@ -2585,7 +3005,6 @@ mod tests {
                             | "@read_fail"
                             | "@read_kept"
                             | "@pause"
-                            | "@set"
                             | "@tutorial"
                             | "@sound_style"
                             | "@map_pack"
@@ -2596,6 +3015,20 @@ mod tests {
                             | "@veil"
                             | "@map_title"
                             | "@all_lines"
+                            | "@stats_tab"
+                            | "@line_popup"
+                            | "@summary"
+                            | "@simple_view"
+                            | "@nearby"
+                            | "@nearby_range"
+                            | "@window_size"
+                            | "@window_side"
+                            | "@w_lines"
+                            | "@w_summary"
+                            | "@w_nearby"
+                            | "@w_simple"
+                            | "@w_size"
+                            | "@w_side"
                     );
                 assert_eq!(wants, !about.is_empty(), "{lang:?} {key}");
             }
@@ -2684,20 +3117,20 @@ mod tests {
     #[test]
     fn ticks_add_to_what_the_game_says() {
         let read = || shares(&[("waink", 37.0)]);
+        // Where the game is read a number of the user's own is not counted.
         let g = goal("waink", read(), Some(100), Source::Auto);
-        assert_eq!(
-            (g.have, g.by_hand(), g.tick()),
-            (100, true, Some(Tick::All))
-        );
-        let g = goal("waink", read(), Some(108), Source::Auto);
-        assert_eq!(g.tick(), Some(Tick::Off));
-        // Fewer than the game has: the game's.
-        let g = goal("waink", read(), Some(5), Source::Auto);
         assert_eq!(
             (g.have, g.by_hand(), g.tick()),
             (37, false, Some(Tick::Need))
         );
         // Only the ticks.
+        let g = goal("waink", read(), Some(100), Source::Hand);
+        assert_eq!(
+            (g.have, g.by_hand(), g.tick()),
+            (100, true, Some(Tick::All))
+        );
+        let g = goal("waink", read(), Some(108), Source::Hand);
+        assert_eq!(g.tick(), Some(Tick::Off));
         let g = goal("waink", read(), Some(5), Source::Hand);
         assert_eq!((g.have, g.by_hand()), (5, true));
         // All of it from the game: nothing to take back.
@@ -3506,6 +3939,28 @@ mod tests {
     }
 
     #[test]
+    fn what_a_step_is_about_fits_its_card() {
+        // The card on the right of a page 1240 wide (a 1080p game's), as
+        // the page paints it: two lines, one under when it has to be done.
+        let (x0, x1) = crate::checklist_page::spans(1240.0).1;
+        let room = (x1 - 18.0) - (x0 + 18.0);
+        let detail = crate::paint::font(16.0, 400);
+        let mut c = crate::paint::Canvas::new(8, 8).unwrap();
+        let mut long = Vec::new();
+        for s in &listed().steps {
+            for lang in Lang::ALL {
+                let (about, until) = s.about(lang);
+                let most = if until.is_empty() { 2 } else { 1 };
+                let lines = crate::map_page::wrapped(&mut c, about, detail, room, most);
+                if lines.last().is_some_and(|l| l.ends_with('…')) {
+                    long.push(format!("{} {lang:?}", s.tick_key()));
+                }
+            }
+        }
+        assert!(long.is_empty(), "cut: {long:?}");
+    }
+
+    #[test]
     fn names_wait_for_their_turn() {
         let names = |s: &State, line: &str| -> Vec<bool> {
             let had = standing(s, &Progress::new(), Source::Auto);
@@ -3572,16 +4027,21 @@ mod tests {
     fn a_count_kept_by_hand_stays() {
         // Of the 281 standout vehicles, as kept since test14.
         let s = with(None, parse_ticks("standout\t40\n"));
-        let had = standing(&s, &Progress::new(), Source::Auto);
-        let g = Goal::of(
-            line_of("standout"),
-            &s,
-            &Progress::new(),
-            Source::Auto,
-            &had,
-            &Default::default(),
-        );
-        assert_eq!((g.have, g.done()), (40, false));
+        let had_by = |source| {
+            let had = standing(&s, &Progress::new(), source);
+            let g = Goal::of(
+                line_of("standout"),
+                &s,
+                &Progress::new(),
+                source,
+                &had,
+                &Default::default(),
+            );
+            (g.have, g.done())
+        };
+        // Kept for the list ticked by hand; where the game is read, not counted.
+        assert_eq!(had_by(Source::Hand), (40, false));
+        assert_eq!(had_by(Source::Auto), (0, false));
         assert_eq!(parse_ticks("standout\t900\n").get("standout"), Some(&281));
     }
 
@@ -3840,5 +4300,164 @@ mod tests {
         // Locked for a moment: what is in the file must stay there.
         let (t, frozen) = ticks_from(Err(Error::from(ErrorKind::PermissionDenied)));
         assert!(t.is_empty() && frozen);
+    }
+
+    /// The lines as they stand with nothing done but all of `done`.
+    fn standing_with(done: &[&str]) -> Vec<Goal> {
+        let goal = |line: &'static Line| Goal {
+            line,
+            have: if done.contains(&line.key) {
+                line.all
+            } else {
+                0
+            },
+            found: 0,
+            floor: 0,
+        };
+        LINES.iter().map(goal).collect()
+    }
+
+    fn places_of_layer(key: &str) -> Range<usize> {
+        let d = map::data();
+        d.layers
+            .iter()
+            .find(|l| l.key == key)
+            .unwrap()
+            .places
+            .clone()
+    }
+
+    /// The places to go to (for the lines near their end and for what is
+    /// nearby): none that nothing would ever tell done, and none of a line
+    /// done to its last.
+    #[test]
+    fn places_nothing_tells_done_are_not_gone_to() {
+        let d = map::data();
+        let none = vec![Had::No; d.places.len()];
+        let open = places_open_of(&standing_with(&[]), &none, Source::Auto);
+        // Of the pool tables only those where someone is played against.
+        let pool = places_of_layer("pool");
+        let played = pool.clone().filter(|&i| !d.places[i].step.is_empty());
+        assert!((1..pool.len()).contains(&played.count()));
+        for i in pool.clone() {
+            let p = &d.places[i];
+            assert_eq!(open[i], !p.step.is_empty(), "{}", p.key);
+        }
+        // Of the arcade machines, the races and the ranges those the game
+        // or a step tells of.
+        for layer in ["arcade", "races", "range"] {
+            for i in places_of_layer(layer) {
+                let p = &d.places[i];
+                let told = !p.step.is_empty() || !p.game.is_empty();
+                assert_eq!(open[i], told, "{}", p.key);
+            }
+        }
+        // Where each place counts for its line, and where there is no line
+        // (a thing to tick): all of them.
+        assert!(places_of_layer("flamingos").all(|i| open[i]));
+        assert!(places_of_layer("bottles").all(|i| open[i]));
+        assert!(places_of_layer("safes").all(|i| open[i]));
+        // All ticked by hand: what can be ticked.
+        let by_hand = places_open_of(&standing_with(&[]), &none, Source::Hand);
+        assert!(pool.clone().all(|i| by_hand[i]));
+        for i in places_of_layer("arcade") {
+            assert_eq!(by_hand[i], !d.places[i].step.is_empty());
+        }
+        // A line done to its last: none of its places, however they stand.
+        let done = standing_with(&["pool", "flamingos", "arcade"]);
+        for source in [Source::Auto, Source::Hand] {
+            let open = places_open_of(&done, &none, source);
+            for layer in ["pool", "flamingos", "arcade"] {
+                assert!(!places_of_layer(layer).any(|i| open[i]), "{layer}");
+            }
+            assert!(places_of_layer("safes").all(|i| open[i]));
+        }
+        // One done is not gone to.
+        let first = places_of_layer("flamingos").start;
+        let mut had = none.clone();
+        had[first] = Had::Game;
+        let open = places_open_of(&standing_with(&[]), &had, Source::Auto);
+        assert!(!open[first] && open[first + 1]);
+    }
+
+    /// A line near its end sends to a place that can be done: of the pool
+    /// tables to one with someone to play against, and nowhere once the
+    /// line is done.
+    #[test]
+    fn a_line_near_its_end_sends_where_it_can_be_done() {
+        let d = map::data();
+        let none = vec![Had::No; d.places.len()];
+        // Only the pool is left.
+        let others: Vec<&str> = (LINES.iter().map(|l| l.key))
+            .filter(|&k| k != "pool")
+            .collect();
+        let goals = standing_with(&others);
+        let open = places_open_of(&goals, &none, Source::Auto);
+        let aims = aims_from(&goals, &open, None);
+        assert_eq!(aims.len(), 1);
+        assert_eq!(aims[0].goal.line.key, "pool");
+        assert!(!d.places[aims[0].place].step.is_empty());
+        // All done: no line to send anywhere.
+        let all: Vec<&str> = LINES.iter().map(|l| l.key).collect();
+        let goals = standing_with(&all);
+        let open = places_open_of(&goals, &none, Source::Auto);
+        assert!(aims_from(&goals, &open, None).is_empty());
+    }
+
+    /// Of two texts of the ticks written at once the newer stays, whichever
+    /// comes to the file last.
+    #[test]
+    fn an_older_text_of_the_ticks_is_not_written_over_a_newer() {
+        let mut file = Vec::new();
+        let mut written = 0;
+        let ok = Ok::<(), u8>(());
+        // The second text comes first, then the first one late.
+        assert_eq!(
+            in_turn(&mut written, 2, || {
+                file.push(2);
+                ok
+            }),
+            Some(ok)
+        );
+        assert_eq!(
+            in_turn(&mut written, 1, || {
+                file.push(1);
+                ok
+            }),
+            None
+        );
+        assert_eq!(
+            in_turn(&mut written, 3, || {
+                file.push(3);
+                ok
+            }),
+            Some(ok)
+        );
+        assert_eq!((written, &file[..]), (3, &[2, 3][..]));
+        // One that could not be written is not the last one written.
+        assert_eq!(in_turn(&mut written, 5, || Err(7)), Some(Err(7)));
+        assert_eq!(
+            in_turn(&mut written, 4, || {
+                file.push(4);
+                ok
+            }),
+            Some(ok)
+        );
+        assert_eq!((written, &file[..]), (4, &[2, 3, 4][..]));
+        // The turns are given in the order the texts are made.
+        let s = with(None, BTreeMap::new());
+        let (first, _) = text_now(&s);
+        let (second, _) = text_now(&s);
+        assert!(second > first);
+    }
+
+    /// A line of money has no milestones on its bar ($10 of $100,000).
+    #[test]
+    fn only_lines_of_things_have_milestones() {
+        let things = |key| goal(key, None, None, Source::Hand).counts_things();
+        assert!(things("waink") && things("story"));
+        for line in LINES.iter().filter(|l| l.unit == Unit::Dollars) {
+            assert!(!things(line.key), "{}", line.key);
+        }
     }
 }

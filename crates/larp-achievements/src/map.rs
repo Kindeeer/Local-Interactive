@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use super::checklist::{self, Had};
 use super::{Filter, Here, Item, Lang, folded};
 
+pub(crate) mod cooldown;
+
 /// Metres from the world's middle to its edge.
 pub(crate) const EDGE: f32 = 16384.0;
 /// How far the map can be looked at: metres a unit (a pixel at 1080 rows).
@@ -33,7 +35,20 @@ pub(crate) struct Layer {
     pub(crate) each: bool,
     /// Each whole set of them does.
     pub(crate) sets: bool,
+    /// Its places are there again some time after they were had (robbed,
+    /// emptied...).
+    pub(crate) again: bool,
+    /// How long its places are not there again (`cd=`), unless their own say.
+    pub(crate) rule: Option<cooldown::Rule>,
     pub(crate) places: Range<usize>,
+}
+
+impl Layer {
+    /// Nothing of it is ever done (a shop, a cash machine...): told apart on
+    /// the map from what is to be had.
+    pub(crate) fn service(&self) -> bool {
+        !self.ticks && self.line.is_empty()
+    }
 }
 
 #[derive(Debug)]
@@ -50,8 +65,8 @@ pub(crate) struct Place {
     /// The checklist's step it is ("<line>/<step>"), or its steps, with
     /// commas between.
     pub(crate) step: &'static str,
-    /// How high it is, in metres over the sea.
-    pub(crate) z: i32,
+    /// How high it is, in metres over the sea, where that is known.
+    pub(crate) z: Option<i32>,
     /// It is only somewhere about there.
     pub(crate) about: bool,
     /// What the game keeps it under: one, or each thing that lies there
@@ -62,6 +77,8 @@ pub(crate) struct Place {
     /// The first place of its layer of the very same thing: a card or a
     /// watch that may lie at one of several places, a book's copies.
     pub(crate) same: usize,
+    /// How long it is not there again once had (`cd=`), where its own.
+    pub(crate) rule: Option<cooldown::Rule>,
 }
 
 /// How far a code is the one to type in.
@@ -228,6 +245,12 @@ fn parse(text: &'static str) -> Data {
         let at = |i: usize| f.get(i).copied().unwrap_or("");
         let n = |i: usize| at(i).parse::<usize>().unwrap_or(0);
         let m = |i: usize| at(i).parse::<f32>().unwrap_or(0.0);
+        // (`cd=` and its rule, among the fields from `from` on.)
+        let rule = |from: usize| {
+            (f.iter().skip(from))
+                .find_map(|f| f.strip_prefix("cd="))
+                .and_then(cooldown::Rule::parse)
+        };
         let hashes = |i: usize| -> Vec<u32> {
             (at(i).split(','))
                 .filter_map(|h| u32::from_str_radix(h, 16).ok())
@@ -250,6 +273,8 @@ fn parse(text: &'static str) -> Data {
                     ticks: at(3).contains('t'),
                     each: at(3).contains('c'),
                     sets: at(3).contains('s'),
+                    again: at(3).contains('r'),
+                    rule: rule(4),
                     places: from..from,
                 });
                 if let Some(g) = d.groups.last_mut() {
@@ -272,10 +297,12 @@ fn parse(text: &'static str) -> Data {
                     photos: (at(5).split(',')).filter_map(|p| p.parse().ok()).collect(),
                     about: at(6) == "~",
                     step: at(7),
-                    z: at(8).parse().unwrap_or(0),
+                    // (0 is what the lists have where it is not known.)
+                    z: at(8).parse().ok().filter(|&z| z != 0),
                     game: hashes(9),
                     n: 0,
                     same: i,
+                    rule: rule(10),
                 });
                 d.by_key.insert(at(0), i);
                 if !at(7).is_empty() {
@@ -367,6 +394,11 @@ pub(crate) fn place_of(key: &str) -> Option<usize> {
     data().by_key.get(key).copied()
 }
 
+/// The place of the checklist's step `key` ("<line>/<step>"), if any.
+pub(crate) fn place_of_step(key: &str) -> Option<usize> {
+    data().by_step.get(key).copied()
+}
+
 /// The animal, vehicle or weapon called `key`, if there is one.
 pub(crate) fn met_of(key: &str) -> Option<usize> {
     data().by_met.get(key).copied()
@@ -399,7 +431,7 @@ pub(crate) fn counted<'a>(keys: impl Iterator<Item = &'a str>) -> HashMap<&'stat
 
 // ------------------------------------------------------------ the names
 
-const NAMES: [(Lang, &str); 13] = [
+const NAMES: [(Lang, &str); 14] = [
     (Lang::En, include_str!("map/names-en.txt")),
     (Lang::Pl, include_str!("map/names-pl.txt")),
     (Lang::De, include_str!("map/names-de.txt")),
@@ -413,6 +445,7 @@ const NAMES: [(Lang, &str); 13] = [
     (Lang::ZhHans, include_str!("map/names-zh-hans.txt")),
     (Lang::ZhHant, include_str!("map/names-zh-hant.txt")),
     (Lang::Tr, include_str!("map/names-tr.txt")),
+    (Lang::Uk, include_str!("map/names-uk.txt")),
 ];
 
 type Names = HashMap<&'static str, (&'static str, &'static str)>;
@@ -424,10 +457,16 @@ pub(crate) fn told(lang: Lang, key: &str) -> (&'static str, &'static str) {
     named(lang, &format!("a.{key}"))
 }
 
+/// What a statistic or a group of them is called, and the sentence about it
+/// (`t.<key>`).
+pub(crate) fn stat_named(lang: Lang, key: &str) -> (&'static str, &'static str) {
+    named(lang, &format!("t.{key}"))
+}
+
 /// What `key` is called and the hint about it ("": none), in `lang` or in
 /// English.
 fn named(lang: Lang, key: &str) -> (&'static str, &'static str) {
-    static READ: [OnceLock<Names>; 13] = [const { OnceLock::new() }; 13];
+    static READ: [OnceLock<Names>; 14] = [const { OnceLock::new() }; 14];
     let of = |at: usize| {
         READ[at]
             .get_or_init(|| {
@@ -467,6 +506,23 @@ pub(crate) fn layer_name(lang: Lang, layer: &Layer) -> &'static str {
     }
 }
 
+/// What is said of a place's kind ("": nothing).
+pub(crate) fn sub_hint(lang: Lang, p: &Place) -> &'static str {
+    if p.sub.is_empty() {
+        return "";
+    }
+    named(lang, &format!("s.{}", p.sub)).1
+}
+
+/// A place that can be ticked which the game never reports: only a tick by
+/// hand counts it. (A bottle counts once one has been there.)
+pub(crate) fn by_hand(place: usize) -> bool {
+    let d = data();
+    let p = &d.places[place];
+    let layer = &d.layers[p.layer];
+    layer.ticks && p.step.is_empty() && p.game.is_empty() && layer.key != "bottles"
+}
+
 /// What a place is of, when its layer has more than one kind.
 pub(crate) fn sub_name(lang: Lang, p: &Place) -> &'static str {
     if p.sub.is_empty() {
@@ -475,13 +531,45 @@ pub(crate) fn sub_name(lang: Lang, p: &Place) -> &'static str {
     named(lang, &format!("s.{}", p.sub)).0
 }
 
+/// What the titles are made for: what is done (the checklist's changes),
+/// the language, whether the names to come are kept back, and where what is
+/// done is from.
+type TitlesFor = (u64, Lang, bool, checklist::Source);
+
 /// What the missions' places are called, as the checklist has it, and which
-/// of the names are kept back; made anew with the lists.
-static TITLES: Mutex<Option<HashMap<String, (String, bool)>>> = Mutex::new(None);
+/// of the names are kept back, and what they were made for: made anew
+/// whenever that is not as it is now. (Another save loaded with the page
+/// closed, and the card nearby would name a mission not reached in it.)
+static TITLES: Mutex<Option<(TitlesFor, HashMap<String, (String, bool)>)>> = Mutex::new(None);
+
+fn titles_for() -> TitlesFor {
+    let c = super::config();
+    (checklist::changes(), c.lang, c.veil, c.checklist)
+}
+
+/// The titles as they are now, for `f`.
+fn with_titles<T>(f: impl FnOnce(&HashMap<String, (String, bool)>) -> T) -> T {
+    let now = titles_for();
+    {
+        let titles = TITLES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((made_for, titles)) = &*titles
+            && *made_for == now
+        {
+            return f(titles);
+        }
+    }
+    // (Not with them held: the checklist is asked. What changes meanwhile
+    // has another number, and they are made again.)
+    let made = checklist::titles();
+    let mut titles = TITLES.lock().unwrap_or_else(PoisonError::into_inner);
+    f(&titles.insert((now, made)).1)
+}
 
 fn title(p: &Place) -> Option<(String, bool)> {
-    let titles = TITLES.lock().unwrap_or_else(PoisonError::into_inner);
-    titles.as_ref()?.get(p.step).cloned()
+    if p.step.is_empty() {
+        return None;
+    }
+    with_titles(|titles| titles.get(p.step).cloned())
 }
 
 /// Whether what a place is of is kept back, as a mission to come is.
@@ -499,37 +587,42 @@ pub(crate) fn photos_of(place: usize) -> &'static [usize] {
     }
 }
 
-/// What a place is called: its own name, or what it is and its number.
+/// What a place is called: its own name (or its step's); else what it is,
+/// one of them, and by what: a place one knows the town by near it, or
+/// its district ("Pool · Tasty Temaki"); its number when neither is there.
 pub(crate) fn place_name(lang: Lang, i: usize) -> String {
-    let p = &data().places[i];
+    /// So near a known place a place is called by it.
+    const BY: f32 = 400.0;
+    let d = data();
+    let p = &d.places[i];
     let (name, _) = named(lang, p.key);
     if !name.is_empty() {
         return name.to_owned();
     }
-    if !p.step.is_empty()
-        && let Some((title, _)) = title(p)
-    {
+    if let Some((title, _)) = title(p) {
         return title;
     }
-    let what = match sub_name(lang, p) {
-        "" => layer_name(lang, &data().layers[p.layer]),
-        sub => sub,
+    let layer = &d.layers[p.layer];
+    let one = checklist::word(lang, &format!("@one_{}", layer.key));
+    let what = match (one, sub_name(lang, p)) {
+        ("", "") => layer_name(lang, layer),
+        ("", sub) => sub,
+        (one, _) => one,
     };
-    format!("{what} #{}", p.n)
-}
-
-/// What there is to say about where a place is.
-pub(crate) fn place_hint(lang: Lang, i: usize) -> &'static str {
-    if data().places[i].about {
-        return checklist::word(lang, "@about");
+    let by = match landmark(i).filter(|n| n.1 < BY) {
+        Some((o, _)) => named(lang, d.places[o].key).0,
+        None => district(p.x, p.y),
+    };
+    if by.is_empty() {
+        format!("{what} #{}", p.n)
+    } else {
+        format!("{what} · {by}")
     }
-    named(lang, data().places[i].key).1
 }
 
-/// What is near a place, and how far under water it is: "Near: Burger Shot,
-/// 120 m".
-pub(crate) fn place_near(lang: Lang, i: usize) -> String {
-    /// The places one knows the town by: those of a name that are no secret.
+/// The place one knows the town by nearest to place `i` (of a name, no
+/// secret: shops, bars, banks), and how far it is.
+fn landmark(i: usize) -> Option<(usize, f32)> {
     fn known() -> &'static [usize] {
         static KNOWN: OnceLock<Vec<usize>> = OnceLock::new();
         KNOWN.get_or_init(|| {
@@ -547,24 +640,271 @@ pub(crate) fn place_near(lang: Lang, i: usize) -> String {
     }
     let d = data();
     let p = &d.places[i];
-    let mut out = Vec::new();
-    let near = known()
+    known()
         .iter()
         .filter(|&&o| o != i)
         .map(|&o| (o, (d.places[o].x - p.x).hypot(d.places[o].y - p.y)))
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((o, far)) = near.filter(|n| n.1 < 1500.0) {
-        let far = ((far / 10.0).round() as u32 * 10).max(10);
-        let name = place_name(lang, o);
-        out.push(format!(
-            "{}: {name}, {far} m",
-            checklist::word(lang, "@near")
-        ));
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// What there is to say about where a place is.
+pub(crate) fn place_hint(lang: Lang, i: usize) -> &'static str {
+    if data().places[i].about {
+        return checklist::word(lang, "@about");
     }
-    if p.z < -3 {
-        out.push(format!("{}: {} m", checklist::word(lang, "@deep"), -p.z));
+    named(lang, data().places[i].key).1
+}
+
+/// What is near a place, and how far under water it is: "Near: Burger Shot,
+/// 120 m".
+pub(crate) fn place_near(lang: Lang, i: usize) -> String {
+    let p = &data().places[i];
+    let mut out = Vec::new();
+    if let Some((o, far)) = landmark(i).filter(|n| n.1 < 1500.0) {
+        let far = super::guide::far_text(lang, super::guide::shown_metres(far));
+        let name = place_name(lang, o);
+        out.push(format!("{}: {name}, {far}", checklist::word(lang, "@near")));
+    }
+    if let Some(z) = p.z.filter(|&z| z < -3) {
+        out.push(format!("{}: {} m", checklist::word(lang, "@deep"), -z));
     }
     out.join("  ·  ")
+}
+
+/// Where a place is, as its words say it: on a roof, under water...
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Water,
+    Cave,
+    Underground,
+    Basement,
+    Garage,
+    Roof,
+    Balcony,
+    Boat,
+    Bridge,
+}
+
+impl Spot {
+    #[cfg(test)]
+    pub(crate) const ALL: [Spot; 9] = [
+        Spot::Water,
+        Spot::Cave,
+        Spot::Underground,
+        Spot::Basement,
+        Spot::Garage,
+        Spot::Roof,
+        Spot::Balcony,
+        Spot::Boat,
+        Spot::Bridge,
+    ];
+
+    /// It in words: "On a roof".
+    pub(crate) fn word(self, lang: Lang) -> &'static str {
+        checklist::word(
+            lang,
+            match self {
+                Spot::Water => "@where_water",
+                Spot::Cave => "@where_cave",
+                Spot::Underground => "@where_under",
+                Spot::Basement => "@where_basement",
+                Spot::Garage => "@where_garage",
+                Spot::Roof => "@where_roof",
+                Spot::Balcony => "@where_balcony",
+                Spot::Boat => "@where_boat",
+                Spot::Bridge => "@where_bridge",
+            },
+        )
+    }
+}
+
+/// Where a place is, where its words say it plainly (and it is not only
+/// somewhere about there): read once, for all places.
+pub(crate) fn spot(place: usize) -> Option<Spot> {
+    static READ: OnceLock<Vec<Option<Spot>>> = OnceLock::new();
+    READ.get_or_init(|| {
+        (data().places.iter())
+            .map(|p| spot_in(named(Lang::En, p.key).1).filter(|_| !p.about))
+            .collect()
+    })
+    .get(place)
+    .copied()
+    .flatten()
+}
+
+/// Where a place is in its words (English), from where it is said (up to
+/// the first full stop or semicolon), the most telling where several are:
+/// under water, in a cave, under ground, in a basement, in a garage, on a
+/// roof, on a balcony, on a boat, under a bridge. Not where it is
+/// only aimed at from afar, nor where a jump only lands.
+fn spot_in(text: &str) -> Option<Spot> {
+    const UNDER: [&str; 3] = ["under", "beneath", "below"];
+    let first = text.split(['.', ';']).next().unwrap_or("");
+    let said: Vec<&str> = first
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let lower: Vec<String> = said.iter().map(|w| w.to_lowercase()).collect();
+    let w: Vec<&str> = lower.iter().map(String::as_str).collect();
+    let has = |of: &[&str]| w.iter().any(|x| of.contains(x));
+    // One of `a`, then one of `b` at most `gap` words on.
+    let then = |a: &[&str], b: &[&str], gap: usize| {
+        (0..w.len())
+            .any(|i| a.contains(&w[i]) && w[i + 1..].iter().take(gap).any(|x| b.contains(x)))
+    };
+    match w.first().copied() {
+        None | Some("aim" | "scan") => return None,
+        // A jump: only where it starts.
+        Some("launch" | "leap") => {
+            let to = ["over", "onto", "across", "into", "to"];
+            let end = w.iter().position(|x| to.contains(x)).unwrap_or(w.len());
+            return on_roof(&w[..end]).then_some(Spot::Roof);
+        }
+        _ => {}
+    }
+    let deep = w
+        .windows(3)
+        .any(|t| t[0].parse::<u32>().is_ok() && t[1] == "m" && t[2] == "deep");
+    if deep || has(&["underwater", "submerged", "seabed", "seafloor"]) {
+        return Some(Spot::Water);
+    }
+    // ("Cougar's Cave" is a shop.)
+    // One of `of`, not in a name ("Cougar's Cave", "Fuji Kitchen"): in
+    // small letters, or the first word.
+    let said_of = |of: &[&str]| {
+        (said.iter().zip(&w).enumerate())
+            .any(|(i, (s, low))| of.contains(low) && (i == 0 || low == s))
+    };
+    if said_of(&["cave", "caves", "cavern"]) && !has(&["mouth", "start"]) {
+        return Some(Spot::Cave);
+    }
+    if (has(&["underground", "sewer", "sewers"]) && !has(&["grate", "hatch"]))
+        || then(
+            &["in", "inside", "through", "follow"],
+            &["tunnel", "tunnels"],
+            3,
+        )
+        || then(&["in", "inside"], &["bunker"], 4)
+        || then(&["bunker"], &["in"], 1)
+        || then(&["basement"], &["level"], 1)
+    {
+        return Some(Spot::Underground);
+    }
+    if has(&["basement", "cellar"]) && !has(&["climb"]) {
+        return Some(Spot::Basement);
+    }
+    let garage = then(&["in", "inside", "within"], &["garage"], 5)
+        || (w.first() == Some(&"garage") && w.get(1) == Some(&"of"));
+    let not_in = [
+        "roof", "rooftop", "level", "floor", "deck", "top", "above", "outside", "door", "doors",
+    ];
+    if garage && !has(&not_in) {
+        return Some(Spot::Garage);
+    }
+    if on_roof(&w) {
+        return Some(Spot::Roof);
+    }
+    let balcony = has(&["balcony", "balconies"]) && !then(&["by"], &["balcony"], 2);
+    if balcony && !has(&["beyond"]) {
+        return Some(Spot::Balcony);
+    }
+    if then(&["on", "aboard"], &["boat", "barge", "yacht", "ship"], 3) && !has(&["trailer"]) {
+        return Some(Spot::Boat);
+    }
+    if then(&UNDER, &["bridge", "overpass", "flyover"], 4) {
+        return Some(Spot::Bridge);
+    }
+    None
+}
+
+/// Whether the words (lower case) say a place is on a roof: a roof, or on
+/// top of a building, and not under one, a vehicle's, one with something
+/// else on it, one only gone through or its ladder.
+fn on_roof(w: &[&str]) -> bool {
+    const ROOF: [&str; 4] = ["roof", "rooftop", "roofs", "rooftops"];
+    const NOT: [&str; 14] = [
+        "room",
+        "office",
+        "enter",
+        "not",
+        "doghouse",
+        "wagon",
+        "camper",
+        "van",
+        "truck",
+        "bus",
+        "trailer",
+        "caravan",
+        "windowsill",
+        "collapsed",
+    ];
+    let then = |a: &[&str], b: &[&str], gap: usize| {
+        (0..w.len())
+            .any(|i| a.contains(&w[i]) && w[i + 1..].iter().take(gap).any(|x| b.contains(x)))
+    };
+    let top = w.windows(3).any(|t| t == ["on", "top", "of"]);
+    let roof = w.iter().any(|x| ROOF.contains(x));
+    // A car's roof, but not a car park's.
+    let car = (0..w.len()).any(|i| w[i] == "car" && w.get(i + 1) != Some(&"park"));
+    (roof || top)
+        && !car
+        && !w.iter().any(|x| NOT.contains(x))
+        && !then(&["under", "beneath", "below"], &ROOF, 3)
+        && !then(&["with"], &ROOF, 8)
+        && !then(&ROOF, &["ladder", "hatch"], 1)
+        && !(top && !roof && then(&["top"], &["the", "a", "an"], 2))
+}
+
+/// How a vehicle or a weapon does, rated 0 to 10.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Perf {
+    /// Speed, acceleration, handling, off-road, strength.
+    Car([Option<f32>; 5]),
+    /// Damage, accuracy, handling, range; the magazine and the price.
+    Gun([Option<f32>; 4], Option<u32>, Option<u32>),
+}
+
+/// How `key` does: a step's (line/name), or an animal's, vehicle's or
+/// weapon's.
+pub(crate) fn perf(key: &str) -> Option<&'static Perf> {
+    static READ: OnceLock<HashMap<&'static str, Perf>> = OnceLock::new();
+    READ.get_or_init(|| {
+        let read = |l: &'static str| {
+            let mut f = l.split('|');
+            let key = f.next()?;
+            let kind = f.next()?;
+            let v: Vec<&str> = f.collect();
+            let n = |i: usize| v.get(i).and_then(|s| s.parse::<f32>().ok());
+            let u = |i: usize| v.get(i).and_then(|s| s.parse::<u32>().ok());
+            let perf = match kind {
+                "v" => Perf::Car(std::array::from_fn(n)),
+                "w" => Perf::Gun(std::array::from_fn(n), u(4), u(5)),
+                _ => return None,
+            };
+            Some((key, perf))
+        };
+        (include_str!("map/stats.txt").lines())
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(read)
+            .collect()
+    })
+    .get(key)
+}
+
+/// The gun shops that sell the weapon `key`, as far as known (none: it is
+/// not known to be sold).
+pub(crate) fn sold_at(key: &str) -> Vec<usize> {
+    static READ: OnceLock<HashMap<&'static str, Vec<&'static str>>> = OnceLock::new();
+    let all = READ.get_or_init(|| {
+        (include_str!("map/sold.txt").lines())
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('|'))
+            .map(|(k, v)| (k, v.split(',').collect()))
+            .collect()
+    });
+    (all.get(key).into_iter().flatten())
+        .filter_map(|p| place_of(p))
+        .collect()
 }
 
 /// What there is to say about a weapon: where it is got.
@@ -666,6 +1006,8 @@ pub(crate) struct Lists {
     pub(crate) pins: Vec<(usize, bool)>,
     /// Those of them robbed that the game does not have as done yet.
     pub(crate) robbed: HashSet<usize>,
+    /// Those of them not there again yet (their timers run): grey.
+    pub(crate) cooling: HashSet<usize>,
     /// Where animals or vehicles are: x, y, how many, in cells of 32 m.
     pub(crate) heat: Vec<(u16, u16, u8)>,
 }
@@ -719,7 +1061,7 @@ fn look_for_me() -> bool {
         (None, None) => true,
         (Some(a), Some(b)) => {
             let turn = a.ahead.0 * b.ahead.0 + a.ahead.1 * b.ahead.1;
-            (a.x - b.x).hypot(a.y - b.y) < 1.0 && turn > 0.998
+            (a.x - b.x).hypot(a.y - b.y) < 1.0 && (a.z - b.z).abs() < 1.0 && turn > 0.998
         }
         _ => false,
     };
@@ -727,6 +1069,12 @@ fn look_for_me() -> bool {
         me.now = now;
     }
     !same
+}
+
+/// Where the player is now, asked of the game first.
+pub(crate) fn me_now() -> Option<Here> {
+    look_for_me();
+    me()
 }
 
 /// Where the player is, if that is known.
@@ -798,6 +1146,11 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The layers the map's tab shows (as the user switched them on there).
+pub(crate) fn layers_on() -> Vec<usize> {
+    state().on().0.iter().copied().collect()
+}
+
 /// The map takes the sticks, the d-pad and the keys.
 static FOCUS: AtomicBool = AtomicBool::new(false);
 /// It slides to somewhere.
@@ -823,15 +1176,16 @@ fn layers_of(line: &str) -> impl Iterator<Item = (usize, &'static str)> {
         .layers
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.line == line && !line.is_empty())
+        // (Beside the weapons are the shops that sell them.)
+        .filter(|(_, l)| l.line == line && !line.is_empty() || line == WEAPONS && l.key == "guns")
         .map(|(i, _)| i)
         .collect::<Vec<_>>()
         .into_iter()
         .map(move |i| (i, sub))
 }
 
-/// The line of the checklist with the weapons: what is beside it is no map,
-/// only their pictures.
+/// The line of the checklist with the weapons: beside it is the map of the
+/// gun shops, and the weapon chosen.
 pub(crate) const WEAPONS: &str = "weapons";
 
 /// Whether `line` is about animals, vehicles or weapons, and not places.
@@ -911,7 +1265,8 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
         return;
     }
     let had = checklist::places_had();
-    *TITLES.lock().unwrap_or_else(PoisonError::into_inner) = Some(checklist::titles());
+    // (The titles for what is done now, before the map's own state is held.)
+    with_titles(|_| ());
     let d = data();
     let mut s = state();
     s.at = if filter == Filter::Map {
@@ -944,11 +1299,16 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
         }
         species.into_iter().for_each(&mut add);
     } else {
+        // A weapon chosen: the shops that sell it.
+        let sold = (line == WEAPONS)
+            .then(|| s.species.map(|w| sold_at(d.species[w].key)))
+            .flatten();
         for (layer, sub) in layers_of(line) {
             lists.pins.extend(
                 d.layers[layer]
                     .places
                     .clone()
+                    .filter(|p| sold.as_ref().is_none_or(|sold| sold.contains(p)))
                     .filter(|&p| sub.is_empty() || d.places[p].sub == sub)
                     .filter(|&p| s.set.is_empty() || d.places[p].sub == s.set)
                     .map(|p| (p, had[p].done())),
@@ -959,6 +1319,11 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
     lists.robbed = (lists.pins.iter())
         .filter(|p| had[p.0] == Had::Tried)
         .map(|p| p.0)
+        .collect();
+    let grey = cooldown::grey();
+    lists.cooling = (lists.pins.iter())
+        .map(|p| p.0)
+        .filter(|p| grey.contains(p))
         .collect();
     lists.heat = heat
         .into_iter()
@@ -988,17 +1353,19 @@ pub(crate) struct Scene {
     /// tick taken back).
     pub(crate) had: Had,
     pub(crate) tick: Option<bool>,
+    /// What pressing on it does to its timer: starts it, or takes it back
+    /// (it is pressed for that instead of a tick); and what its timer says.
+    pub(crate) timer: Option<bool>,
+    pub(crate) cooling: Option<cooldown::Status>,
     pub(crate) focus: bool,
     pub(crate) large: Option<usize>,
     /// The animal or vehicle chosen beside the checklist.
     pub(crate) met: Option<usize>,
-    /// The weapon whose picture shows instead of a map.
-    pub(crate) weapon: Option<usize>,
     pub(crate) me: Option<Here>,
 }
 
 pub(crate) fn scene() -> Scene {
-    let (view, lists, chosen, large, met, weapons) = {
+    let (view, lists, chosen, large, met) = {
         let s = state();
         let list = s.at == CHECKLIST;
         (
@@ -1007,30 +1374,19 @@ pub(crate) fn scene() -> Scene {
             s.chosen[s.at],
             s.large,
             s.species.filter(|_| list),
-            list && s.line == WEAPONS,
         )
     };
-    // (Before one is chosen, the next one to find.)
-    let weapon = weapons
-        .then(|| {
-            let all = || (0..data().species.len()).filter(|&i| data().species[i].what == WEAPONS);
-            met.or_else(|| {
-                let had = checklist::mets_had();
-                all().find(|&i| !had[i].done())
-            })
-            .or_else(|| all().next())
-        })
-        .flatten();
     let had = chosen.map_or(Had::No, checklist::place_had);
     Scene {
         view,
         chosen,
         had,
         tick: chosen.and_then(|c| can_tick(c, had)),
+        timer: chosen.and_then(timer_of),
+        cooling: chosen.and_then(cooldown::status),
         focus: map_focused(),
         large: large.filter(|_| chosen.is_some() || met.is_some()),
         met,
-        weapon,
         me: me(),
         lists,
     }
@@ -1048,7 +1404,44 @@ pub(crate) fn tick_word() -> Option<&'static str> {
         let s = state();
         s.chosen[s.at]
     };
-    word_of(chosen.and_then(can_tick_now))
+    let place = chosen?;
+    match timer_of(place) {
+        Some(on) => Some(timer_word(on)),
+        None => word_of(can_tick_now(place)),
+    }
+}
+
+/// What pressing does to a place's timer, as a word of the languages' files.
+pub(crate) fn timer_word(on: bool) -> &'static str {
+    if on { "@cd_mark" } else { "@cd_clear" }
+}
+
+/// Whether pressing on `place` starts its timer (true) or takes it back,
+/// instead of ticking it: None where it ticks (or does nothing). A place
+/// there again after a while is pressed for its timer, its tick being the
+/// game's; where the checklist is ticked by hand only, it is ticked as
+/// ever, and its timer goes with the tick (`press`).
+pub(crate) fn timer_of(place: usize) -> Option<bool> {
+    let can = cooldown::can(place)?;
+    let by_hand = checklist::numbers_by_hand() && can_tick_now(place).is_some();
+    (!by_hand).then_some(can)
+}
+
+/// Presses on `place`: its timer, or its tick (and with that its timer
+/// where it has one); false when nothing is done.
+fn press(place: usize) -> bool {
+    if let Some(on) = timer_of(place) {
+        cooldown::set(place, on);
+        return true;
+    }
+    let Some(on) = can_tick_now(place) else {
+        return false;
+    };
+    checklist::place_ticked(place, on);
+    if cooldown::repeats(place) {
+        cooldown::set(place, on);
+    }
+    true
 }
 
 fn word_of(ticks: Option<bool>) -> Option<&'static str> {
@@ -1373,8 +1766,10 @@ pub(crate) fn bunches(lists: &Lists, m: f32) -> Vec<Bunch> {
                     let far = (q.x - p.x).hypot(q.y - p.y);
                     let another = q.layer != p.layer;
                     let robbed = |p| lists.robbed.contains(p);
+                    let cooling = |p| lists.cooling.contains(p);
                     if g.done == done
                         && robbed(&g.place) == robbed(&place)
+                        && cooling(&g.place) == cooling(&place)
                         && far < if another { other } else { near }
                         && best.is_none_or(|b| (another, far) < (b.0, b.1))
                     {
@@ -1456,14 +1851,7 @@ pub(crate) fn tick() -> bool {
         let s = state();
         s.chosen[s.at]
     };
-    let Some(place) = chosen else {
-        return false;
-    };
-    let Some(on) = can_tick(place, checklist::place_had(place)) else {
-        return false;
-    };
-    checklist::place_ticked(place, on);
-    true
+    chosen.is_some_and(press)
 }
 
 /// The chosen place's photo is shown large, then the next one, then small
@@ -1515,8 +1903,7 @@ pub(crate) fn turned(i: usize, n: usize, on: bool) -> usize {
 /// The photo of the animal or vehicle chosen beside the checklist.
 fn photo_met(s: &State) -> Option<usize> {
     let of = &data().species[s.species.filter(|_| s.at == CHECKLIST)?];
-    of.photo
-        .filter(|_| of.what != WEAPONS && super::pack::has_pack())
+    of.photo.filter(|_| super::pack::has_pack())
 }
 
 /// Whether what is chosen beside the checklist has a photo, to be looked at
@@ -1528,6 +1915,13 @@ pub(crate) fn has_photo() -> bool {
             Some(p) => !photos_of(p).is_empty(),
             None => photo_met(&s).is_some(),
         }
+}
+
+/// Whether the place chosen on the map's own tab has a photo (while the map
+/// has the pad, its button looks at it large: [`enlarge`]).
+pub(crate) fn tab_has_photo() -> bool {
+    let s = state();
+    s.at == TAB && s.chosen[s.at].is_some_and(|p| !photos_of(p).is_empty())
 }
 
 /// Puts the large photo away; false when there was none.
@@ -1550,6 +1944,7 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
     };
     if due && super::on_a_map() && look_for_me() {
         super::show_map();
+        super::near_moved();
     }
     if !focused && !SLIDES.load(Ordering::Relaxed) {
         return;
@@ -1812,6 +2207,10 @@ pub(crate) fn met_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
 /// The places of a line of the checklist, one by one; those of more than one
 /// layer under headings.
 pub(crate) fn place_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
+    // (The gun shops beside the weapons are only on the map.)
+    if line == WEAPONS {
+        return Vec::new();
+    }
     let d = data();
     let had = checklist::places_had();
     let open = state().open.clone();
@@ -2057,10 +2456,9 @@ pub(crate) fn choose(row: &Row) -> Did {
             s.keep();
         }
         Row::Place { place, .. } => {
-            let Some(on) = can_tick_now(*place) else {
+            if !press(*place) {
                 return Did::Entered;
-            };
-            checklist::place_ticked(*place, on);
+            }
         }
         Row::Layer { layer, on, .. } => {
             let mut s = state();
@@ -2149,6 +2547,13 @@ pub(crate) fn choose_for_tests(place: usize) {
     s.chosen[s.at] = Some(place);
 }
 
+/// Chooses `place`, or none; what was chosen before.
+#[cfg(test)]
+pub(crate) fn chosen_for_tests(place: Option<usize>) -> Option<usize> {
+    let s = &mut *state();
+    std::mem::replace(&mut s.chosen[s.at], place)
+}
+
 #[cfg(test)]
 pub(crate) fn look_for_tests(x: f32, y: f32, m: f32) {
     let mut s = state();
@@ -2177,6 +2582,192 @@ pub(crate) fn me_for_tests(here: Option<Here>) {
 mod tests {
     use super::*;
 
+    /// Where a place is, as its words say it plainly; not where they only
+    /// mention it.
+    #[test]
+    fn where_a_place_is_is_read_from_its_words() {
+        let cases = [
+            ("Up on the Neo Paloma apartments rooftop.", Some(Spot::Roof)),
+            (
+                "A bar on the roof of the Vice Rowing Club.",
+                Some(Spot::Roof),
+            ),
+            (
+                "Ride the Capri hotel lift to the roof: a mini golf hole.",
+                Some(Spot::Roof),
+            ),
+            (
+                "A Maverick helicopter is usually parked here on top of Pegassi Residences.",
+                Some(Spot::Roof),
+            ),
+            (
+                "Launch from the Gator Plaza garage roof edge, onto SW 10th Ave.",
+                Some(Spot::Roof),
+            ),
+            (
+                "Underwater, under a natural stone bridge.",
+                Some(Spot::Water),
+            ),
+            (
+                "29 m deep due east of the southernmost beach mansion.",
+                Some(Spot::Water),
+            ),
+            (
+                "Big cave, short walk west of a deserted campsite.",
+                Some(Spot::Cave),
+            ),
+            (
+                "Dirty mattress in a buried bunker in the forest.",
+                Some(Spot::Underground),
+            ),
+            (
+                "VIP area of the Sahara Arena car park, second basement level.",
+                Some(Spot::Underground),
+            ),
+            (
+                "Ajax Gym basement: on the pool table.",
+                Some(Spot::Basement),
+            ),
+            (
+                "Chest freezer in the garage under that blue house.",
+                Some(Spot::Garage),
+            ),
+            (
+                "Alley off East Royale St: card beneath a chair on a stone balcony.",
+                Some(Spot::Balcony),
+            ),
+            (
+                "On a boat right by the construction site.",
+                Some(Spot::Boat),
+            ),
+            (
+                "Beneath the rail bridge on the Kelly River.",
+                Some(Spot::Bridge),
+            ),
+            ("Bedside table of the northwest bedroom.", None),
+            (
+                "Couch inside a big house's garage at the corner of Mamey Cir.",
+                Some(Spot::Garage),
+            ),
+            ("Round table by the balcony in the upstairs bedroom.", None),
+            (
+                "Table corner under a gazebo, patio of a room near the roundabout.",
+                None,
+            ),
+            (
+                "Corner of a half wall on the open-air landing upstairs at Atlantis Hotel.",
+                None,
+            ),
+            (
+                "Ground before a locker beneath the bayview bleachers.",
+                None,
+            ),
+            (
+                "Pavement outside Fuji Kitchen at D St and Atlantic Ave.",
+                None,
+            ),
+            (
+                "Outer wall of Josefina Perfect Image, within the passage through the building.",
+                None,
+            ),
+            ("Kitchen counter of a trailer on NW 24th Pl.", None),
+            (
+                "Windowsill in the tallest tower: stairs up, then scale the AC unit to the roof.",
+                None,
+            ),
+            // Not where it is: under a roof, a vehicle's, something else's,
+            // gone through, its ladder, said after, a name, a landing.
+            ("Under the roof of the old barn.", None),
+            (
+                "Unlucky racer Beefslap stands on the roof of his broken wagon.",
+                None,
+            ),
+            (
+                "Issue on the roof of an abandoned camper by the railway.",
+                None,
+            ),
+            ("On the roof of the car by the pier.", None),
+            (
+                "On the dock by the fishing shack with a Skunk Ape statue on its roof.",
+                None,
+            ),
+            (
+                "In an abandoned house: get onto the roof and enter through the hole.",
+                None,
+            ),
+            (
+                "Casa Guardia: table on the interior balcony at the top, near the roof ladder.",
+                Some(Spot::Balcony),
+            ),
+            (
+                "Police headquarters; a radio mast stands on the roof.",
+                None,
+            ),
+            ("Diablo Roofing garage, roofed porch.", None),
+            (
+                "Launch from a green skip by a block, over the community center to the police station roof.",
+                None,
+            ),
+            ("Readable copy at Cougar's Cave on Cargo Road.", None),
+            ("At the mouth of a flamingo-packed cave.", None),
+            (
+                "Pale blue house, Grace Ave: hoop on the wall above the garage.",
+                None,
+            ),
+            (
+                "Card stand outside the Vice City Parking Department garage.",
+                None,
+            ),
+            ("Aim at the door leading into the underground tunnel.", None),
+            (
+                "Listen at the drain grate: a believer lives in the sewer.",
+                None,
+            ),
+            ("On a boat trailer at a house at Sunset Dr.", None),
+            ("Gas-station store with ATM and fitting room.", None),
+            (
+                "Inside a book, beside an electrical box up on the top roof.",
+                Some(Spot::Roof),
+            ),
+            ("", None),
+        ];
+        for (text, want) in cases {
+            assert_eq!(spot_in(text), want, "{text}");
+        }
+        // Of the real places: the helicopter on a roof, a balcony's watch.
+        let heli = place_of("standout_avalanche_supervolito").unwrap();
+        assert_eq!(spot(heli), Some(Spot::Roof));
+        // Each has its words in every language, short enough.
+        for lang in Lang::ALL {
+            for s in Spot::ALL {
+                let word = s.word(lang);
+                assert!(!word.is_empty() && !word.starts_with('@'), "{lang:?} {s:?}");
+                assert!(word.chars().count() <= 22, "{lang:?} {s:?}: {word}");
+            }
+        }
+    }
+
+    /// How many places each is (with `-- --ignored --nocapture`).
+    #[test]
+    #[ignore = "prints how many"]
+    fn where_places_are_counted() {
+        let d = data();
+        for s in Spot::ALL {
+            let of: Vec<usize> = (0..d.places.len())
+                .filter(|&i| spot(i) == Some(s))
+                .collect();
+            println!("{s:?}: {}", of.len());
+            for &i in of.iter().take(400) {
+                let text = named(Lang::En, d.places[i].key).1;
+                println!(
+                    "   {} | {}",
+                    d.places[i].key,
+                    text.split(['.', ';']).next().unwrap_or("")
+                );
+            }
+        }
+    }
+
     /// A card or a watch at one of several places, and a book's copies, are
     /// one thing each; a pin twice at one spot is no more.
     #[test]
@@ -2203,7 +2794,7 @@ mod tests {
         ] {
             assert_eq!(things(layer(key)), n, "{key}");
         }
-        assert_eq!(d.layers[layer("books")].places.len(), 99);
+        assert_eq!(d.layers[layer("books")].places.len(), 122);
         let (a, b) = (
             "card_top_hooker_chastity_standard",
             "card_top_hooker_chastity_standard_02",
@@ -2250,7 +2841,7 @@ mod tests {
         }
         let standout = d.layers.iter().find(|l| l.key == "standout").unwrap();
         let first = standout.places.clone().filter(|&i| is_first(i));
-        assert_eq!((first.count(), standout.places.len()), (262, 270));
+        assert_eq!((first.count(), standout.places.len()), (275, 286));
         let stunts: usize = layers_of("stunts")
             .map(|(l, _)| d.layers[l].places.len())
             .sum();
@@ -2315,6 +2906,22 @@ mod tests {
             }
             for i in 0..d.places.len() {
                 assert!(!place_name(lang, i).is_empty(), "{lang:?} {i}");
+            }
+        }
+    }
+
+    /// A place without a name of its own is called by what it is, one of
+    /// them, and what is near it (a number only where nothing is): never so
+    /// a place of the checklist's lines, in every language.
+    #[test]
+    fn places_are_called_by_what_is_near() {
+        let d = data();
+        for (lang, _) in NAMES {
+            for (i, p) in d.places.iter().enumerate() {
+                let name = place_name(lang, i);
+                let own = !named(lang, p.key).0.is_empty() || !p.step.is_empty();
+                let line = !d.layers[p.layer].line.is_empty();
+                assert!(own || name.contains(" · ") || !line, "{lang:?} {name}");
             }
         }
     }
