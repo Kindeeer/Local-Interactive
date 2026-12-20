@@ -360,8 +360,64 @@ fn game_window() -> Option<HWND> {
     found
 }
 
-/// The game window's client area on the screen: left, top, width, height.
+/// Windows' `SetThreadDpiAwarenessContext` (Windows 10 1607 and later),
+/// looked up once: on an older Windows there is none, and nothing changes.
+fn set_dpi_context() -> Option<unsafe extern "system" fn(isize) -> isize> {
+    type Set = unsafe extern "system" fn(isize) -> isize;
+    static SET: std::sync::OnceLock<Option<Set>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let user: Vec<u16> = "user32.dll".encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-ended name; user32 is loaded already (the windows
+        // are its), and the function found has the type it is given here.
+        unsafe {
+            let module = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(user.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+                module,
+                c"SetThreadDpiAwarenessContext".as_ptr().cast(),
+            )
+            .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f))
+        }
+    })
+}
+
+/// Windows' "per monitor, version 2" DPI awareness context.
+const REAL_PIXELS: isize = -4;
+
+/// Makes this thread see the screen in its real pixels, so that a window
+/// it makes is drawn sharp at 150 % or 200 % scaling (a 4K screen) instead
+/// of stretched, blurred, by Windows. Each thread that makes a window of
+/// ours does this first. Returns the context it had.
+fn real_pixels() -> Option<isize> {
+    let set = set_dpi_context()?;
+    // SAFETY: a context Windows defines; it changes this thread only.
+    let was = unsafe { set(REAL_PIXELS) };
+    (was != 0).then_some(was)
+}
+
+/// `f` run with this thread in real pixels, and its context put back: so
+/// the game's place and the pointer are measured as the windows are,
+/// whichever thread asks.
+fn in_real_pixels<T>(f: impl FnOnce() -> T) -> T {
+    let was = real_pixels();
+    let done = f();
+    if let (Some(was), Some(set)) = (was, set_dpi_context()) {
+        // SAFETY: the context this thread had a moment ago.
+        unsafe { set(was) };
+    }
+    done
+}
+
+/// The game window's client area on the screen, in real pixels: left, top,
+/// width, height.
 fn game_area() -> Option<(i32, i32, u32, u32)> {
+    in_real_pixels(game_area_here)
+}
+
+/// `game_area` in this thread's own pixels.
+fn game_area_here() -> Option<(i32, i32, u32, u32)> {
     let hwnd = game_window()?;
     // SAFETY: plain queries of the game's window.
     unsafe {
@@ -2007,7 +2063,7 @@ fn tick() {
     if !page::board_open_now() {
         let mut at = POINT { x: 0, y: 0 };
         // SAFETY: a point of ours.
-        if unsafe { wm::GetCursorPos(&mut at) } != 0 {
+        if in_real_pixels(|| unsafe { wm::GetCursorPos(&mut at) }) != 0 {
             CURSOR_AT.store(cursor_key(at), Ordering::Relaxed);
         }
     }
@@ -2453,6 +2509,8 @@ fn let_clicks_through(hwnd: HWND, through: bool) {
 
 fn window(class: &str, proc: wm::WNDPROC, click_through: bool) -> HWND {
     let name: Vec<u16> = class.encode_utf16().chain([0]).collect();
+    // (In real pixels: the window, and all this thread does with it.)
+    real_pixels();
     // SAFETY: a class and a window of ours, with NUL-terminated names.
     unsafe {
         let instance =
