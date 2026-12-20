@@ -7334,6 +7334,13 @@ fn paint_item(
             c.trophy(cx, cy, tile * 0.62, pal().subtle, tile_rgb);
             c.text(text_x, y + 30.0 * k, words.nothing, name_f, pal().muted);
         }
+        // A tab left empty with nothing searched: all are unlocked (the
+        // locked ones' tab), not a search that found nothing.
+        Item::NoMatch if d.search.trim().is_empty() => {
+            c.rounded(tx, ty, tx + tile, ty + tile, 8.0 * k, tile_rgb);
+            c.trophy(cx, cy, tile * 0.62, pal().subtle, tile_rgb);
+            c.text(text_x, y + 30.0 * k, words.platinum, name_f, pal().muted);
+        }
         Item::NoMatch => {
             c.rounded(tx, ty, tx + tile, ty + tile, 8.0 * k, tile_rgb);
             magnifier(c, cx, cy, tile * 0.42, pal().subtle);
