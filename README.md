@@ -3,11 +3,11 @@
 ![Local Achievements](assets/banner.png)
 
 Achievements, a 100% checklist and a map for **GTA VI on PC** (VODKA, LarpCity and other builds), kept on **your PC only**.
-Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, with the map), and the photo pack, `local_achievements.pak` (about 670 MB).
+Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, with the map), and the photo pack, `local_achievements.pak` (about 700 MB).
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-[What's new](#whats-new-in-400) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
+[What's new](#whats-new-in-410) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
 
 - **Unlock notices** with the sound you choose (a chime, Xbox, PS4, PS5 or Steam style): a platinum one, and a count when several land at once.
 - **The list on F7** (or the Xbox / PS button): unlocked and locked, progress bars, points, percent, dates, tabs and search.
@@ -19,6 +19,14 @@ Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, 
 - **Pads, keyboard and mouse**: the button prompts follow what you use.
 - **14 languages.**
 - **No account, no network, no keys.** Nothing goes to Xbox Live or anywhere else. Game save files are never opened or changed.
+
+## What's new in 4.1.0
+
+- **Sharp on 4K screens**: the list, the notices, Nearby and the arrow follow Windows' display scale (150 %, 200 %), so they are no longer blurred.
+- **Over 400 more photos**: loot boxes, encounters, landmarks, Scoop containers, helipads and more. Over 5,900 places have a photo now.
+- **All unlocked**: the tab of locked achievements says so when it is empty, instead of an empty search.
+
+**Coming from 4.0.0:** replace both files, `mods\local_achievements.dll` and `local_achievements.pak`. The pack of 4.0.0 does not work with 4.1.0, nor the other way round. Your progress, settings and ticks stay.
 
 ## What's new in 4.0.0
 
@@ -116,7 +124,7 @@ To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pa
 
 ## Photos on the map
 
-The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 670 MB).
+The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 700 MB).
 Without it everything works, the map too; only the places have no photos. To get them:
 
 **VODKA and other builds with a `mods` folder**
@@ -171,7 +179,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key
 ## The map
 
 - Collectibles, places, missions, shops and services, and where animals and vehicles are most often found.
-- Photos of most places (over 5,500 of about 6,300), numbered places, the districts' names, and an arrow where you are.
+- Photos of most places (over 5,900 of about 6,300), numbered places, the districts' names, and an arrow where you are.
 - The icons: services grey, collectibles coloured, what is done faded with a tick, a clock on places that come back.
 - A place's card: its photo, a hint, what is near it and where it is (on a roof, underwater...). Tags say **Mark it yourself** or **Comes back**.
 - Timers for places that come back (stores, banks, gang operations, cash machines): they start as the game counts a robbery, or by hand.
@@ -285,7 +293,7 @@ It only reads: nothing in the game or in its saves is changed.
 - The timers do not read the game's clock: its time is worked out from how long the game ran (about a game minute every 6 seconds), so it is an estimate.
 - Some things the game does not record (Scoop containers, safes, yellow loot boxes...) say **Mark it yourself** and are ticked by hand.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
-- The photo pack is large (about 670 MB); it can be left out, and the map works without it.
+- The photo pack is large (about 700 MB); it can be left out, and the map works without it.
 - Some antivirus programs may flag the DLL: it reads the game's memory and the keyboard while the game runs. The SHA-256 of each release is in its notes.
 - If the Xbox button opens the Xbox Game Bar as well, turn that off in Windows: Settings → Gaming → Game Bar → "Open Game Bar using this button on a controller".
 - Exclusive fullscreen may hide the overlay.
