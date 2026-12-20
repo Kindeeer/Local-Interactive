@@ -18,7 +18,7 @@ pub const PACK_FILE: &str = "local_achievements.pak";
 const FORMAT: u32 = 1;
 /// The number of the data in it: one more each time the photos change, so
 /// that a pack of other data is not used.
-pub(crate) const DATA: u32 = 3;
+pub(crate) const DATA: u32 = 4;
 /// How many parts: eight files of photos.
 const PARTS: usize = 8;
 /// Where the parts start: a multiple of this.
