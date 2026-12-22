@@ -38,6 +38,9 @@
 @m_services=商店与服务
 @heat_animals=动物
 @heat_vehicles=载具
+@lock_layers=锁定选择
+@lock=锁定
+@unlock=解锁
 @hide_done=隐藏已完成
 @show_all=全部显示
 @clear=全部隐藏

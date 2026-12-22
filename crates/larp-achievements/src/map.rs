@@ -1027,6 +1027,11 @@ struct State {
     /// The layers and species the tab shows; None until they are read.
     on: Option<(BTreeSet<usize>, BTreeSet<usize>)>,
     hide_done: bool,
+    /// What the tab shows is not changed by its list, until this is off.
+    locked: bool,
+    /// The place a search found while it is locked: it shows by itself,
+    /// its layer left as it was.
+    visit: Option<usize>,
     /// The headings unfolded, by their keys.
     open: BTreeSet<&'static str>,
     lists: Option<Arc<Lists>>,
@@ -1135,6 +1140,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     set: "",
     on: None,
     hide_done: false,
+    locked: false,
+    visit: None,
     open: BTreeSet::new(),
     lists: None,
     large: None,
@@ -1213,6 +1220,7 @@ const AT_FIRST: [&str; 8] = [
 /// The user's choice of layers, as kept with the ticks.
 const CHOSEN_KEY: &str = "@map/chosen";
 const HIDE_KEY: &str = "@map/hide-done";
+const LOCK_KEY: &str = "@map/locked";
 
 impl State {
     fn on(&mut self) -> &mut (BTreeSet<usize>, BTreeSet<usize>) {
@@ -1220,6 +1228,7 @@ impl State {
             let kept = checklist::flags();
             let chosen = kept.contains(CHOSEN_KEY);
             self.hide_done = kept.contains(HIDE_KEY);
+            self.locked = kept.contains(LOCK_KEY);
             let d = data();
             let layers = (0..d.layers.len())
                 .filter(|&i| {
@@ -1244,6 +1253,7 @@ impl State {
         let (layers, species) = self.on().clone();
         let mut flags: Vec<String> = vec![CHOSEN_KEY.to_owned()];
         flags.extend(self.hide_done.then(|| HIDE_KEY.to_owned()));
+        flags.extend(self.locked.then(|| LOCK_KEY.to_owned()));
         flags.extend(
             layers
                 .iter()
@@ -1296,6 +1306,11 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
                     .map(|p| (p, had[p].done()))
                     .filter(|&(_, done)| !(hide && done)),
             );
+        }
+        if let Some(p) = s.visit
+            && !lists.pins.iter().any(|pin| pin.0 == p)
+        {
+            lists.pins.push((p, had[p].done()));
         }
         species.into_iter().for_each(&mut add);
     } else {
@@ -2022,6 +2037,8 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
 /// A row of the map's list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Row {
+    /// What shows is locked: the rows that change it do nothing.
+    Lock(bool),
     /// What is done is left out.
     HideDone(bool),
     /// All layers on or off at once: of the tab, or of a group.
@@ -2091,7 +2108,7 @@ const VEHICLES: &str = "@heat_vehicles";
 impl Row {
     pub(crate) fn height(&self) -> f32 {
         match self {
-            Row::HideDone(_) | Row::Whole { .. } | Row::Counted => 38.0,
+            Row::Lock(_) | Row::HideDone(_) | Row::Whole { .. } | Row::Counted => 38.0,
             Row::Place { .. } => 50.0,
             Row::Under { .. } | Row::Set { .. } => 50.0,
             Row::Group { .. } | Row::Heats { .. } => 56.0,
@@ -2111,6 +2128,27 @@ impl Row {
             Row::Under { layer, .. } => Some(data().layers[*layer].key),
             Row::Set { sub, .. } => Some(sub),
             _ => None,
+        }
+    }
+
+    /// Whether choosing it changes what the map shows: what the lock stops.
+    fn sets(&self) -> bool {
+        matches!(
+            self,
+            Row::HideDone(_)
+                | Row::Whole { .. }
+                | Row::Counted
+                | Row::Layer { .. }
+                | Row::Species { switch: true, .. }
+        )
+    }
+
+    /// Whether it does nothing now, as what shows is locked.
+    pub(crate) fn locked(&self) -> bool {
+        self.sets() && {
+            let mut s = state();
+            s.on();
+            s.locked
         }
     }
 
@@ -2312,6 +2350,7 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
     let (layers, species) = s.on().clone();
     let mut out = Vec::new();
     if query.is_empty() {
+        out.push(Item::Map(Row::Lock(s.locked)));
         for on in [true, false] {
             out.push(Item::Map(Row::Whole { group: None, on }));
         }
@@ -2398,6 +2437,13 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
     out
 }
 
+/// What is kept was put back from a copy: it is read again.
+pub(crate) fn choices_restored() {
+    let mut s = state();
+    s.on = None;
+    s.visit = None;
+}
+
 /// What choosing a row does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Did {
@@ -2418,7 +2464,17 @@ pub(crate) fn choose(row: &Row) -> Did {
         }
         return Did::Folded;
     }
+    if row.locked() {
+        return Did::Nothing;
+    }
     match row {
+        Row::Lock(on) => {
+            let mut s = state();
+            s.on();
+            s.locked = !on;
+            s.visit = None;
+            s.keep();
+        }
         Row::HideDone(on) => {
             let mut s = state();
             s.hide_done = !on;
@@ -2495,7 +2551,10 @@ pub(crate) fn choose(row: &Row) -> Did {
             let layer = data().places[*place].layer;
             {
                 let mut s = state();
-                if s.on().0.insert(layer) {
+                s.on();
+                if s.locked {
+                    s.visit = Some(*place);
+                } else if s.on().0.insert(layer) {
                     s.keep();
                 }
                 s.chosen[TAB] = Some(*place);
@@ -2537,6 +2596,8 @@ pub(crate) fn set_for_tests(open: &[&'static str], layers: &[&str], species: &[&
     s.chosen = [None; 2];
     s.to = None;
     s.hide_done = false;
+    s.locked = false;
+    s.visit = None;
     s.large = None;
     FOCUS.store(false, Ordering::Relaxed);
 }

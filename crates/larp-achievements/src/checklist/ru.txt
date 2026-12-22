@@ -38,6 +38,9 @@
 @m_services=Магазины и услуги
 @heat_animals=Животные
 @heat_vehicles=Транспорт
+@lock_layers=Закрепить выбор
+@lock=закрепить
+@unlock=открепить
 @hide_done=Скрыть выполненное
 @show_all=Показать всё
 @clear=Скрыть всё

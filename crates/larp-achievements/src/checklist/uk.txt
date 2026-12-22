@@ -38,6 +38,9 @@
 @m_services=Крамниці й послуги
 @heat_animals=Тварини
 @heat_vehicles=Транспорт
+@lock_layers=Закріпити вибір
+@lock=закріпити
+@unlock=відкріпити
 @hide_done=Сховати виконане
 @show_all=Показати все
 @clear=Сховати все

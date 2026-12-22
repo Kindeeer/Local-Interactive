@@ -38,6 +38,9 @@
 @m_services=Läden & Dienste
 @heat_animals=Tiere
 @heat_vehicles=Fahrzeuge
+@lock_layers=Auswahl sperren
+@lock=sperren
+@unlock=entsperren
 @hide_done=Erledigtes ausblenden
 @show_all=Alle anzeigen
 @clear=Alle ausblenden

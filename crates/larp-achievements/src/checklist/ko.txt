@@ -38,6 +38,9 @@
 @m_services=상점 및 서비스
 @heat_animals=동물
 @heat_vehicles=차량
+@lock_layers=선택 잠금
+@lock=잠금
+@unlock=잠금 해제
 @hide_done=완료한 항목 숨기기
 @show_all=모두 표시
 @clear=모두 숨기기

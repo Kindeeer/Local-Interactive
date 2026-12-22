@@ -38,6 +38,9 @@
 @m_services=Dükkânlar ve hizmetler
 @heat_animals=Hayvanlar
 @heat_vehicles=Araçlar
+@lock_layers=Seçimi kilitle
+@lock=kilitle
+@unlock=kilidi aç
 @hide_done=Tamamlananları gizle
 @show_all=Tümünü göster
 @clear=Tümünü gizle

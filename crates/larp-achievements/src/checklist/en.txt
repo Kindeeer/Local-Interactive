@@ -38,6 +38,9 @@
 @m_services=Shops & services
 @heat_animals=Animals
 @heat_vehicles=Vehicles
+@lock_layers=Lock selections
+@lock=lock
+@unlock=unlock
 @hide_done=Hide what is done
 @show_all=Show all
 @clear=Hide all

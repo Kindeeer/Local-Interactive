@@ -38,6 +38,9 @@
 @m_services=Boutiques et services
 @heat_animals=Animaux
 @heat_vehicles=Véhicules
+@lock_layers=Verrouiller la sélection
+@lock=verrouiller
+@unlock=déverrouiller
 @hide_done=Masquer ce qui est fait
 @show_all=Tout afficher
 @clear=Tout masquer

@@ -590,6 +590,9 @@ pub(crate) fn write_kept(name: &str, progress: &Progress) -> std::io::Result<()>
 
 /// The copies of the progress kept beside it: `achievements.backup-<date>.txt`.
 const BACKUP_PREFIX: &str = "achievements.backup-";
+/// The checklist's ticks and the map's choices, copied along with it under
+/// the same date.
+const TICKS_PREFIX: &str = "checklist.backup-";
 /// How many copies are kept (the oldest go).
 const BACKUPS_KEPT: usize = 10;
 
@@ -598,6 +601,17 @@ fn backups() -> Vec<String> {
     let mut found = store::names(BACKUP_PREFIX);
     found.retain(|name| backup_time(name).is_some());
     found
+}
+
+/// The name of the checklist's copy made along with that of the progress.
+fn ticks_copy(name: &str) -> String {
+    name.replacen(BACKUP_PREFIX, TICKS_PREFIX, 1)
+}
+
+/// The checklist's text in the copy `name`; None when it has none (older
+/// copies are of the achievements alone).
+fn ticks_copied(name: &str) -> Option<String> {
+    store::read(&ticks_copy(name)).ok().map(|b| decode(&b))
 }
 
 /// When a copy was made, from its name (`...backup-20261211-105100.txt`),
@@ -637,22 +651,37 @@ fn back_up() -> Option<String> {
         tracing::warn!(name, "achievements: no copy made: {e}");
         return None;
     }
+    if let Some(text) = checklist::copy_text()
+        && let Err(e) = store::write(&ticks_copy(&name), &text)
+    {
+        tracing::warn!(name, "checklist: no copy made: {e}");
+        store::remove(&name);
+        return None;
+    }
     let all = backups();
     for old in all.iter().take(all.len().saturating_sub(BACKUPS_KEPT)) {
         store::remove(old);
+        store::remove(&ticks_copy(old));
     }
     tracing::info!(name, "achievements: progress copied");
     Some(name)
 }
 
-/// A copy at the start, when the progress differs from the newest copy.
+/// A copy at the start, when the progress or the ticks differ from the
+/// newest copy. (The map's choices alone make none: they change often, and
+/// would push the older copies out.)
 #[cfg_attr(test, allow(dead_code))]
 fn back_up_if_changed(progress: &Progress) {
-    if progress.is_empty() {
+    let ticks = checklist::copy_text().map(|t| checklist::ticks_in(&t));
+    let ticks = ticks.unwrap_or_default();
+    if progress.is_empty() && ticks.is_empty() {
         return;
     }
-    let newest = backups().last().and_then(|p| read_kept(p).ok());
-    if newest.as_ref() != Some(progress) {
+    let newest = backups().last().cloned();
+    let copied = newest.as_ref().and_then(|p| read_kept(p).ok());
+    let ticked = newest.as_ref().and_then(|p| ticks_copied(p));
+    let ticked = ticked.map(|t| checklist::ticks_in(&t)).unwrap_or_default();
+    if copied.as_ref() != Some(progress) || ticks != ticked {
         back_up();
     }
 }
@@ -666,7 +695,9 @@ fn restore_newest() -> bool {
     let Ok(restored) = read_kept(&newest) else {
         return false;
     };
-    if progress() != restored && back_up().is_none() {
+    let ticks = ticks_copied(&newest);
+    let same = ticks.is_none() || ticks == checklist::copy_text();
+    if (progress() != restored || !same) && back_up().is_none() {
         return false;
     }
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -677,6 +708,9 @@ fn restore_newest() -> bool {
     state.kept = Some(restored);
     state.frozen = false;
     drop(state);
+    if let Some(text) = ticks {
+        checklist::restore(&text);
+    }
     checklist::progress_changed();
     tracing::info!(from = newest, "achievements: progress restored");
     true
@@ -2143,7 +2177,7 @@ const EN: Words = Words {
     no: "No",
     default: "Default",
     set_backup: "Back up progress",
-    set_backup_detail: "A copy of your achievements now; one is also made at start when they changed",
+    set_backup_detail: "Your achievements, checklist ticks and map layers; also at start when they changed",
     set_restore: "Restore the last copy",
     set_restore_detail: "Back to the last copy; what you have now is copied first",
     backup_none: "No copy yet",
@@ -2254,9 +2288,9 @@ const PL: Words = Words {
     no: "Nie",
     default: "Domyślny",
     set_backup: "Kopia postępu",
-    set_backup_detail: "Kopia zdobytych osiągnięć teraz; przy starcie gry robi się sama, gdy coś się zmieni",
+    set_backup_detail: "Osiągnięcia, checklista i warstwy mapy; przy starcie gry też sama, gdy coś się zmieni",
     set_restore: "Przywróć ostatnią kopię",
-    set_restore_detail: "Cofa osiągnięcia do ostatniej kopii; obecne trafiają najpierw do nowej kopii",
+    set_restore_detail: "Wraca do ostatniej kopii; obecny stan trafia najpierw do nowej kopii",
     backup_none: "Brak kopii",
     backed_up: "Kopia zrobiona",
     press_again: "Naciśnij jeszcze raz, aby przywrócić",
@@ -2365,7 +2399,7 @@ const DE: Words = Words {
     no: "Nein",
     default: "Standard",
     set_backup: "Fortschritt sichern",
-    set_backup_detail: "Kopiert deine Erfolge jetzt; beim Start auch von selbst, wenn sich etwas änderte",
+    set_backup_detail: "Erfolge, Checkliste und Kartenebenen; beim Start auch von selbst, wenn sich etwas änderte",
     set_restore: "Letzte Kopie wiederherstellen",
     set_restore_detail: "Zurück zur letzten Kopie; der jetzige Stand wird vorher gesichert",
     backup_none: "Noch keine Kopie",
@@ -2477,7 +2511,7 @@ const FR: Words = Words {
     no: "Non",
     default: "Par défaut",
     set_backup: "Sauvegarder la progression",
-    set_backup_detail: "Copie vos succès maintenant ; une copie se fait aussi au démarrage s'ils ont changé",
+    set_backup_detail: "Succès, liste et calques de la carte ; aussi au démarrage s'ils ont changé",
     set_restore: "Restaurer la dernière copie",
     set_restore_detail: "Revenir à la dernière copie ; l'état actuel est d'abord copié",
     backup_none: "Aucune copie",
@@ -2588,7 +2622,7 @@ const IT: Words = Words {
     no: "No",
     default: "Predefinito",
     set_backup: "Copia dei progressi",
-    set_backup_detail: "Copia ora i tuoi obiettivi; una copia si fa anche all'avvio se sono cambiati",
+    set_backup_detail: "Obiettivi, lista e livelli della mappa; anche all'avvio se sono cambiati",
     set_restore: "Ripristina l'ultima copia",
     set_restore_detail: "Torna all'ultima copia; lo stato attuale viene copiato prima",
     backup_none: "Nessuna copia",
@@ -2699,7 +2733,7 @@ const ES: Words = Words {
     no: "No",
     default: "Predeterminado",
     set_backup: "Copia del progreso",
-    set_backup_detail: "Copia tus logros ahora; al iniciar también se copian solos si cambiaron",
+    set_backup_detail: "Logros, lista y capas del mapa; también al iniciar si cambiaron",
     set_restore: "Restaurar la última copia",
     set_restore_detail: "Vuelve a la última copia; lo que tienes ahora se copia antes",
     backup_none: "Sin copias",
@@ -2810,7 +2844,7 @@ const PT: Words = Words {
     no: "Não",
     default: "Padrão",
     set_backup: "Backup do progresso",
-    set_backup_detail: "Copia suas conquistas agora; ao iniciar também copia sozinho se mudaram",
+    set_backup_detail: "Conquistas, lista e camadas do mapa; também ao iniciar se mudaram",
     set_restore: "Restaurar a última cópia",
     set_restore_detail: "Volta à última cópia; o que você tem agora é copiado antes",
     backup_none: "Nenhuma cópia",
@@ -2921,7 +2955,7 @@ const RU: Words = Words {
     no: "Нет",
     default: "По умолчанию",
     set_backup: "Копия прогресса",
-    set_backup_detail: "Копирует ваши достижения сейчас; при запуске копия делается сама, если они изменились",
+    set_backup_detail: "Достижения, список и слои карты; при запуске копия делается сама, если что-то изменилось",
     set_restore: "Восстановить последнюю копию",
     set_restore_detail: "Вернуться к последней копии; текущее состояние сначала копируется",
     backup_none: "Копий нет",
@@ -3032,7 +3066,7 @@ const UK: Words = Words {
     no: "Ні",
     default: "За замовчуванням",
     set_backup: "Копія прогресу",
-    set_backup_detail: "Копіює ваші досягнення зараз; під час запуску копія робиться сама, якщо вони змінилися",
+    set_backup_detail: "Досягнення, список і шари карти; під час запуску копія робиться сама, якщо щось змінилося",
     set_restore: "Відновити останню копію",
     set_restore_detail: "Повернутися до останньої копії; поточний стан спершу копіюється",
     backup_none: "Копій немає",
@@ -3146,7 +3180,7 @@ const JA: Words = Words {
     no: "いいえ",
     default: "デフォルト",
     set_backup: "進行状況のバックアップ",
-    set_backup_detail: "実績を今コピー。起動時にも変化があれば自動でコピー",
+    set_backup_detail: "実績、チェックリスト、マップの表示をコピー。起動時にも変化があれば自動でコピー",
     set_restore: "最新のコピーを復元",
     set_restore_detail: "最新のコピーに戻す。今の状態は先にコピーされます",
     backup_none: "コピーなし",
@@ -3248,7 +3282,7 @@ const KO: Words = Words {
     no: "아니요",
     default: "기본값",
     set_backup: "진행 상황 백업",
-    set_backup_detail: "지금 도전 과제를 복사. 시작할 때도 바뀌었으면 자동으로 복사",
+    set_backup_detail: "도전 과제, 체크리스트, 지도 레이어를 복사. 시작할 때도 바뀌었으면 자동으로 복사",
     set_restore: "마지막 사본 복원",
     set_restore_detail: "마지막 사본으로 되돌림. 현재 상태는 먼저 복사됨",
     backup_none: "사본 없음",
@@ -3357,7 +3391,7 @@ const ZH_HANS: Words = Words {
     no: "否",
     default: "默认",
     set_backup: "备份进度",
-    set_backup_detail: "立即复制你的成就；启动时如有变化也会自动复制",
+    set_backup_detail: "复制成就、清单和地图图层；启动时如有变化也会自动复制",
     set_restore: "恢复最近的副本",
     set_restore_detail: "恢复到最近的副本；当前进度会先被复制",
     backup_none: "暂无副本",
@@ -3453,7 +3487,7 @@ const ZH_HANT: Words = Words {
     no: "否",
     default: "預設",
     set_backup: "備份進度",
-    set_backup_detail: "立即複製你的成就；啟動時如有變化也會自動複製",
+    set_backup_detail: "複製成就、清單和地圖圖層；啟動時如有變化也會自動複製",
     set_restore: "還原最近的副本",
     set_restore_detail: "還原到最近的副本；目前進度會先被複製",
     backup_none: "尚無副本",
@@ -3551,7 +3585,7 @@ const TR: Words = Words {
     no: "Hayır",
     default: "Varsayılan",
     set_backup: "İlerlemeyi yedekle",
-    set_backup_detail: "Başarımlarını şimdi kopyalar; açılışta değiştilerse kendiliğinden de kopyalanır",
+    set_backup_detail: "Başarımlar, liste ve harita katmanları; açılışta değiştilerse kendiliğinden de kopyalanır",
     set_restore: "Son kopyayı geri yükle",
     set_restore_detail: "Son kopyaya döner; şimdiki durum önce kopyalanır",
     backup_none: "Henüz kopya yok",
@@ -5170,6 +5204,8 @@ enum Action {
     Unveil,
     /// Something shows on the map, or no more.
     Show(bool),
+    /// What shows on the map is locked, or no more.
+    Lock(bool),
     /// Something on the checklist is ticked, or its tick taken back.
     Tick(checklist::Tick),
     /// A place's timer starts (it was robbed now), or is taken back.
@@ -5332,6 +5368,8 @@ impl Item {
             Item::AimHead(true) | Item::NearHead(true) => Some(Action::Collapse),
             Item::AimHead(false) | Item::NearHead(false) => Some(Action::Expand),
             Item::Goal(_) | Item::StatGroup(_) => Some(Action::Enter),
+            Item::Map(row) if row.locked() => None,
+            Item::Map(map::Row::Lock(on)) => Some(Action::Lock(!on)),
             Item::Map(row) => Some(match (row, row.unfolded()) {
                 (_, Some(true)) => Action::Collapse,
                 (_, Some(false)) => Action::Expand,
@@ -6295,7 +6333,7 @@ impl Board {
                 self.refresh();
                 self.settle(true);
             }
-            Some(Action::Show(_)) => return false,
+            Some(Action::Show(_) | Action::Lock(_)) => return false,
             Some(Action::Unveil) => {
                 if let Some(Item::Step(step)) = self.items.get(self.selected) {
                     checklist::unveil(step);
@@ -7062,6 +7100,8 @@ fn action_word(lang: Lang, action: Action) -> &'static str {
         Action::Enter => checklist::word(lang, "@enter"),
         Action::Show(true) => checklist::word(lang, "@show"),
         Action::Show(false) => words.conceal,
+        Action::Lock(true) => checklist::word(lang, "@lock"),
+        Action::Lock(false) => checklist::word(lang, "@unlock"),
         Action::Unveil => words.show,
         Action::Tick(checklist::Tick::Need) => checklist::word(lang, "@tick"),
         Action::Tick(checklist::Tick::All) => checklist::word(lang, "@tick_all"),
@@ -16527,6 +16567,151 @@ mod tests {
             }
         }
         png(&dir.join("tagi.png"), cw, ch, &rgb);
+    }
+
+    /// The map's list locked: what changes the layers does nothing, a place
+    /// a search finds shows by itself, and a copy of the progress brings the
+    /// lock, the layers and the ticks back. The locked list is drawn as
+    /// `blokada.png` in `TAGS_PNG` (a folder; by default the builds' folder
+    /// of pictures; with `cargo test -- --ignored`).
+    #[test]
+    #[ignore = "writes files of its own, and a picture to look at"]
+    fn the_lock_and_the_copy_of_it() {
+        let dir = std::env::var_os("TAGS_PNG").map_or_else(
+            || std::env::temp_dir().join("local-achievements-pictures"),
+            PathBuf::from,
+        );
+        static SHOWN: Mutex<Option<Painter>> = Mutex::new(None);
+        struct Files(PathBuf);
+        impl Host for Files {
+            fn title_id(&self) -> u32 {
+                0x7952_987A
+            }
+            fn file(&self, name: &str) -> Option<PathBuf> {
+                Some(self.0.join(name))
+            }
+            fn key(&self, name: &str) -> Option<u8> {
+                keys::key(name)
+            }
+            fn key_name(&self, vk: u8) -> String {
+                keys::key_name(vk)
+            }
+            fn last_input(&self) -> Option<LastInput> {
+                Some(LastInput::PlayStationPad)
+            }
+            fn set_toast_anchor(&self, _: u8) {}
+            fn show_toast(&self, _: Painter) {}
+            fn slide_toast(&self, _: u32) {}
+            fn hide_toast(&self) {}
+            fn show_board(&self, painter: Painter) {
+                *SHOWN.lock().unwrap() = Some(painter);
+            }
+            fn hide_board(&self) {}
+        }
+        let data = std::env::temp_dir().join("lock-test-data");
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        set_host(Box::leak(Box::new(Files(data))));
+        change_config(|c| c.lang = Lang::Pl, "language", "pl");
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let d = map::data();
+        let rows = |query: &str| -> Vec<map::Row> {
+            let of = |i| match i {
+                Item::Map(row) => Some(row),
+                _ => None,
+            };
+            let all = map::rows(query, Lang::Pl);
+            all.into_iter().filter_map(of).collect()
+        };
+        let kept = || String::from_utf8(store::read(checklist::FILE).unwrap()).unwrap();
+
+        map::set_for_tests(&[d.groups[0].key], &["flamingos"], &[]);
+        assert_eq!(rows("")[0], map::Row::Lock(false));
+        assert_eq!(map::choose(&map::Row::Lock(false)), map::Did::Changed);
+        assert!(kept().contains("@map/locked") && kept().contains("@layer/flamingos"));
+        // Each of the list that changes what shows does nothing.
+        let before = rows("");
+        let mut stopped = 0;
+        for row in before.iter().filter(|r| r.locked()) {
+            assert_eq!(map::choose(row), map::Did::Nothing);
+            assert_eq!(Item::Map(row.clone()).action(), None);
+            stopped += 1;
+        }
+        assert!(stopped > 5, "{stopped}");
+        assert_eq!(rows(""), before);
+        // A heading folds as ever.
+        let head = before.iter().find(|r| r.unfolded().is_some()).unwrap();
+        assert_eq!(map::choose(head), map::Did::Folded);
+        assert_eq!(map::choose(head), map::Did::Folded);
+        // A place found shows, and its layer is as it was.
+        let place = d
+            .layers
+            .iter()
+            .find(|l| l.key == "waink")
+            .unwrap()
+            .places
+            .start;
+        let (own, was) = (d.layers[d.places[place].layer].key, kept());
+        map::relist(Filter::Map, "");
+        assert_eq!(map::choose(&map::Row::Spot(place)), map::Did::Entered);
+        map::relist(Filter::Map, "");
+        assert_eq!(map::scene().chosen, Some(place));
+        assert!(map::scene().lists.pins.iter().any(|p| p.0 == place));
+        assert_eq!(
+            map::scene()
+                .lists
+                .pins
+                .iter()
+                .filter(|p| d.layers[d.places[p.0].layer].key == own)
+                .count(),
+            1
+        );
+        assert_eq!(kept(), was);
+
+        // A copy, everything changed, and the copy put back.
+        checklist::place_ticked(place, true);
+        let was = kept();
+        assert!(back_up().is_some());
+        assert_eq!(store::names(TICKS_PREFIX).len(), 1);
+        checklist::place_ticked(place, false);
+        map::choose(&map::Row::Lock(true));
+        map::choose(&map::Row::Whole {
+            group: None,
+            on: false,
+        });
+        assert!(!kept().contains("@map/locked") && !kept().contains("@layer/flamingos"));
+        let changed = kept();
+        assert!(restore_newest());
+        assert_eq!(kept(), was);
+        assert!(checklist::place_had(place).done());
+        assert_eq!(rows("")[0], map::Row::Lock(true));
+        // What was there before is in a copy of its own.
+        assert_eq!(ticks_copied(backups().last().unwrap()), Some(changed));
+        // An old copy, of the achievements alone, leaves the rest as it is.
+        store::remove(&ticks_copy(backups().last().unwrap()));
+        assert!(restore_newest());
+        assert_eq!(kept(), was);
+
+        page_key_pressed();
+        board_input(0);
+        board().narrow(Filter::Map);
+        board().selected = 0;
+        show_board();
+        map::settle_for_tests();
+        let painter = SHOWN.lock().unwrap().clone().unwrap();
+        painter(1920, 1080);
+        show_board();
+        map::settle_for_tests();
+        let painter = SHOWN.lock().unwrap().clone().unwrap();
+        let page = painter(1920, 1080).unwrap();
+        board().close();
+        png(
+            &dir.join("blokada.png"),
+            page.width,
+            page.height,
+            &shown(&page),
+        );
     }
 
     /// The corner's card in Polish with a knife flight called by its own

@@ -38,6 +38,9 @@
 @m_services=店とサービス
 @heat_animals=動物
 @heat_vehicles=乗り物
+@lock_layers=選択をロック
+@lock=ロック
+@unlock=ロック解除
 @hide_done=達成済みを隠す
 @show_all=すべて表示
 @clear=すべて非表示

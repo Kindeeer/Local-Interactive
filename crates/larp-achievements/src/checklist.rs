@@ -1306,6 +1306,45 @@ pub(crate) fn set_flags(flags: &[String]) {
     });
 }
 
+/// The ticks and the map's choices as text, for a copy; None when they could
+/// not be read, or there are none.
+pub(crate) fn copy_text() -> Option<String> {
+    let mut s = state();
+    let none = ticks(&mut s).is_empty() && s.held.is_empty();
+    (!none && !s.ticks_frozen).then(|| file_text(&s))
+}
+
+/// The ticks in a copy's text, without the map's choices: whether there is
+/// something new to copy goes by these.
+pub(crate) fn ticks_in(text: &str) -> BTreeMap<String, u32> {
+    let mut all = parse_ticks(text);
+    all.retain(|k, _| of_a_save(k));
+    all
+}
+
+/// The ticks and the map's choices are those of a copy's `text`.
+pub(crate) fn restore(text: &str) {
+    let text = {
+        let mut s = state();
+        ticks(&mut s);
+        // (Those that could not be read are not written over.)
+        if s.ticks_frozen {
+            return;
+        }
+        s.ticks = Some(parse_ticks(text));
+        s.bases = bases_of(text);
+        s.held.clear();
+        sort_out(&mut s);
+        text_now(&s)
+    };
+    write_ticks(text);
+    map::choices_restored();
+    // (What is done rose or fell by the copy, not by the player.)
+    tally::forget();
+    changed();
+    super::guide::ticked();
+}
+
 /// The bottles' places that were ticked by where the player was.
 fn bottles_beside(ticks: &BTreeMap<String, u32>) -> BTreeSet<&str> {
     ticks

@@ -2161,7 +2161,13 @@ pub(crate) fn camera(c: &mut Canvas, (end, cy): (f32, f32), k: f32, bg: Rgb) -> 
 pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
     let (w, k, cy) = (at.w, at.k, at.cy());
     let lang = d.config.lang;
-    let accent = accent_of(&d.config);
+    // (What the lock stops is grey.)
+    let locked = row.locked();
+    let (accent, white) = if locked {
+        (pal().muted, pal().subtle)
+    } else {
+        (accent_of(&d.config), pal().white)
+    };
     let name_f = paint::font(16.0 * k, 600);
     let plain_f = paint::font(15.5 * k, 400);
     let small_f = paint::font(14.0 * k, 400);
@@ -2172,12 +2178,27 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
         right - c.width(text, small_f) - 12.0 * k
     };
     match row {
+        Row::Lock(on) => {
+            card(c, at, 0.0, pal().page, accent);
+            let rgb = if *on { accent } else { pal().muted };
+            c.lock(21.0 * k, cy, 20.0 * k, rgb, pal().page);
+            // Its switch: a knob in a track, at the end of the row.
+            let (wide, r) = (34.0 * k, 9.0 * k);
+            let track = if *on { accent } else { pal().track };
+            c.rounded(right - wide, cy - r, right, cy + r, r, track);
+            let knob = if *on { right - r } else { right - wide + r };
+            c.disc(knob, cy, r - 2.5 * k, pal().white);
+            let x = 42.0 * k;
+            let room = right - wide - 12.0 * k - x;
+            let word = c.fitted(checklist::word(lang, "@lock_layers"), plain_f, room);
+            c.text(x, small_top(cy, plain_f), &word, plain_f, pal().white);
+        }
         Row::HideDone(on) => {
             card(c, at, 0.0, pal().page, accent);
             tick_box(c, (12.0 * k, cy), 18.0 * k, k, *on, accent);
             let x = 42.0 * k;
             let word = c.fitted(checklist::word(lang, "@hide_done"), plain_f, right - x);
-            c.text(x, small_top(cy, plain_f), &word, plain_f, pal().white);
+            c.text(x, small_top(cy, plain_f), &word, plain_f, white);
         }
         Row::Whole { group, on } => {
             let x0 = if group.is_some() { 10.0 * k } else { 0.0 };
@@ -2200,14 +2221,14 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let x = x0 + 42.0 * k;
             let key = if *on { "@show_all" } else { "@clear" };
             let word = c.fitted(checklist::word(lang, key), plain_f, right - x);
-            c.text(x, small_top(cy, plain_f), &word, plain_f, pal().white);
+            c.text(x, small_top(cy, plain_f), &word, plain_f, white);
         }
         Row::Counted => {
             card(c, at, 0.0, pal().page, accent);
             c.star(21.0 * k, cy, 7.5 * k, accent);
             let x = 42.0 * k;
             let word = c.fitted(checklist::word(lang, "@counted"), plain_f, right - x);
-            c.text(x, small_top(cy, plain_f), &word, plain_f, pal().white);
+            c.text(x, small_top(cy, plain_f), &word, plain_f, white);
         }
         Row::Place { place, done } => {
             let p = &data.places[*place];
@@ -2315,7 +2336,7 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
                 14.0 * k,
                 l.icon,
                 Style::of_layer(l),
-                !*on,
+                !*on || locked,
             );
             let n = map::things(*layer);
             let text = if l.ticks && *done > 0 {
@@ -2331,7 +2352,11 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let end = count(c, &text, rgb);
             let x = 86.0 * k;
             let name = c.fitted(map::layer_name(lang, l), plain_f, end - x);
-            let rgb = if *on { pal().white } else { pal().name_locked };
+            let rgb = if *on || locked {
+                white
+            } else {
+                pal().name_locked
+            };
             c.text(x, small_top(cy, plain_f), &name, plain_f, rgb);
         }
         Row::Kind { kind, on, open } => {
@@ -2368,7 +2393,11 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let x = 62.0 * k;
             let end = count(c, &of.n.to_string(), pal().subtle);
             let name = c.fitted(map::heat_name(lang, of.key), plain_f, end - x);
-            let rgb = if *on { pal().white } else { pal().name_locked };
+            let rgb = if *on || locked {
+                white
+            } else {
+                pal().name_locked
+            };
             c.text(x, small_top(cy, plain_f), &name, plain_f, rgb);
         }
         Row::Species {
