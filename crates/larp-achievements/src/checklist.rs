@@ -3043,7 +3043,7 @@ mod tests {
                             | "@read_ok"
                             | "@read_fail"
                             | "@read_kept"
-                            | "@pause"
+                            | "@game_map"
                             | "@tutorial"
                             | "@sound_style"
                             | "@map_pack"

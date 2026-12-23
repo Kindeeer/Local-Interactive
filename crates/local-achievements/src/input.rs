@@ -12,10 +12,12 @@
 //! any runtime that gives the game that interface. Nothing else changes;
 //! where anything does not look as expected, nothing is touched.
 //!
-//! It is also where the game's Menu button is pressed for it (`pause`).
+//! It is also where the game is held while the page shows, and its Menu
+//! button pressed for it (`pause`).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::Memory::{
@@ -35,10 +37,12 @@ const KIND_GAMEPAD: u32 = 0x4_0000;
 /// A pad's state: its buttons, then two triggers and four stick axes.
 const PAD_BYTES: usize = 4 + 6 * 4;
 /// Its Menu button.
-const MENU: u32 = 1;
 /// The longest the input stays held after the list closes, while something
 /// is still pressed.
 const DRAIN: Duration = Duration::from_millis(5000);
+
+/// A weapon aimed is lowered so long after the trigger is let go.
+const LOWERED: Duration = Duration::from_millis(1700);
 
 type Create = unsafe extern "system" fn(*mut *const c_void) -> i32;
 type Current =
@@ -55,6 +59,9 @@ static ORIGINAL_PAD: AtomicUsize = AtomicUsize::new(0);
 /// Whether the pad, and the keys, are still held since the list closed.
 static PAD_HELD: AtomicBool = AtomicBool::new(false);
 static KEYS_HELD: AtomicBool = AtomicBool::new(false);
+/// When the left trigger was last seen pressed, in ms since `epoch()`; 0:
+/// never.
+static AIMED_AT: AtomicU64 = AtomicU64::new(0);
 /// When the list was last seen open, in ms since `epoch()`.
 static OPEN_AT: AtomicU64 = AtomicU64::new(0);
 
@@ -62,6 +69,32 @@ fn epoch() -> Instant {
     static AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     *AT.get_or_init(Instant::now)
 }
+
+/// The player goes faster than on foot, as last seen in play.
+static DRIVES: AtomicBool = AtomicBool::new(false);
+
+/// Looks how fast the player goes, now and then while in play. (Where the
+/// camera is, which goes round the player as well: over some time only.)
+pub fn look() {
+    static LAST: Mutex<Option<(Instant, (f32, f32))>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    if last.is_some_and(|(at, _)| now - at < Duration::from_millis(600)) {
+        return;
+    }
+    let at = crate::here::here().map(|h| (h.x, h.y));
+    let was = std::mem::replace(&mut *last, at.map(|at| (now, at)));
+    let drives = was.zip(at).is_some_and(|((t, a), b)| fast(a, b, now - t));
+    DRIVES.store(drives, Ordering::Relaxed);
+}
+
+fn fast(a: (f32, f32), b: (f32, f32), took: Duration) -> bool {
+    let way = (a.0 - b.0).hypot(a.1 - b.1);
+    way > 6.0 && way > 8.0 * took.as_secs_f32() && way < 200.0 * took.as_secs_f32()
+}
+
+/// The pad was used last, not the keys.
+static BY_PAD: AtomicBool = AtomicBool::new(false);
 
 /// Whether a kind's input stays held: the list `open`, or that kind `held`
 /// since it closed (`since` ago), not `at_rest` and not past `DRAIN`.
@@ -73,7 +106,8 @@ fn still_held(open: bool, held: bool, at_rest: bool, since: Duration) -> bool {
 /// `at_rest` whether the game's reading has nothing of it pressed.
 fn holding(held: &AtomicBool, at_rest: bool) -> bool {
     let now = epoch().elapsed().as_millis() as u64;
-    let open = larp_achievements::board_open_now();
+    // (While the destination is set on the game's map the pad is ours too.)
+    let open = larp_achievements::board_open_now() || crate::mark::runs();
     if open {
         OPEN_AT.store(now, Ordering::Relaxed);
         PAD_HELD.store(true, Ordering::Relaxed);
@@ -88,10 +122,14 @@ fn holding(held: &AtomicBool, at_rest: bool) -> bool {
 }
 
 unsafe extern "system" fn key_count(this: *const c_void) -> u32 {
+    crate::pause::wait_here();
     // SAFETY: the slot's own method, called as the game called it.
     let count = unsafe {
         std::mem::transmute::<usize, KeyCount>(ORIGINAL_COUNT.load(Ordering::Acquire))(this)
     };
+    if count != 0 {
+        BY_PAD.store(false, Ordering::Relaxed);
+    }
     if holding(&KEYS_HELD, count == 0) {
         return 0;
     }
@@ -111,6 +149,7 @@ unsafe extern "system" fn key_state(this: *const c_void, count: u32, out: *mut c
 }
 
 unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
+    crate::pause::wait_here();
     // SAFETY: as above.
     let ok = unsafe {
         std::mem::transmute::<usize, PadState>(ORIGINAL_PAD.load(Ordering::Acquire))(this, out)
@@ -124,18 +163,55 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
     if ok && !out.is_null() {
         // SAFETY: the game passes room for a pad's state, just written.
         let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
+        if f32::from_le_bytes(state[4..8].try_into().unwrap_or_default()) > 0.1 {
+            let now = epoch().elapsed().as_millis() as u64;
+            AIMED_AT.store(now.max(1), Ordering::Relaxed);
+        }
+        if !at_rest(state) {
+            BY_PAD.store(true, Ordering::Relaxed);
+        }
         if holding(&PAD_HELD, at_rest(state)) {
             state.fill(0);
+            let by_pad = BY_PAD.load(Ordering::Relaxed);
+            if let Some(x) = crate::pause::nudge().filter(|_| by_pad) {
+                state[20..24].copy_from_slice(&x.to_le_bytes());
+            }
         }
     }
-    if !out.is_null() && crate::pause::menu_down() {
+    let button = crate::pause::button();
+    if !out.is_null() && button != 0 {
         // SAFETY: as above.
         let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
         state.fill(0);
-        state[..4].copy_from_slice(&MENU.to_le_bytes());
+        state[..4].copy_from_slice(&button.to_le_bytes());
+        crate::pause::read();
+        return true;
+    }
+    if !out.is_null()
+        && let Some(pad) = crate::mark::pad()
+    {
+        // SAFETY: as above.
+        let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
+        state[..4].copy_from_slice(&pad.buttons.to_le_bytes());
+        let axes = [pad.out, pad.into, pad.stick.0, pad.stick.1, 0.0, 0.0];
+        for (to, v) in state[4..].chunks_exact_mut(4).zip(axes) {
+            to.copy_from_slice(&v.to_le_bytes());
+        }
         return true;
     }
     ok
+}
+
+/// Whether the player aims a weapon, or did just now: the game opens its map
+/// only once it is lowered, up to 2 s after its button (its menu at once).
+/// (In a vehicle that goes it is the brake.)
+pub fn aims() -> bool {
+    if DRIVES.load(Ordering::Relaxed) {
+        return false;
+    }
+    let at = AIMED_AT.load(Ordering::Relaxed);
+    let now = epoch().elapsed().as_millis() as u64;
+    at != 0 && now.saturating_sub(at) < LOWERED.as_millis() as u64
 }
 
 /// Whether a pad's state has nothing pressed and its sticks and triggers
@@ -392,6 +468,17 @@ fn try_hold(stub: usize) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The brake is told from aiming by how fast the player goes: not as
+    /// the camera goes round them, nor put elsewhere at once.
+    #[test]
+    fn a_vehicle_goes_faster_than_the_player() {
+        let took = Duration::from_millis(600);
+        assert!(fast((0.0, 0.0), (9.0, 3.0), took));
+        assert!(!fast((0.0, 0.0), (4.0, 0.0), took));
+        assert!(!fast((0.0, 0.0), (5.0, 2.0), took));
+        assert!(!fast((0.0, 0.0), (900.0, 0.0), took));
+    }
 
     #[test]
     fn a_pad_at_rest_is_seen() {

@@ -1379,6 +1379,13 @@ pub(crate) struct Scene {
     pub(crate) me: Option<Here>,
 }
 
+/// The place chosen there, and the middle of what shows.
+pub(crate) fn looked_at() -> (Option<usize>, (f32, f32)) {
+    let s = state();
+    let view = s.views[s.at];
+    (s.chosen[s.at], (view.x, view.y))
+}
+
 pub(crate) fn scene() -> Scene {
     let (view, lists, chosen, large, met) = {
         let s = state();

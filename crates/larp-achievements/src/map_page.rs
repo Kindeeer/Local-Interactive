@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::checklist::{self, Had};
 use super::checklist_page::{
-    HAND_CARD, HAND_ROW, ROBBED, Row as At, card, cut, had_box, pill, tag_pills, tags_width,
-    tick_box,
+    HAND_CARD, HAND_ROW, ROBBED, Row as At, card, cut, had_box, pill, pill_top, tag_pills,
+    tags_width, tick_box,
 };
 use super::map::{self, CodeKind, EDGE, Row, Scene, View, cooldown};
 use super::paint::{self, Canvas, Rgb, mix};
@@ -1807,7 +1807,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     // Guided to it: where the arrow is comes first.
     let guided = guide::to() == Some(place) && guide::can(place);
     if guided {
-        let word = checklist::word(lang, "@guided");
+        let word = checklist::word(lang, guide::said(place));
         lines.insert(0, c.fitted(word, small_f, right - left));
         lines.truncate(most);
         bright += 1;
@@ -1908,11 +1908,11 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         let (y0, y1) = (cy - 13.0 * k, cy + 13.0 * k);
         if told {
             c.rounded(x, y0, end, y1, 13.0 * k, accent);
-            c.text(x + 9.0 * k, small_top(cy, f), &text, f, DARK);
+            c.text(x + 9.0 * k, pill_top(cy, f), &text, f, DARK);
         } else {
             let back = paint::mix(pal().card, accent, 0.28);
             c.rounded(x, y0, end, y1, 13.0 * k, back);
-            c.text(x + 9.0 * k, small_top(cy, f), &text, f, pal().white);
+            c.text(x + 9.0 * k, pill_top(cy, f), &text, f, pal().white);
             let button = end;
             let g = code_glyph(d.device);
             x -= pressed_glyph(c, &g, -1000.0, -1000.0, k * 0.9, false) + 8.0 * k;
@@ -2455,6 +2455,37 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a tag there is as much of it above its capitals as below them, on
+    /// every screen.
+    #[test]
+    fn a_tag_has_its_word_in_the_middle() {
+        for rows in [720, 900, 1080, 1200, 1440, 1600, 1800, 2160] {
+            for size in [HAND_ROW, HAND_CARD] {
+                let k = rows as f32 / 1080.0;
+                let (w, h) = (300, 80);
+                let mut c = paint::Canvas::new(w, h).unwrap();
+                let back = [0xff; 3];
+                c.fill([0x80, 0, 0]);
+                let f = paint::font(size * k, 600);
+                let (cy, r) = (40.0, (11.0 * k * size / HAND_CARD).round());
+                c.rect(0.0, cy - r, w as f32, cy + r, back);
+                c.text(20.0, pill_top(cy, f), "HZ", f, [0; 3]);
+                let px = c.finish();
+                let dark = |y: &u32| {
+                    let row = &px[(y * w) as usize..((y + 1) * w) as usize];
+                    row.iter().any(|p| p[1] < 0x60 && p[0] < 0x60)
+                };
+                let inked: Vec<u32> = (0..h).filter(dark).collect();
+                let above = inked[0] as f32 - (cy - r);
+                let below = cy + r - (inked[inked.len() - 1] + 1) as f32;
+                assert!(
+                    (above - below).abs() <= 1.0,
+                    "{rows} {size}: {above} {below}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn ticking_by_hand_reads_as_a_tag() {

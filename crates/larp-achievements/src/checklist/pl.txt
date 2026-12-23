@@ -70,6 +70,8 @@
 @guide=Prowadź tutaj
 @unguide=Przestań prowadzić
 @navigate=nawigacja
+@guided_map=Cel pojawi się na mapie gry
+@guided_set=Cel jest na mapie gry
 @guided=Zamknij menu, a strzałka pokaże drogę
 @next_photo=Następne zdjęcie
 @shrink=Zamknij zdjęcie
@@ -88,7 +90,7 @@
 @l_transit=Transport publiczny
 @l_eggs=Easter eggi
 @veil=Ukrywaj nazwy misji|Bez spoilerów: nazwa misji pojawi się, gdy zaliczysz poprzednią
-@pause=Pauzuj i rozmywaj grę|Gra zatrzymuje się i rozmywa w tle, gdy to okno jest otwarte
+@game_map=Cel na mapie gry|Gra rysuje trasę zamiast naszej strzałki
 @by_you=zaznaczone ręcznie
 @read=Wczytaj postęp z gry|Twoje zaznaczenia zostają
 @reading=Odczytuję postęp z gry...|To potrwa chwilę.
@@ -169,7 +171,6 @@ variants=Unikalne wersje broni|Znajdź specjalne wersje broni.
 @w_sound=Głośność albo całkowita cisza
 @w_lang=Taki jak w grze albo inny z listy
 @w_veil=Nazwa misji dopiero po poprzedniej
-@w_pause=Gra stoi w miejscu, gdy lista jest otwarta
 @w_backup=Robi się przy starcie, gdy postęp się zmienił
 @w_again=To okno wróci, kiedy zechcesz: {} na samym dole ustawień.
 @w_theme=MOTYW

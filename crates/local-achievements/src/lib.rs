@@ -16,6 +16,8 @@
 mod here;
 mod hook;
 mod input;
+mod leap;
+mod mark;
 mod overlay;
 mod pause;
 #[cfg(feature = "pilot")]
@@ -109,7 +111,11 @@ fn start() {
         let _ = tracing_subscriber::fmt()
             .with_writer(std::sync::Mutex::new(log))
             .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
+            .with_max_level(if cfg!(feature = "pilot") {
+                tracing::Level::DEBUG
+            } else {
+                tracing::Level::INFO
+            })
             .try_init();
     }
     tracing::info!(

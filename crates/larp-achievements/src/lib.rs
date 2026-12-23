@@ -59,7 +59,7 @@ mod welcome;
 
 pub use checklist::{Counts, Missions, Single, Wanted, counts_gone, counts_read, counts_read_as};
 pub use corner::{Corner, corner_now, corner_picture, corner_turning};
-pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding};
+pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding, on_game_map};
 use host::host;
 pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, set_host};
 pub use map::{map_focused, map_moves};
@@ -1183,9 +1183,8 @@ pub(crate) struct Config {
     /// Whether the checklist keeps a mission's name back until the one
     /// before is ticked.
     pub(crate) veil: bool,
-    /// Whether the game stands still, and what is behind the page is
-    /// blurred, while it shows.
-    pub(crate) pause: bool,
+    /// A place guided to is set on the game's own map too.
+    pub(crate) mark: bool,
     /// The play recorder (`rejestrator`); None: on in a test version.
     pub(crate) recorder: Option<bool>,
     /// Whether the welcome window shows at the next start.
@@ -1257,7 +1256,7 @@ impl Default for Config {
             reveal_key: None,
             checklist: checklist::Source::Auto,
             veil: true,
-            pause: true,
+            mark: true,
             recorder: None,
             tutorial: true,
             line_popup: true,
@@ -1350,8 +1349,10 @@ checklist = auto
 ; Whether the checklist hides a mission's name until the one before is ticked (no
 ; spoilers): on or off.
 hide_missions = on
-; Whether the game stands still, blurred, while the list shows: on or off.
-pause_game = on
+; Whether a place you are guided to is set as the destination on the game's own
+; map (done behind the list, for which the game is paused), in place of the arrow
+; over the game: on or off.
+game_map = on
 ; A notice when a line of the checklist goes up, with today's count beside the
 ; best day's; and as the game starts, what the last session did: on or off.
 popup_lines = on
@@ -1585,7 +1586,9 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
                 .map(|v| c.checklist = v)
                 .is_some(),
             "hide_missions" => switch(value).map(|v| c.veil = v).is_some(),
-            "pause_game" => switch(value).map(|v| c.pause = v).is_some(),
+            // (Of before: the game always stands still behind the list now.)
+            "pause_game" => true,
+            "game_map" => switch(value).map(|v| c.mark = v).is_some(),
             "tutorial" => switch(value).map(|v| c.tutorial = v).is_some(),
             "popup_lines" => switch(value).map(|v| c.line_popup = v).is_some(),
             "session_summary" => switch(value).map(|v| c.summary = v).is_some(),
@@ -8807,19 +8810,49 @@ pub fn board_open_now() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 
-/// Whether the settings had the game pause when the page was opened.
-static PAUSES: AtomicBool = AtomicBool::new(false);
+/// Whether a place guided to is to be set on the game's own map.
+pub fn sets_on_game_map() -> bool {
+    config().mark
+}
+
+/// The place chosen on the page's map, where the page shows one.
+///
+/// Where it is, if it can be set on the game's map; with none chosen on the
+/// map's own tab the middle of the map, where one may be chosen next.
+fn aimed_on_page() -> Option<(f32, f32)> {
+    if !board_open_now() || !config().mark {
+        return None;
+    }
+    let filter = board().filter;
+    if !matches!(filter, Filter::Map | Filter::Checklist) {
+        return None;
+    }
+    match map::looked_at() {
+        (Some(place), _) => guide::marks(place).then(|| {
+            let p = &map::data().places[place];
+            (p.x, p.y)
+        }),
+        (None, middle) if filter == Filter::Map => map::me().map(|me| {
+            // (Not where the player stands: the game's map puts its cursor
+            // there as it opens, which could not be told then.)
+            let by = (middle.0 - me.x).hypot(middle.1 - me.y) < 40.0;
+            (middle.0 + if by { 80.0 } else { 0.0 }, middle.1)
+        }),
+        _ => None,
+    }
+}
 
 /// Now and then, the page shut or not: the places' timers go on, and what
 /// shows of them is made anew (at most every 30 s; a countdown on the
 /// page shown is painted anew each second).
 pub fn timers_tick() {
     map::cooldown::tick();
+    guide::tick();
 }
 
 /// Whether the game is to be paused now, what it showed blurred.
 pub fn game_held() -> bool {
-    board_open_now() && PAUSES.load(Ordering::Acquire)
+    board_open_now()
 }
 
 /// The page's key, as a virtual key; None when it is off.
@@ -8875,7 +8908,6 @@ pub fn greet() -> bool {
 fn open_page(b: &mut Board) {
     {
         b.open = true;
-        PAUSES.store(config().pause, Ordering::Release);
         OPEN.store(true, Ordering::Release);
         b.settings = None;
         if b.arrange.take().is_some() {
@@ -11248,7 +11280,7 @@ enum Row {
     Language,
     Checklist,
     Veil,
-    Pause,
+    Mark,
     Backup,
     Restore,
     Tutorial,
@@ -11306,13 +11338,13 @@ const ROWS: [Row; 29] = [
     Row::Language,
     Row::Checklist,
     Row::Veil,
-    Row::Pause,
     Row::HeadPlay,
     Row::LinePopup,
     Row::Summary,
     Row::SimpleView,
     Row::Nearby,
     Row::NearbyRange,
+    Row::Mark,
     Row::HeadData,
     Row::Backup,
     Row::Restore,
@@ -11906,10 +11938,9 @@ fn settings_step(row: Row, forward: bool) {
             let value = if next { "on" } else { "off" };
             change_config(|c| c.veil = next, "hide_missions", value);
         }
-        Row::Pause => {
-            let next = !c.pause;
-            let value = if next { "on" } else { "off" };
-            change_config(|c| c.pause = next, "pause_game", value);
+        Row::Mark => {
+            let next = !c.mark;
+            change_config(|c| c.mark = next, "game_map", on_off(next));
         }
         Row::LinePopup => {
             let next = !c.line_popup;
@@ -12184,7 +12215,7 @@ fn stepped_row(row: Row) -> bool {
             | Row::Language
             | Row::Checklist
             | Row::Veil
-            | Row::Pause
+            | Row::Mark
             | Row::LinePopup
             | Row::Summary
             | Row::SimpleView
@@ -12205,7 +12236,7 @@ fn stepped_row(row: Row) -> bool {
 fn is_switch(row: Row) -> bool {
     matches!(
         row,
-        Row::LinePopup | Row::Summary | Row::Nearby | Row::Veil | Row::Pause | Row::ListLook
+        Row::LinePopup | Row::Summary | Row::Nearby | Row::Veil | Row::Mark | Row::ListLook
     )
 }
 
@@ -12218,7 +12249,7 @@ fn gear_switch(c: &Config, row: Row) -> (bool, &'static str, &'static str) {
         Row::Summary => c.summary,
         Row::Nearby => c.nearby,
         Row::Veil => c.veil,
-        Row::Pause => c.pause,
+        Row::Mark => c.mark,
         _ => c.custom_list,
     };
     let (yes, no) = if row == Row::ListLook {
@@ -12743,7 +12774,7 @@ fn paint_settings(
             // (What the value chosen does.)
             Row::Checklist => (checklist::word(d.config.lang, "@set"), source_line.as_str()),
             Row::Veil => checklist::text(d.config.lang, "@veil"),
-            Row::Pause => checklist::text(d.config.lang, "@pause"),
+            Row::Mark => checklist::text(d.config.lang, "@game_map"),
             Row::Backup => (words.set_backup, words.set_backup_detail),
             Row::Restore => (words.set_restore, words.set_restore_detail),
             Row::Tutorial => checklist::text(d.config.lang, "@tutorial"),
@@ -12782,12 +12813,7 @@ fn paint_settings(
             ) => inner,
             // A switch: its pill, lit when on (as in the tutorial).
             (
-                Row::LinePopup
-                | Row::Summary
-                | Row::Nearby
-                | Row::Veil
-                | Row::Pause
-                | Row::ListLook,
+                Row::LinePopup | Row::Summary | Row::Nearby | Row::Veil | Row::Mark | Row::ListLook,
                 _,
             ) => {
                 let (on, label, other) = gear_switch(&d.config, *row);
@@ -16948,7 +16974,7 @@ mod tests {
             }
         }
         // There, it ends; and it is taken back as it is had.
-        assert!(guide_now(Some(near(3.0, 4.0, (1.0, 0.0)))).is_none());
+        assert!(guide_now(Some(near(0.3, 0.4, (1.0, 0.0)))).is_none());
         assert!(!guiding());
         tap(&[NAV_GUIDE, NAV_GUIDE]);
         assert!(!guiding());
@@ -16956,6 +16982,17 @@ mod tests {
         tap(&[NAV_GUIDE]);
         let far = near(-300.0, -400.0, (0.0, 1.0));
         assert!(guiding() && guide_now(Some(far)).is_some());
+        // Set on the game's own map, the game shows the way: no arrow.
+        assert_eq!(guide::said(place), "@guided_map");
+        on_game_map(true);
+        assert!(guiding() && guide_now(Some(far)).is_none());
+        assert_eq!(guide::said(place), "@guided_set");
+        timers_tick();
+        save("guide-game-map", big);
+        // It could not be set: the arrow stays, and is what is told of.
+        on_game_map(false);
+        assert!(guiding() && guide_now(Some(far)).is_some());
+        assert_eq!(guide::said(place), "@guided");
         checklist::place_ticked(place, true);
         assert!(guide_now(Some(far)).is_none() && !guiding());
         map::me_for_tests(None);
@@ -18022,7 +18059,7 @@ mod tests {
             assert!(!b.items.is_empty(), "{row:?}");
         }
         b.items.clear();
-        row_changed(&mut b, Row::Pause);
+        row_changed(&mut b, Row::Mark);
         assert!(b.items.is_empty());
     }
 

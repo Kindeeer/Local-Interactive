@@ -4,11 +4,11 @@
 //! the place is done (if it was not as the guiding began), and another
 //! place chosen takes its place.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Here, Image, Lang, checklist, config, map, paint};
+use super::{Here, Image, Lang, checklist, config, host, map, paint};
 
 /// No place.
 const NONE: usize = usize::MAX;
@@ -26,6 +26,20 @@ const ASK_EVERY: Duration = Duration::from_secs(1);
 /// Closer than this, in metres, the player is there (and not far above
 /// or under it).
 pub(crate) const THERE: f32 = 1.0;
+/// How the place stands on the game's own map: it is to be set there (or
+/// was not asked for), it is the destination there, so that the game shows
+/// the way and there is no arrow of ours, or it could not be set.
+const WAITS: u8 = 0;
+const SET: u8 = 1;
+const NOT_SET: u8 = 2;
+static GAME_MAP: AtomicU8 = AtomicU8::new(WAITS);
+/// Where the place chosen on the page is, as the host was told of it.
+static AIMED: Mutex<Option<(f32, f32)>> = Mutex::new(None);
+/// That changed: the page says it anew.
+static TOLD: AtomicBool = AtomicBool::new(false);
+/// From so far, in metres, the place is set on the game's map (which sets
+/// none where the player stands).
+const MARKED_FROM: f32 = 25.0;
 /// From so many metres up or down the height is shown.
 const HIGH: f32 = 3.0;
 /// The arrow turns in so many steps a turn.
@@ -63,13 +77,59 @@ pub(crate) fn toggle(place: usize) -> bool {
     ticked();
     WAS_DONE.store(checklist::place_had(place).done(), Ordering::Release);
     TO.store(place, Ordering::Release);
-    tracing::info!(place = map::data().places[place].key, "guiding to a place");
+    let p = &map::data().places[place];
+    GAME_MAP.store(WAITS, Ordering::Release);
+    host().mark(marks(place).then_some((p.x, p.y)));
+    tracing::info!(place = p.key, "guiding to a place");
     true
+}
+
+/// Whether `place` is set on the game's own map when it is guided to.
+pub(crate) fn marks(place: usize) -> bool {
+    let p = &map::data().places[place];
+    config().mark && map::me().is_some_and(|me| (p.x - me.x).hypot(p.y - me.y) >= MARKED_FROM)
+}
+
+/// The place guided to was set as the destination on the game's map
+/// (`Host::mark`): the game's way there is in the arrow's place. Or it could
+/// not be, and the arrow stays. (From any thread: the page is made anew at
+/// its next tick.)
+pub fn on_game_map(set: bool) {
+    GAME_MAP.store(if set { SET } else { NOT_SET }, Ordering::Release);
+    TOLD.store(true, Ordering::Release);
+}
+
+/// The page is made anew once what it says of the place changed; and the
+/// host is told of the place chosen now, which may be guided to next.
+pub(crate) fn tick() {
+    let aimed = super::aimed_on_page();
+    let was = {
+        let mut told = AIMED.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *told, aimed)
+    };
+    if was != aimed {
+        host().aim(aimed);
+    }
+    if TOLD.swap(false, Ordering::AcqRel) && super::board_open_now() {
+        super::refresh_board();
+    }
+}
+
+/// What is said of `place` while it is guided to: it is on the game's map,
+/// it will be, or the arrow shows the way.
+pub(crate) fn said(place: usize) -> &'static str {
+    match GAME_MAP.load(Ordering::Acquire) {
+        SET => "@guided_set",
+        WAITS if marks(place) => "@guided_map",
+        _ => "@guided",
+    }
 }
 
 /// No more arrow.
 pub(crate) fn stop(why: &str) {
     if TO.swap(NONE, Ordering::AcqRel) != NONE {
+        GAME_MAP.store(WAITS, Ordering::Release);
+        host().mark(None);
         tracing::info!(why, "guiding ended");
     }
 }
@@ -181,6 +241,9 @@ pub fn guide_now(me: Option<Here>) -> Option<Arrow> {
     let rise = rise(&me, place);
     if far < THERE && rise.is_none() {
         stop("the player is there");
+        return None;
+    }
+    if GAME_MAP.load(Ordering::Acquire) == SET {
         return None;
     }
     let step = std::f32::consts::TAU / f32::from(STEPS);

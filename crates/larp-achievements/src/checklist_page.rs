@@ -752,6 +752,12 @@ pub(crate) fn had_box(
     c.line((cx - s, cy), (cx + s, cy), t, [0x10, 0x10, 0x12]);
 }
 
+/// Where text in `f` starts so that its capitals stand in the middle of a
+/// pill at `cy` (`small_top` puts them a little lower: seen in one).
+pub(crate) fn pill_top(cy: f32, f: paint::Font) -> f32 {
+    cy - 0.73 * f.1 as f32
+}
+
 /// A small word in a pill, right to left from `right`; where it starts.
 pub(crate) fn pill(
     c: &mut paint::Canvas,
@@ -764,7 +770,7 @@ pub(crate) fn pill(
     let f = paint::font(13.0 * k, 600);
     let x = right - c.width(text, f) - 16.0 * k;
     c.rounded(x, cy - 11.0 * k, right, cy + 11.0 * k, 11.0 * k, back);
-    c.text(x + 8.0 * k, small_top(cy, f), text, f, front);
+    c.text(x + 8.0 * k, pill_top(cy, f), text, f, front);
     x
 }
 
@@ -813,7 +819,7 @@ fn tag_pill(
     let right = left + tag_width(c, text, k, size);
     let (r, dark) = (11.0 * s, [0x10, 0x10, 0x12]);
     c.rounded(left, cy - r, right, cy + r, r, back);
-    c.text(left + 8.0 * s, small_top(cy, f), text, f, dark);
+    c.text(left + 8.0 * s, pill_top(cy, f), text, f, dark);
     right
 }
 

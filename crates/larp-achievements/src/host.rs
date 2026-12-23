@@ -113,6 +113,13 @@ pub trait Host: Send + Sync {
     fn here(&self) -> Option<Here> {
         None
     }
+    /// The place there is the one chosen on the page: its map's cursor may be
+    /// taken there already, so that [`Host::mark`] is quick. None: none is.
+    fn aim(&self, _place: Option<(f32, f32)>) {}
+    /// Sets the place there as the destination on the game's own map: behind
+    /// the page while the game is paused for it, else once the page is shut.
+    /// None: the one that still waits is not to be set.
+    fn mark(&self, _place: Option<(f32, f32)>) {}
     /// How long the game went on (its clocks running: not paused, not in
     /// its menus) since the program started, in milliseconds; None where
     /// that cannot be told. The places' timers go by it.

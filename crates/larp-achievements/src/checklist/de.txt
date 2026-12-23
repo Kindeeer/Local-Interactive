@@ -70,6 +70,8 @@
 @guide=Hierhin führen
 @unguide=Führung beenden
 @navigate=Navigation
+@guided_map=Das Ziel erscheint auf der Spielkarte
+@guided_set=Das Ziel ist auf der Spielkarte
 @guided=Menü schließen: Ein Pfeil zeigt den Weg
 @next_photo=Nächstes Foto
 @shrink=Foto schließen
@@ -88,7 +90,7 @@
 @l_transit=Nahverkehr
 @l_eggs=Easter Eggs
 @veil=Missionsnamen verbergen|Keine Spoiler: ein Missionsname erscheint erst nach der Mission davor
-@pause=Spiel anhalten und weichzeichnen|Das Spiel hält an und wird unscharf, solange dieses Fenster offen ist
+@game_map=Ziel auf der Spielkarte|Das Spiel zeigt die Route statt unseres Pfeils
 @by_you=von dir abgehakt
 @read=Fortschritt aus dem Spiel laden|Deine Häkchen bleiben erhalten
 @reading=Zahlen des Spiels werden gelesen...|Das dauert einen Moment.
@@ -169,7 +171,6 @@ variants=Einzigartige Waffenvarianten|Finde die besonderen Versionen der Waffen.
 @w_sound=Lautstärke oder völlige Stille
 @w_lang=Wie im Spiel oder aus der Liste
 @w_veil=Name erst nach voriger Mission
-@w_pause=Spiel pausiert bei offener Liste
 @w_backup=Beim Start, wenn sich der Fortschritt geändert hat
 @w_again=Dieses Fenster kommt jederzeit wieder: {} ganz unten in den Einstellungen.
 @w_theme=DESIGN

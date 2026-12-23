@@ -70,6 +70,8 @@
 @guide=Buraya yönlendir
 @unguide=Yönlendirmeyi durdur
 @navigate=navigasyon
+@guided_map=Oyunun haritasında işaretlenecek
+@guided_set=Oyunun haritasında işaretlendi
 @guided=Menüyü kapat: bir ok yolu gösterir
 @next_photo=Sonraki fotoğraf
 @shrink=Fotoğrafı kapat
@@ -88,7 +90,7 @@
 @l_transit=Toplu taşıma
 @l_eggs=Easter egg'ler
 @veil=Görev adlarını gizle|Spoiler yok: bir görevin adı öncekini bitirince görünür
-@pause=Oyunu duraklat ve bulanıklaştır|Bu pencere açıkken oyun durur ve bulanıklaşır
+@game_map=Oyunun haritasında işaretle|Ok yerine rotayı oyun çizer
 @by_you=sen işaretledin
 @read=İlerlemeyi oyundan yükle|Kendi işaretlerin kalır
 @reading=Oyunun sayıları okunuyor...|Bu biraz sürer.
@@ -169,7 +171,6 @@ variants=Eşsiz silah çeşitleri|Silahların özel sürümlerini bul.
 @w_sound=Ses düzeyi ya da tam sessizlik
 @w_lang=Oyundaki gibi ya da listeden biri
 @w_veil=Ad, önceki görevden sonra görünür
-@w_pause=Liste açıkken oyun durur
 @w_backup=İlerleme değiştiyse başlangıçta yapılır
 @w_again=Bu pencere istediğinde geri gelir: ayarların en altındaki {}.
 @w_theme=TEMA

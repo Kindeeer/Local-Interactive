@@ -116,14 +116,33 @@ fn retime(hwnd: HWND, now: &AtomicU32, ms: u32) {
     }
 }
 
+/// The page is shut and the picture of the game is over it yet, till it goes
+/// on.
+static COVERS: AtomicBool = AtomicBool::new(false);
+
+/// Whether the picture of the game is to go: it covers a game that is not
+/// waited for any more. (Not only as `pause::tick` tells of a change: the
+/// page may be shut in the last moment it is waited for, and then the tick
+/// sees none.)
+fn uncovers(covers: bool, waited_for: bool) -> bool {
+    covers && !waited_for
+}
+
+/// The game is let go of, or is just to be.
+fn game_waited_for() -> bool {
+    crate::pause::going() || crate::pause::to_go()
+}
+
 /// Whether the page's thread ticks quickly: the page shows (or the editor
 /// of the places), or the game is let go of its pause, its Menu button
 /// held for it.
 fn board_busy() -> bool {
     page::board_open_now()
+        || COVERS.load(Ordering::Relaxed)
         || page::arranging()
         || crate::pause::going()
-        || crate::pause::menu_down()
+        || crate::pause::button() != 0
+        || crate::mark::runs()
 }
 
 /// The arrow's tick as guiding has it.
@@ -242,6 +261,12 @@ impl Host for Mod {
     }
     fn here(&self) -> Option<page::Here> {
         crate::here::here()
+    }
+    fn aim(&self, place: Option<(f32, f32)>) {
+        crate::mark::aim(place);
+    }
+    fn mark(&self, place: Option<(f32, f32)>) {
+        crate::mark::want(place);
     }
     fn played_ms(&self) -> Option<u64> {
         crate::pause::played_ms()
@@ -631,7 +656,7 @@ fn put(hwnd: HWND, x: i32, y: i32, w: u32, h: u32, pixels: &[u32]) {
             DeleteObject(bitmap);
             wm::SetWindowPos(
                 hwnd,
-                wm::HWND_TOPMOST,
+                over_the_game(),
                 0,
                 0,
                 0,
@@ -703,6 +728,8 @@ struct Backdrop {
     w: usize,
     h: usize,
     pixels: Vec<[u8; 3]>,
+    /// The screen as it was, not blurred.
+    seen: Vec<u32>,
 }
 
 impl Backdrop {
@@ -746,7 +773,27 @@ impl Backdrop {
             .collect();
         // (A screen that cannot be read is black.)
         let seen = pixels.iter().flatten().any(|&c| c > 12);
-        (ok && seen).then(|| Self::blurred(small.0 as usize, small.1 as usize, pixels))
+        (ok && seen).then(|| {
+            let mut backdrop = Self::blurred(small.0 as usize, small.1 as usize, pixels);
+            backdrop.seen = Self::as_it_is(left, top, w, h).unwrap_or_default();
+            backdrop
+        })
+    }
+
+    fn as_it_is(left: i32, top: i32, w: u32, h: u32) -> Option<Vec<u32>> {
+        let mut sheet = Sheet::new(w, h)?;
+        // SAFETY: as above.
+        let ok = unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let (to, size) = (sheet.dc, (w as i32, h as i32));
+            let ok = StretchBlt(
+                to, 0, 0, size.0, size.1, screen, left, top, size.0, size.1, SRCCOPY,
+            );
+            GdiFlush();
+            ReleaseDC(std::ptr::null_mut(), screen);
+            ok != 0
+        };
+        ok.then(|| sheet.pixels().iter().map(|px| px | 0xFF00_0000).collect())
     }
 
     fn blurred(w: usize, h: usize, mut pixels: Vec<[u8; 3]>) -> Backdrop {
@@ -778,7 +825,8 @@ impl Backdrop {
         for c in pixels.iter_mut().flatten() {
             *c = (u32::from(*c) * Self::LIGHT / 256) as u8;
         }
-        Backdrop { w, h, pixels }
+        let seen = Vec::new();
+        Backdrop { w, h, pixels, seen }
     }
 
     /// As large as `w` x `h`, for the page's window.
@@ -827,6 +875,29 @@ fn ahead_of_the_game() {
     };
     // SAFETY: this thread's own priority.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
+/// Where a window of ours goes: over all others.
+#[cfg(not(feature = "pilot"))]
+fn over_the_game() -> HWND {
+    wm::HWND_TOPMOST
+}
+
+/// In a test's build only just over the game, under whatever covers it.
+#[cfg(feature = "pilot")]
+fn over_the_game() -> HWND {
+    let mut at = game_window().unwrap_or(std::ptr::null_mut());
+    // SAFETY: plain queries of windows.
+    unsafe {
+        while !at.is_null() {
+            at = wm::GetWindow(at, wm::GW_HWNDPREV);
+            if !at.is_null() && !own_process(at) && wm::IsWindowVisible(at) != 0 {
+                let on_top = wm::GetWindowLongPtrW(at, wm::GWL_EXSTYLE) as u32 & wm::WS_EX_TOPMOST;
+                return if on_top == 0 { at } else { wm::HWND_NOTOPMOST };
+            }
+        }
+    }
+    wm::HWND_NOTOPMOST
 }
 
 thread_local! {
@@ -978,7 +1049,7 @@ impl Sheet {
                 let under = hwnd != notice && wm::IsWindowVisible(notice) != 0;
                 wm::SetWindowPos(
                     hwnd,
-                    if under { notice } else { wm::HWND_TOPMOST },
+                    if under { notice } else { over_the_game() },
                     0,
                     0,
                     0,
@@ -1636,13 +1707,22 @@ fn repaint_board(hwnd: HWND) {
         .filter(|_| page::board_open_now());
     if painter.is_none() {
         // (The game's pause menu is not shown as it goes.)
-        if crate::pause::going() && game_shown() && game_area().is_some() {
+        if game_waited_for() && game_shown() && game_area().is_some() {
+            COVERS.store(true, Ordering::Relaxed);
             PAGE.with_borrow_mut(|page| {
                 if let Some(page) = page.as_mut().filter(|p| p.behind.is_some())
                     && let Some((left, top, ..)) = game_area()
                 {
                     page.spot = (0, 0, 0, 0);
                     page.clear();
+                    // (The game as it was: it goes on from about there.)
+                    BACKDROP.with_borrow(|b| {
+                        let seen = b.as_ref().map(|b| b.seen.as_slice());
+                        let all = page.sheet.pixels();
+                        if let Some(seen) = seen.filter(|s| s.len() == all.len()) {
+                            all.copy_from_slice(seen);
+                        }
+                    });
                     // (The page is closed: the clicks are the game's.)
                     let_clicks_through(hwnd, true);
                     page.sheet.show(hwnd, left, top);
@@ -1653,6 +1733,7 @@ fn repaint_board(hwnd: HWND) {
         BACKDROP.set(None);
         SHOWS.set(false);
     }
+    COVERS.store(false, Ordering::Relaxed);
     let (Some(painter), true, Some((left, top, w, h))) = (painter, game_shown(), game_area())
     else {
         return gone();
@@ -2394,9 +2475,12 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return 0;
         }
         wm::WM_TIMER => {
-            if crate::pause::tick() {
+            let changed = crate::pause::tick();
+            if changed || uncovers(COVERS.load(Ordering::Relaxed), game_waited_for()) {
                 repaint_board(hwnd);
             }
+            // (Asked here too: the game may not ask for its pad.)
+            crate::mark::pad();
             page::timers_tick();
             greet();
             tick();
@@ -2672,6 +2756,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game's picture is left over a shut page only while the game is
+    /// waited for, whether or not a change was told.
+    #[test]
+    fn a_picture_does_not_stay_over_the_game() {
+        assert!(uncovers(true, false));
+        assert!(!uncovers(true, true));
+        assert!(!uncovers(false, false));
+        assert!(!uncovers(false, true));
+    }
 
     /// With nothing used yet, a connected pad's prompts show (a PlayStation
     /// pad's its own); once something is used, that.

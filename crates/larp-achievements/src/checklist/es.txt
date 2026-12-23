@@ -70,6 +70,8 @@
 @guide=Guiarme aquí
 @unguide=Dejar de guiar
 @navigate=navegación
+@guided_map=Se marcará en el mapa del juego
+@guided_set=Está marcado en el mapa del juego
 @guided=Cierra el menú: una flecha indica el camino
 @next_photo=Foto siguiente
 @shrink=Cerrar foto
@@ -88,7 +90,7 @@
 @l_transit=Transporte público
 @l_eggs=Easter eggs
 @veil=Ocultar nombres de misiones|Sin spoilers: el nombre de una misión aparece tras completar la anterior
-@pause=Pausar y desenfocar el juego|El juego se detiene y se desenfoca mientras esta ventana está abierta
+@game_map=Marcar en el mapa del juego|El juego traza la ruta en lugar de la flecha
 @by_you=marcado por ti
 @read=Cargar el progreso del juego|Tus marcas se conservan
 @reading=Leyendo los números del juego...|Tarda un momento.
@@ -169,7 +171,6 @@ variants=Variantes únicas de armas|Encuentra las versiones especiales de las ar
 @w_sound=El volumen o silencio total
 @w_lang=El del juego u otro de la lista
 @w_veil=Nombre tras la misión anterior
-@w_pause=Juego parado con la lista abierta
 @w_backup=Se hace al iniciar si el progreso ha cambiado
 @w_again=Esta ventana vuelve cuando quieras: {} al final de los ajustes.
 @w_theme=TEMA

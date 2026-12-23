@@ -52,13 +52,7 @@ const TABS: [&str; PAGES] = ["@wp_start", "@wp_look", "@wp_game", "@wp_list"];
 const START: [Row; 2] = [Row::Language, Row::Checklist];
 const LOOK: [Row; 3] = [Row::Position, Row::Seconds, Row::Sound];
 const GAME: [Row; 3] = [Row::LinePopup, Row::Summary, Row::Nearby];
-const LIST: [Row; 5] = [
-    Row::WindowSize,
-    Row::WindowSide,
-    Row::SimpleView,
-    Row::Veil,
-    Row::Pause,
-];
+const LIST: [Row; 4] = [Row::WindowSize, Row::WindowSide, Row::SimpleView, Row::Veil];
 
 /// What up and down go through, each list on its page (down from the last
 /// setting is the page's button).
@@ -88,7 +82,6 @@ const DOWNS: [&[Spot]; 4] = [
         Spot::Set(Row::WindowSide),
         Spot::Set(Row::SimpleView),
         Spot::Set(Row::Veil),
-        Spot::Set(Row::Pause),
         Spot::Arrange(3),
         Spot::Go,
     ],
@@ -162,8 +155,7 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
         Row::WindowSize => checklist::text(lang, "@w_size"),
         Row::WindowSide => checklist::text(lang, "@w_side"),
         Row::SimpleView => (word(lang, "@simple_view"), about(lang, "@w_simple")),
-        Row::Veil => (word(lang, "@veil"), word(lang, "@w_veil")),
-        _ => (word(lang, "@pause"), word(lang, "@w_pause")),
+        _ => (word(lang, "@veil"), word(lang, "@w_veil")),
     };
     (name, detail.to_owned())
 }
@@ -175,7 +167,6 @@ fn switch(c: &Config, row: Row) -> Option<bool> {
         Row::Summary => Some(c.summary),
         Row::Nearby => Some(c.nearby),
         Row::Veil => Some(c.veil),
-        Row::Pause => Some(c.pause),
         _ => None,
     }
 }
@@ -1150,7 +1141,7 @@ fn list_page(
     let x = mid + 32.0;
     s.heading(x, y0, word(c.lang, "@w_preview"));
     // (Paused, the game is blurred behind the list.)
-    let [a, b, r, e] = screen(s, (x, y0 + 32.0, x1), c.pause);
+    let [a, b, r, e] = screen(s, (x, y0 + 32.0, x1), true);
     let f = (r - a) / 1920.0;
     let (bw, bh) = super::page_size((1920.0, 1080.0));
     let (left, top) = match c.list_at {
@@ -1889,9 +1880,9 @@ mod tests {
         let seen = reached();
         // The openers, two settings and the button; the themes, accents,
         // the sound, three settings, the places' editor and two buttons;
-        // four settings and two buttons; five settings, the places' editor
+        // four settings and two buttons; four settings, the places' editor
         // and two buttons.
-        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 1 + 2) + 6 + 8);
+        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 1 + 2) + 6 + 7);
         for page in 0..PAGES {
             assert!(seen.contains(&first(page, 4)));
             assert!(seen.contains(&forward_button(page)));
@@ -1924,7 +1915,7 @@ mod tests {
         assert_eq!(moved(Spot::Back(3), NAV_RIGHT, 4, 2), Spot::Go);
         assert_eq!(moved(Spot::Back(3), NAV_UP, 4, 2), Spot::Arrange(3));
         assert_eq!(
-            moved(Spot::Set(Row::Pause), NAV_DOWN, 4, 2),
+            moved(Spot::Set(Row::Veil), NAV_DOWN, 4, 2),
             Spot::Arrange(3)
         );
         assert_eq!(
@@ -2035,7 +2026,6 @@ mod tests {
                         summary: on,
                         nearby: on,
                         veil: on,
-                        pause: on,
                         simple: on,
                         list_side: u8::from(on),
                         ..Config::default()

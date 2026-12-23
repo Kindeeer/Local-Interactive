@@ -54,6 +54,11 @@ fn floats<const N: usize>(at: usize) -> Option<[f32; N]> {
     })
 }
 
+/// Where the game's image is; 0: not known.
+pub fn image() -> usize {
+    IMAGE.load(Ordering::Relaxed)
+}
+
 /// The game's words at these places of its image.
 pub fn words<const N: usize>(places: [usize; N]) -> Option<[u32; N]> {
     let image = IMAGE.load(Ordering::Relaxed);

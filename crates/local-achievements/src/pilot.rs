@@ -3,7 +3,8 @@
 //! added to `pilot.txt` in the mod's folder are done one after the other:
 //! `p <buttons, hex, as XInput's> <ms>`, `l|r <x> <y> <ms>` (a stick),
 //! `t <left> <right> <ms>`, `w <ms>`, `key` (the page's key); `pr <buttons>
-//! <x> <y> <ms>`: buttons held with the right stick (a wheel's choice).
+//! <x> <y> <ms>`: buttons held with the right stick (a wheel's choice);
+//! `& <line>`: the same, the next lines not waiting for it.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -133,6 +134,12 @@ fn line(l: &str) -> Option<()> {
         ),
         "w" => std::thread::sleep(Duration::from_millis(n(1)? as u64)),
         "key" => crate::overlay::press_the_pages_key(),
+        "forget" => crate::pause::forget(),
+        // Meanwhile: the lines after it are done as it lasts.
+        "&" => {
+            let rest = l.trim_start_matches('&').trim().to_owned();
+            std::thread::spawn(move || line(&rest));
+        }
         _ => return None,
     }
     Some(())

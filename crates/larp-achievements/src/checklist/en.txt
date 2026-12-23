@@ -70,6 +70,8 @@
 @guide=Guide here
 @unguide=Stop guiding
 @navigate=navigate
+@guided_map=It will be marked on the game's map
+@guided_set=It is marked on the game's map
 @guided=Close this menu: an arrow shows the way
 @next_photo=Next photo
 @shrink=Close photo
@@ -88,7 +90,7 @@
 @l_transit=Public transit
 @l_eggs=Easter eggs
 @veil=Hide mission names|No spoilers: a mission's name shows once the one before it is done
-@pause=Pause and blur the game|The game stops and blurs behind this window while it is open
+@game_map=Mark it on the game's map|The game draws the route, instead of our arrow
 @by_you=ticked by you
 @read=Load progress from the game|Your own ticks stay as they are
 @reading=Reading the game's counts...|This takes a moment.
@@ -169,7 +171,6 @@ variants=Unique weapon variants|Find the special versions of the weapons.
 @w_sound=How loud, or none at all
 @w_lang=The game's own, or another from the list
 @w_veil=No spoilers: a name only after the mission before
-@w_pause=The game stands still while the list is open
 @w_backup=Made at the start when the progress has changed
 @w_again=This window comes back any time: {} at the very bottom of the settings.
 @w_theme=THEME
