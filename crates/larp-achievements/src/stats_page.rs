@@ -156,6 +156,16 @@ const LEVELS_OF_PROFILE: [(f32, u32); 4] = [
 /// Where the profile ends.
 const BEST: f32 = 10.0;
 
+/// A score as it is written: whole, or with its tenths.
+fn points(lang: Lang, score: f32) -> String {
+    let tenths = (score * 10.0).round() as i32;
+    if tenths % 10 == 0 {
+        return (tenths / 10).to_string();
+    }
+    let sign = if tenths < 0 { "-" } else { "" };
+    format!("{sign}{}", decimal(lang, score.abs()))
+}
+
 /// Which of the levels a score is at.
 fn profile_level(score: f32) -> usize {
     LEVELS_OF_PROFILE
@@ -250,6 +260,10 @@ fn matches(lang: Lang, s: &Stat, search: &str) -> bool {
 pub(crate) fn items(lang: Lang, search: &str) -> Vec<Item> {
     let values = checklist::stat_values();
     let search = folded(search.trim());
+    if values.is_some() {
+        // (Looked for from now on: there by the time their group is opened.)
+        crate::host::host().profile();
+    }
     let mut out = vec![Item::Reading(checklist::reading())];
     for g in groups() {
         let n = (g.stats.iter())
@@ -610,7 +624,7 @@ fn profile_row(
     // The top: what and whose; its level and score.
     let ty = cy - 22.0 * k;
     let big = paint::font(17.0 * k, 600);
-    let number = format!("{}", score as i32).replace('-', "\u{2212}");
+    let number = points(lang, score).replace('-', "\u{2212}");
     c.text_right(right, small_top(ty, big), &number, big, pal().white);
     let end = right - c.width(&number, big) - 12.0 * k;
     c.text_right(end, small_top(ty, big), &s.value, big, rgb);
@@ -649,7 +663,7 @@ fn profile_row(
             "{} ({}): {}",
             checklist::word(lang, "@p_next"),
             profile_word(lang, level + 1, who),
-            (next.0 - score).ceil() as i32
+            points(lang, next.0 - score)
         );
         let text = c.fitted(&text, f, right - x);
         c.text(x, small_top(cy + 22.0 * k, f), &text, f, pal().muted);
@@ -804,6 +818,14 @@ fn sign_at(c: &mut paint::Canvas, sign: Sign, (cx, cy): (f32, f32), s: f32, rgb:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_score_is_written_with_its_half() {
+        let of = |v| points(Lang::Pl, v);
+        assert_eq!([of(-65.0), of(-60.5), of(19.5)], ["-65", "-60,5", "19,5"]);
+        assert_eq!([of(0.0), of(-0.5), of(10.0)], ["0", "-0,5", "10"]);
+        assert_eq!(points(Lang::En, -60.5), "-60.5");
+    }
 
     #[test]
     fn what_each_of_the_two_has_is_added() {

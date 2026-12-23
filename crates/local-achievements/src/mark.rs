@@ -1,5 +1,6 @@
 //! The place guided to, set as the destination on the game's own map, so
-//! that the game draws the way there along its streets. It is done nearly as
+//! that the game draws the way there along its streets, where the game can
+//! not simply be asked for that (`straight`). It is done nearly as
 //! a player does it, by the pad: the game's map is opened by its own button
 //! (or chosen in the game's menu, where that does nothing), the map's cursor
 //! put on the place at once (`leap`) or steered there by the stick, the
@@ -649,6 +650,9 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 
 /// `to` is to be the destination; None: no more.
 pub fn want(to: Option<(f32, f32)>) {
+    if crate::straight::can() {
+        return crate::straight::want(to);
+    }
     if GIVEN_UP.load(Ordering::Acquire) {
         if to.is_some() {
             larp_achievements::on_game_map(false);
@@ -680,6 +684,7 @@ pub fn runs() -> bool {
 pub fn by_map() -> bool {
     let by = larp_achievements::sets_on_game_map()
         && !GIVEN_UP.load(Ordering::Acquire)
+        && !crate::straight::can()
         && !crate::input::aims();
     if by {
         state().before = cursor();
@@ -705,7 +710,7 @@ pub fn begin(by_map: bool) {
 
 /// `to` is chosen on the page, and may be asked for next; None: none is.
 pub fn aim(to: Option<(f32, f32)>) {
-    let to = to.filter(|_| !GIVEN_UP.load(Ordering::Acquire));
+    let to = to.filter(|_| !GIVEN_UP.load(Ordering::Acquire) && !crate::straight::can());
     let mut s = state();
     if s.aim.is_some() && s.aim == s.last {
         // (The card of the place just set is closed: that chooses none.)

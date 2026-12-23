@@ -91,6 +91,14 @@
 @l_eggs=Easter egg'ler
 @veil=Görev adlarını gizle|Spoiler yok: bir görevin adı öncekini bitirince görünür
 @game_map=Oyunun haritasında işaretle|Ok yerine rotayı oyun çizer
+@second=Monitör|Liste hangi ekranda; oyunun ekranı dışında oynarken de açık kalır
+@second_off=Oyunun üzerinde
+@second_main=ana
+@second_game=Oyun orada ya da kapalı: liste oyunun üzerinde
+@second_none=İkinci monitör yok: liste oyunun üzerinde
+@second_take=listeyi kullan
+@second_play=oyuna dön
+@edit=Başarımları düzenle|Başarımları listede elle işaretle (yalnızca burada, modda)
 @by_you=sen işaretledin
 @read=İlerlemeyi oyundan yükle|Kendi işaretlerin kalır
 @reading=Oyunun sayıları okunuyor...|Bu biraz sürer.

@@ -91,6 +91,14 @@
 @l_eggs=Easter eggs
 @veil=Masquer le nom des missions|Sans spoilers : le nom d'une mission s'affiche après la précédente
 @game_map=Marquer sur la carte du jeu|Le jeu trace l'itinéraire au lieu de notre flèche
+@second=Écran|L'écran de la liste ; hors du jeu, elle reste ouverte en jouant
+@second_off=Sur le jeu
+@second_main=principal
+@second_game=Le jeu y est, ou il est éteint : la liste reste sur le jeu
+@second_none=Aucun second écran : la liste reste sur le jeu
+@second_take=contrôler la liste
+@second_play=revenir au jeu
+@edit=Modifier les succès|Cochez vous-même les succès dans la liste (ici seulement, dans le mod)
 @by_you=coché par vous
 @read=Charger la progression du jeu|Vos coches restent en place
 @reading=Lecture des compteurs du jeu...|Cela prend un instant.

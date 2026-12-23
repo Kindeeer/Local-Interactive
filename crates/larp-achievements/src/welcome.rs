@@ -52,7 +52,13 @@ const TABS: [&str; PAGES] = ["@wp_start", "@wp_look", "@wp_game", "@wp_list"];
 const START: [Row; 2] = [Row::Language, Row::Checklist];
 const LOOK: [Row; 3] = [Row::Position, Row::Seconds, Row::Sound];
 const GAME: [Row; 3] = [Row::LinePopup, Row::Summary, Row::Nearby];
-const LIST: [Row; 4] = [Row::WindowSize, Row::WindowSide, Row::SimpleView, Row::Veil];
+const LIST: [Row; 5] = [
+    Row::Second,
+    Row::WindowSize,
+    Row::WindowSide,
+    Row::SimpleView,
+    Row::Veil,
+];
 
 /// What up and down go through, each list on its page (down from the last
 /// setting is the page's button).
@@ -78,6 +84,7 @@ const DOWNS: [&[Spot]; 4] = [
         Spot::Next(2),
     ],
     &[
+        Spot::Set(Row::Second),
         Spot::Set(Row::WindowSize),
         Spot::Set(Row::WindowSide),
         Spot::Set(Row::SimpleView),
@@ -152,6 +159,12 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
         Row::Summary => (word(lang, "@summary"), about(lang, "@w_summary")),
         Row::Nearby => (word(lang, "@nearby"), about(lang, "@w_nearby")),
         Row::NearbyRange => checklist::text(lang, "@nearby_range"),
+        Row::Second => {
+            // (The first half of what the gear says: there is little room.)
+            let (name, about) = checklist::text(lang, "@second");
+            let half = about.split([';', '；', '。', '.']).next();
+            (name, half.unwrap_or(about).trim_end())
+        }
         Row::WindowSize => checklist::text(lang, "@w_size"),
         Row::WindowSide => checklist::text(lang, "@w_side"),
         Row::SimpleView => (word(lang, "@simple_view"), about(lang, "@w_simple")),
@@ -195,6 +208,7 @@ fn value_word(c: &Config, row: Row) -> String {
         Row::SimpleView if c.simple => word(c.lang, "@view_simple").to_owned(),
         Row::SimpleView => word(c.lang, "@view_full").to_owned(),
         Row::NearbyRange => format!("{} m", c.nearby_range),
+        Row::Second => super::chosen_screen(c, true),
         Row::WindowSize => size_word(c),
         _ => side_word(c).to_owned(),
     }
@@ -1880,9 +1894,9 @@ mod tests {
         let seen = reached();
         // The openers, two settings and the button; the themes, accents,
         // the sound, three settings, the places' editor and two buttons;
-        // four settings and two buttons; four settings, the places' editor
+        // four settings and two buttons; five settings, the places' editor
         // and two buttons.
-        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 1 + 2) + 6 + 7);
+        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 1 + 2) + 6 + 8);
         for page in 0..PAGES {
             assert!(seen.contains(&first(page, 4)));
             assert!(seen.contains(&forward_button(page)));
@@ -1977,6 +1991,7 @@ mod tests {
 
     fn data(config: Config, device: Device, spot: Spot) -> BoardData {
         BoardData {
+            aside: None,
             items: Vec::new(),
             got: Progress::new(),
             config,

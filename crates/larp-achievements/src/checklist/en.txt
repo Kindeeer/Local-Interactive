@@ -91,6 +91,14 @@
 @l_eggs=Easter eggs
 @veil=Hide mission names|No spoilers: a mission's name shows once the one before it is done
 @game_map=Mark it on the game's map|The game draws the route, instead of our arrow
+@second=Monitor|Which screen the list is on; away from the game it stays while you play
+@second_off=Over the game
+@second_main=main
+@second_game=The game is there, or it is off: the list shows over the game
+@second_none=No second monitor found: the list shows over the game
+@second_take=use the list
+@second_play=back to the game
+@edit=Edit achievements|Tick achievements yourself on the list (only here, in the mod)
 @by_you=ticked by you
 @read=Load progress from the game|Your own ticks stay as they are
 @reading=Reading the game's counts...|This takes a moment.

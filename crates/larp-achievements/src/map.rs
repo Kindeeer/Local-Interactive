@@ -1111,6 +1111,36 @@ pub(crate) fn to_me(at_once: bool) -> bool {
     true
 }
 
+/// When a hand last moved the map, or was at it.
+static TOUCHED: Mutex<Option<Instant>> = Mutex::new(None);
+/// So long after that it follows the player again.
+const FOLLOWS_AFTER: Duration = Duration::from_secs(8);
+
+/// The mouse is at the map (or the player just was).
+pub(crate) fn touched() {
+    *TOUCHED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+}
+
+/// The map's tab on another screen goes along with the player.
+fn follow_me() {
+    let left = (TOUCHED.lock().unwrap_or_else(PoisonError::into_inner))
+        .is_none_or(|at| at.elapsed() >= FOLLOWS_AFTER);
+    let Some(me) = me().filter(|_| left && super::only_shows()) else {
+        return;
+    };
+    let mut s = state();
+    if s.at == TAB && s.large.is_none() {
+        let m = s.views[TAB].m;
+        s.views[TAB] = View {
+            x: me.x,
+            y: me.y,
+            m,
+        }
+        .kept();
+        s.to = None;
+    }
+}
+
 /// The map's tab shows: at the player, unless they are about where they were
 /// when it last did.
 pub(crate) fn arrive() {
@@ -1965,6 +1995,7 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
             .is_none_or(|t| t.elapsed() > Duration::from_millis(250))
     };
     if due && super::on_a_map() && look_for_me() {
+        follow_me();
         super::show_map();
         super::near_moved();
     }

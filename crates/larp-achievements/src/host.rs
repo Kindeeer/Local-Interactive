@@ -41,6 +41,19 @@ pub struct Here {
     pub ahead: (f32, f32),
 }
 
+/// A screen: its number, from 1 on, as Windows counts them, the name its
+/// maker gave it (empty: it has none), its size in pixels, whether it is
+/// Windows' main one, and whether the game is on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    pub number: u8,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub main: bool,
+    pub game: bool,
+}
+
 /// `Host::slide_toast`'s notice wholly out of sight.
 pub const SLIDE_GONE: u32 = 4096;
 
@@ -109,6 +122,11 @@ pub trait Host: Send + Sync {
     /// is there only for a moment. It comes through `counts_read` when it is
     /// found.
     fn follow_counts(&self, _wanted: crate::Wanted, _first: bool) {}
+    /// The screens there are, the game's among them, for the page to be put
+    /// on one of the others.
+    fn screens(&self) -> Vec<Screen> {
+        Vec::new()
+    }
     /// Where the player is now, and which way they look, for the map.
     fn here(&self) -> Option<Here> {
         None

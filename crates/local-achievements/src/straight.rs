@@ -1,0 +1,224 @@
+//! The destination on the game's own map, set by asking the game for it: it
+//! has a function for its scripts that does so. Nothing is opened or paused
+//! for that, and it is there within a frame.
+//!
+//! The function is of one build of the game (1.0.2.1), and called only where
+//! its code is, byte for byte, the one known; elsewhere, or should it not
+//! work, the destination is chosen on the game's map as a player would
+//! (`mark`). It is called on the game's own thread, where that asks for its
+//! pad or its keys, as other parts of the game do from theirs: it has a lock
+//! of its own.
+
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::input::read_into;
+
+/// The function as the game's scripts call it, and the one that tells where
+/// the destination is.
+const SET: usize = 0x44c_3730;
+const GET: usize = 0x44b_e440;
+/// Those two and the one inside that sets it: where in the image, how long,
+/// and what `sum` makes of the code.
+const CODE: [(usize, usize, u64); 3] = [
+    (SET, 0x58, 0x9a78_db37_3435_8222),
+    (0x44e_dda0, 0x108, 0x75d4_7019_fc5b_6790),
+    (GET, 0x59, 0x29b9_d4fa_ee6d_b6ad),
+];
+/// It has to be there so long after it was asked for, and so near (metres).
+const WITHIN: Duration = Duration::from_millis(1500);
+const NEAR: f32 = 25.0;
+
+type At = (f32, f32);
+
+/// What a script hands to such a function: its arguments, a word each, room
+/// for what it returns, and how many arguments there are.
+#[repr(C)]
+struct Call {
+    arguments: *const u64,
+    returns: *mut u64,
+    count: i32,
+    rest: [u32; 13],
+}
+
+struct State {
+    wanted: Option<At>,
+    /// The one the game was asked for, when, and whether it is there.
+    asked: Option<(At, Instant, bool)>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    wanted: None,
+    asked: None,
+});
+/// Something is to be done on the game's thread (as cheap as a load): one
+/// waits to be set, or to be seen there.
+static WAITS: AtomicBool = AtomicBool::new(false);
+/// 0: not looked yet, 1: it can be asked, 2: not in this game.
+static CAN: AtomicU8 = AtomicU8::new(0);
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A number made of some bytes, another for others (FNV-1a).
+fn sum(bytes: &[u8]) -> u64 {
+    (bytes.iter()).fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// Whether the function is in the game's image as it is known.
+fn known(image: usize) -> bool {
+    image != 0
+        && CODE.iter().all(|&(at, long, is)| {
+            let mut code = vec![0u8; long];
+            read_into(image + at, &mut code) && sum(&code) == is
+        })
+}
+
+/// Whether the game can be asked.
+pub fn can() -> bool {
+    match CAN.load(Ordering::Acquire) {
+        0 => {
+            let image = crate::here::image();
+            if image == 0 {
+                return false;
+            }
+            let can = known(image);
+            CAN.store(if can { 1 } else { 2 }, Ordering::Release);
+            tracing::info!(can, "asking the game for a destination");
+            can
+        }
+        can => can == 1,
+    }
+}
+
+/// `to` is to be the destination; None: no more (one set stays).
+pub fn want(to: Option<At>) {
+    let mut s = state();
+    s.wanted = to;
+    if to.is_none() {
+        s.asked = None;
+    }
+    WAITS.store(to.is_some(), Ordering::Release);
+}
+
+/// Something waits for the game's thread.
+pub fn waits() -> bool {
+    WAITS.load(Ordering::Acquire)
+}
+
+/// Calls the function of the game's at `at` with these arguments, as its
+/// scripts do; what it returns.
+///
+/// # Safety
+/// `at` is one of `SET` and `GET`, their code known (`can`), and the thread
+/// is one of the game's.
+unsafe fn ask(at: usize, arguments: &[u64]) -> [u64; 4] {
+    let mut returns = [0u64; 4];
+    let mut call = Call {
+        arguments: arguments.as_ptr(),
+        returns: returns.as_mut_ptr(),
+        count: arguments.len() as i32,
+        rest: [0; 13],
+    };
+    // SAFETY: as the caller has it.
+    unsafe {
+        let f: unsafe extern "system" fn(*mut Call) =
+            std::mem::transmute(crate::here::image() + at);
+        f(&raw mut call);
+    }
+    returns
+}
+
+/// On the game's thread, where it asks for its pad or keys: the one that
+/// waits is set, and looked for.
+pub fn on_the_games_thread() {
+    if !waits() || !can() {
+        return;
+    }
+    let mut s = state();
+    if let Some(to) = s.wanted.take() {
+        s.asked = Some((to, Instant::now(), false));
+        let z = crate::here::here().map_or(0.0, |here| here.z);
+        let word = |v: f32| u64::from(v.to_bits());
+        // SAFETY: known (`can`), and this is the game's thread.
+        unsafe { ask(SET, &[word(to.0), word(to.1), word(z), 0]) };
+    }
+    if let Some((to, _, there)) = &mut s.asked {
+        // SAFETY: as above.
+        let got = unsafe { ask(GET, &[]) }[0];
+        let one = |bits: u64| f32::from_bits(bits as u32);
+        *there = (one(got) - to.0).hypot(one(got >> 32) - to.1) < NEAR;
+        WAITS.store(!*there, Ordering::Release);
+    } else {
+        WAITS.store(false, Ordering::Release);
+    }
+}
+
+/// Each tick of the page's thread: whether the one asked for is there. One
+/// that did not come is handed back, and the game is not asked again.
+pub fn tick() -> Option<At> {
+    let mut s = state();
+    let (to, at, there) = s.asked?;
+    if !there && at.elapsed() < WITHIN {
+        return None;
+    }
+    s.asked = None;
+    // (Another one may wait by now.)
+    let last = s.wanted.is_none();
+    drop(s);
+    if there {
+        tracing::info!(x = to.0, y = to.1, "the game set the destination");
+        if last {
+            larp_achievements::on_game_map(true);
+        }
+        return None;
+    }
+    CAN.store(2, Ordering::Release);
+    WAITS.store(false, Ordering::Release);
+    tracing::warn!("the game did not set the destination it was asked for");
+    last.then_some(to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_code_known_is_called() {
+        assert_eq!(sum(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(sum(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert!(!known(0));
+        // Another program's image.
+        let made = [0u8; 64];
+        assert!(!known(made.as_ptr() as usize));
+        assert!(!can());
+        // One asked for waits, and is taken back.
+        want(Some((1.0, 2.0)));
+        assert!(waits());
+        want(None);
+        assert!(!waits() && tick().is_none());
+        assert_eq!(std::mem::offset_of!(Call, count), 0x10);
+    }
+
+    /// In the game's own file, where there is one (`LOCAL_ACHIEVEMENTS_GAME`).
+    #[test]
+    fn it_is_in_the_games_file() {
+        let Some(path) = std::env::var_os("LOCAL_ACHIEVEMENTS_GAME") else {
+            return;
+        };
+        let file = std::fs::read(path).unwrap();
+        let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        let pe = u32_at(0x3c);
+        let first = pe + 24 + (u32_at(pe + 20) & 0xffff);
+        // (The code is the first section.)
+        let (from, raw) = (u32_at(first + 12), u32_at(first + 20));
+        for (at, long, is) in CODE {
+            let at = at - from + raw;
+            assert_eq!(sum(&file[at..at + long]), is);
+        }
+    }
+}

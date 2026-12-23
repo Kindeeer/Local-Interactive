@@ -239,12 +239,23 @@ fn breathes(from: u64, last: u64, now: u64) -> Option<bool> {
 /// Called where the game asks for its pad or its keys, on its own thread:
 /// comes back once the game may go on.
 pub fn wait_here() {
+    stand();
+    crate::straight::on_the_games_thread();
+}
+
+/// Comes back once the game may go on.
+fn stand() {
     ASKED.store(ms_now(), Ordering::Relaxed);
     loop {
         let from = HELD_FROM.load(Ordering::Acquire);
         let now = ms_now();
         let looks = now.saturating_sub(TICKED.load(Ordering::Relaxed)) < TICKS;
         if from == 0 || !looks {
+            return;
+        }
+        if crate::straight::waits() {
+            // (For the frame that sets a destination.)
+            LET_GO.store(now, Ordering::Release);
             return;
         }
         if let Some(anew) = breathes(from, LET_GO.load(Ordering::Acquire), now) {
@@ -384,6 +395,9 @@ pub fn map_opened() {
 /// Once every tick of the page's thread; whether what the page's window has
 /// to show changed.
 pub fn tick() -> bool {
+    if let Some(to) = crate::straight::tick() {
+        crate::mark::want(Some(to));
+    }
     let now = Instant::now();
     let open = larp_achievements::game_held();
     TICKED.store(ms_now(), Ordering::Relaxed);
@@ -415,7 +429,7 @@ pub fn tick() -> bool {
         let runs = s.clocks.run(now);
         if was == Is::Paused && !runs {
             crate::mark::begin(s.by_map);
-        } else if was == Is::Idle && !larp_achievements::board_open_now() {
+        } else if was == Is::Idle && !larp_achievements::game_held() {
             // (Not over the player's game: the arrow shows the way then.)
             crate::mark::drop_wanted();
         }

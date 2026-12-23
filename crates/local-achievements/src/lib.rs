@@ -18,6 +18,7 @@ mod hook;
 mod input;
 mod leap;
 mod mark;
+mod mouse;
 mod overlay;
 mod pause;
 #[cfg(feature = "pilot")]
@@ -25,6 +26,7 @@ mod pilot;
 mod profile;
 mod ps;
 mod stats;
+mod straight;
 
 /// The pictures and sounds the DLL carries (`build.rs`).
 mod bundle {

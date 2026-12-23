@@ -3044,6 +3044,8 @@ mod tests {
                             | "@read_fail"
                             | "@read_kept"
                             | "@game_map"
+                            | "@second"
+                            | "@edit"
                             | "@tutorial"
                             | "@sound_style"
                             | "@map_pack"

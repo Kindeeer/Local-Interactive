@@ -91,6 +91,14 @@
 @l_eggs=Easter eggs
 @veil=Ocultar nomes das missões|Sem spoilers: o nome de uma missão aparece depois da anterior
 @game_map=Marcar no mapa do jogo|O jogo traça a rota no lugar da seta
+@second=Monitor|A tela da lista; fora do jogo, ela fica aberta enquanto você joga
+@second_off=Sobre o jogo
+@second_main=principal
+@second_game=O jogo está lá, ou está desligado: a lista fica sobre o jogo
+@second_none=Nenhum segundo monitor: a lista fica sobre o jogo
+@second_take=usar a lista
+@second_play=voltar ao jogo
+@edit=Editar conquistas|Marque as conquistas na lista à mão (só aqui, no mod)
 @by_you=marcado por você
 @read=Carregar o progresso do jogo|Suas marcações são mantidas
 @reading=Lendo os números do jogo...|Leva um instante.

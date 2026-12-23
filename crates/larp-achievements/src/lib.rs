@@ -61,7 +61,7 @@ pub use checklist::{Counts, Missions, Single, Wanted, counts_gone, counts_read, 
 pub use corner::{Corner, corner_now, corner_picture, corner_turning};
 pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding, on_game_map};
 use host::host;
-pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, set_host};
+pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, Screen, set_host};
 pub use map::{map_focused, map_moves};
 pub use pack::{PACK_FILE, open_pack};
 pub use store::{kept_file, move_file_in, move_in};
@@ -851,6 +851,49 @@ pub fn noted_update(body: &[u8]) {
     }
 }
 
+/// The player ticks an achievement, or takes its tick back, on the page
+/// (`Config::edit`): kept as one the title told of, with no notice.
+fn tick_by_hand(id: u32, on: bool) {
+    /// How far each was before its tick, for one taken back.
+    static BEFORE: Mutex<Progress> = Mutex::new(Progress::new());
+    // What there was before the first of them is copied.
+    static COPIED: AtomicBool = AtomicBool::new(false);
+    if !COPIED.swap(true, Ordering::Relaxed) {
+        back_up();
+    }
+    {
+        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut before = BEFORE.lock().unwrap_or_else(PoisonError::into_inner);
+        set_by_hand(loaded(&mut state), &mut before, id, on, now());
+        if !state.frozen {
+            let written = write_kept(FILE, state.kept.as_ref().unwrap_or(&Progress::new()));
+            state.unsaved = written.is_err();
+            if let Err(e) = written {
+                tracing::warn!("achievements: could not write, will try again: {e}");
+            }
+        }
+    }
+    tracing::info!(id, on, "achievement ticked by hand");
+    checklist::progress_changed();
+}
+
+fn set_by_hand(kept: &mut Progress, before: &mut Progress, id: u32, on: bool, now: u64) {
+    if on {
+        let got = Got {
+            percent: 100,
+            when: now,
+        };
+        if let Some(was) = kept.insert(id, got).filter(|g| !g.unlocked()) {
+            before.insert(id, was);
+        }
+    } else {
+        match before.remove(&id) {
+            Some(was) => kept.insert(id, was),
+            None => kept.remove(&id),
+        };
+    }
+}
+
 /// Lines of the checklist went up: their notices.
 fn lines_rose(rose: Vec<checklist::Rose>) {
     tracing::info!(lines = rose.len(), "checklist: lines went up");
@@ -1185,6 +1228,11 @@ pub(crate) struct Config {
     pub(crate) veil: bool,
     /// A place guided to is set on the game's own map too.
     pub(crate) mark: bool,
+    /// The screen the page shows on, by its number (`Screen`), where the game
+    /// is on another; 0: over the game.
+    pub(crate) second: u8,
+    /// The achievements are ticked by hand on the page.
+    pub(crate) edit: bool,
     /// The play recorder (`rejestrator`); None: on in a test version.
     pub(crate) recorder: Option<bool>,
     /// Whether the welcome window shows at the next start.
@@ -1257,6 +1305,8 @@ impl Default for Config {
             checklist: checklist::Source::Auto,
             veil: true,
             mark: true,
+            second: 0,
+            edit: false,
             recorder: None,
             tutorial: true,
             line_popup: true,
@@ -1353,6 +1403,14 @@ hide_missions = on
 ; map (done behind the list, for which the game is paused), in place of the arrow
 ; over the game: on or off.
 game_map = on
+; The monitor the page shows on: its number (1, 2, ...), or off (over the game). On another
+; than the game's it stays there while you play: going back out of the page gives the game
+; its keys and pad; the page's key takes them for the page again, and pressed once more
+; closes it.
+second_monitor = off
+; Whether you can tick the achievements yourself on their list (only in the mod: nothing
+; is sent anywhere): on or off.
+edit_achievements = off
 ; A notice when a line of the checklist goes up, with today's count beside the
 ; best day's; and as the game starts, what the last session did: on or off.
 popup_lines = on
@@ -1589,6 +1647,12 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             // (Of before: the game always stands still behind the list now.)
             "pause_game" => true,
             "game_map" => switch(value).map(|v| c.mark = v).is_some(),
+            "second_monitor" => (switch(value) == Some(false))
+                .then_some(0)
+                .or_else(|| value.parse::<u8>().ok())
+                .map(|v| c.second = v)
+                .is_some(),
+            "edit_achievements" => switch(value).map(|v| c.edit = v).is_some(),
             "tutorial" => switch(value).map(|v| c.tutorial = v).is_some(),
             "popup_lines" => switch(value).map(|v| c.line_popup = v).is_some(),
             "session_summary" => switch(value).map(|v| c.summary = v).is_some(),
@@ -5197,6 +5261,8 @@ enum Action {
     Collapse,
     /// A masked one shows its name and description.
     Reveal(u32),
+    /// An achievement is ticked by hand, or its tick taken back.
+    Mark(u32, bool),
     /// A revealed one is masked again.
     Conceal(u32),
     /// The checklist's counts are read from the running game.
@@ -5356,6 +5422,7 @@ impl Item {
             Item::Fold(_, false) => Some(Action::Expand),
             Item::Fold(_, true) => Some(Action::Collapse),
             Item::Masked { id, .. } => Some(Action::Reveal(*id)),
+            Item::One { id, got, .. } if config().edit => Some(Action::Mark(*id, !got.unlocked())),
             Item::One { id, entry, got }
                 if !got.unlocked() && entry.as_ref().is_some_and(|e| e.secret) =>
             {
@@ -6355,6 +6422,17 @@ impl Board {
                 self.refresh();
                 self.settle(true);
             }
+            Some(Action::Mark(id, on)) => {
+                // It goes to the others like it now: the next one is chosen.
+                let one = |i: &Item| matches!(i, Item::One { .. } | Item::Masked { .. });
+                let next = (self.items[self.selected + 1..].iter().find(|&i| one(i)))
+                    .or_else(|| self.items[..self.selected].iter().rfind(|&i| one(i)))
+                    .and_then(Item::ident);
+                tick_by_hand(id, on);
+                self.refresh();
+                self.selected = found_again(&self.items, next, self.selected);
+                self.settle(true);
+            }
             Some(Action::Read) => {
                 checklist::read(config(), true);
                 self.refresh();
@@ -6535,6 +6613,8 @@ impl Board {
 /// What the page shows, gathered when it changes.
 #[derive(Clone)]
 struct BoardData {
+    /// On another screen than the game's: whether it only shows there.
+    aside: Option<bool>,
     items: Vec<Item>,
     got: Progress,
     config: Config,
@@ -7099,6 +7179,8 @@ fn action_word(lang: Lang, action: Action) -> &'static str {
         Action::Collapse => words.collapse,
         Action::Reveal(_) => words.show,
         Action::Conceal(_) => words.conceal,
+        Action::Mark(_, true) => checklist::word(lang, "@tick"),
+        Action::Mark(_, false) => checklist::word(lang, "@untick"),
         Action::Read => checklist::word(lang, "@load"),
         Action::Enter => checklist::word(lang, "@enter"),
         Action::Show(true) => checklist::word(lang, "@show"),
@@ -7239,7 +7321,11 @@ fn paint_item(
         pal().tile
     };
     // The chosen card's own action, at its right.
-    if chosen && let Some(action) = item.action() {
+    // (Not on another screen while the game is played: nothing presses it.)
+    if chosen
+        && d.aside != Some(true)
+        && let Some(action) = item.action()
+    {
         let confirm = glyphs(d.device, &d.config).confirm;
         let label = action_word(d.config.lang, action);
         let pw = prompt_width(c, &confirm, label, k);
@@ -7889,6 +7975,21 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         }
     };
     let mut x = pad;
+    if d.aside == Some(true) {
+        // The game is played: what gives the page the keys and the pad.
+        let key = [Glyph::Key(self::opener(&d.config))];
+        let word = checklist::word(lang, "@second_take");
+        prompt(&mut c, &key, word, x, foot_y, k, pal().muted);
+        paint_grip(&mut c, d, bw, bh, k);
+        let (iw, ih) = (bw as u32, bh as u32);
+        return Some(Image {
+            width: iw,
+            height: ih,
+            pixels: c.finish(),
+            mask: Some(rounded_mask(iw, ih, 18.0 * k)),
+            alpha: None,
+        });
+    }
     if d.turns && d.keyboard.is_none() {
         // A large photo of several: how to turn it and to put it away.
         let keys = d.device == Device::Keys;
@@ -8075,13 +8176,20 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         (&back[..1], words.collapse)
     } else if d.deep {
         (&back[..1], checklist::word(lang, "@leave"))
+    } else if d.search.is_empty() && d.aside.is_some() {
+        (&back[..1], checklist::word(lang, "@second_play"))
     } else if d.search.is_empty() {
         (&back[..], words.close)
     } else {
         (&back[..1], words.clear)
     };
     let back_on = on(Press::Back, back);
-    let end = pressed_prompt(&mut c, back, back_word, x, foot_y, k, pal().muted, &back_on);
+    let mut end = pressed_prompt(&mut c, back, back_word, x, foot_y, k, pal().muted, &back_on);
+    if d.aside.is_some() {
+        let key = [Glyph::Key(self::opener(&d.config))];
+        let x = end + 34.0 * k;
+        end = prompt(&mut c, &key, words.close, x, foot_y, k, pal().muted);
+    }
     // Who made it, at the right where there is room.
     if let Some(credit) = host().credit() {
         let f = paint::font(15.0 * k, 400);
@@ -8615,6 +8723,7 @@ fn show_board() {
         welcome,
         arrange,
         on_gear: GEAR_FOCUS.load(Ordering::Relaxed),
+        aside: board_aside().then(only_shows),
         whole: checklist.then(checklist::whole),
         found: (filter == Filter::Map).then(map::found),
         // (The checklist shows the same photos as the map.)
@@ -8810,6 +8919,125 @@ pub fn board_open_now() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 
+/// The page was opened for another screen than the game's (`Config::second`).
+static ASIDE: AtomicBool = AtomicBool::new(false);
+/// There, it only shows: the game goes on, and the keys and the pad are its.
+static ONLY_SHOWS: AtomicBool = AtomicBool::new(false);
+
+/// Whether the page (and the editor of the places) is on another screen than
+/// the game's.
+pub fn board_aside() -> bool {
+    board_open_now() && ASIDE.load(Ordering::Acquire)
+}
+
+/// Whether it only shows there, the game played meanwhile.
+fn only_shows() -> bool {
+    board_aside() && ONLY_SHOWS.load(Ordering::Acquire)
+}
+
+/// The page is put on the screen chosen, where that is there and not the
+/// game's; it has the keys and the pad.
+fn put_aside() {
+    let (to, screens) = (config().second, host().screens());
+    ONLY_SHOWS.store(false, Ordering::Release);
+    ASIDE.store(
+        screens.iter().any(|s| s.number == to && !s.game),
+        Ordering::Release,
+    );
+}
+
+/// The number of the screen chosen for the page; 0: none.
+pub fn board_screen() -> u8 {
+    config().second
+}
+
+/// A screen as the gear names it: its number, its name and its size, and
+/// that it is the main one.
+fn screen_text(lang: Lang, s: &Screen, short: bool) -> String {
+    let (n, w, h) = (s.number, s.width, s.height);
+    let mut text = match s.name.as_str() {
+        "" => format!("{n} · {w}×{h}"),
+        name if short => format!("{n} · {name}"),
+        name => format!("{n} · {name} · {w}×{h}"),
+    };
+    if s.main {
+        text += &format!(" ({})", checklist::word(lang, "@second_main"));
+    }
+    text
+}
+
+/// The screen chosen for the list, as the gear names it (`short`: with no
+/// size, as the welcome window does).
+fn chosen_screen(c: &Config, short: bool) -> String {
+    let n = c.second;
+    let screen =
+        (host().screens().into_iter()).find(|s| if n == 0 { s.game } else { s.number == n });
+    match (screen, n) {
+        (Some(s), _) => screen_text(c.lang, &s, short),
+        (None, 0) => checklist::word(c.lang, "@second_off").to_owned(),
+        (None, n) => n.to_string(),
+    }
+}
+
+/// The screen after `now` (or before it) as the gear goes through them, by
+/// their numbers; the game's is 0: the list is over the game, wherever that
+/// goes.
+fn next_screen(now: u8, screens: &[Screen], forward: bool) -> u8 {
+    let all: Vec<u8> = (screens.iter())
+        .map(|s| if s.game { 0 } else { s.number })
+        .collect();
+    // (The one chosen may be gone, or the game's now: over the game it is.)
+    let place = |n| all.iter().position(|&a| a == n);
+    let Some(at) = place(now).or_else(|| place(0)) else {
+        return 0;
+    };
+    all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()]
+}
+
+/// The keys and the pad go to the page on the other screen (again).
+fn take_over(b: &mut Board) {
+    ONLY_SHOWS.store(false, Ordering::Release);
+    b.device = device_now();
+    // (What is held now does nothing until let go.)
+    b.held = u32::MAX;
+    b.repeat_at = None;
+}
+
+/// The game goes on and has them, the page staying on the other screen;
+/// false where it is over the game.
+fn hand_back(b: &mut Board) -> bool {
+    if !board_aside() {
+        return false;
+    }
+    ONLY_SHOWS.store(true, Ordering::Release);
+    b.focus = false;
+    b.all = false;
+    map::touched();
+    true
+}
+
+/// The search box of a page that only shows was clicked: the page takes the
+/// keys, to be typed on. Whether it did.
+pub fn typed_on_aside() -> bool {
+    if !only_shows() || !board_searching() {
+        return false;
+    }
+    take_over(&mut board());
+    show_board();
+    true
+}
+
+/// The other screen is gone: the page is over the game again, or shut where
+/// the game is played.
+pub fn other_screen_gone() {
+    if only_shows() {
+        board().close();
+    } else {
+        ASIDE.store(false, Ordering::Release);
+        show_board();
+    }
+}
+
 /// Whether a place guided to is to be set on the game's own map.
 pub fn sets_on_game_map() -> bool {
     config().mark
@@ -8820,7 +9048,7 @@ pub fn sets_on_game_map() -> bool {
 /// Where it is, if it can be set on the game's map; with none chosen on the
 /// map's own tab the middle of the map, where one may be chosen next.
 fn aimed_on_page() -> Option<(f32, f32)> {
-    if !board_open_now() || !config().mark {
+    if !game_held() || !config().mark {
         return None;
     }
     let filter = board().filter;
@@ -8850,9 +9078,11 @@ pub fn timers_tick() {
     guide::tick();
 }
 
-/// Whether the game is to be paused now, what it showed blurred.
+/// Whether the game is to be paused now, what it showed blurred, and the
+/// keys and the pad are the page's: it is open, and not only shown on another
+/// screen.
 pub fn game_held() -> bool {
-    board_open_now()
+    board_open_now() && !only_shows()
 }
 
 /// The page's key, as a virtual key; None when it is off.
@@ -8872,14 +9102,20 @@ pub fn reveal_key() -> Option<u8> {
 
 /// The same, without waiting on the page (for the keyboard's hook).
 pub fn reveal_key_now() -> Option<u8> {
-    config().reveal_key.filter(|_| board_open_now())
+    config().reveal_key.filter(|_| game_held())
 }
 
 /// The page's key (or the pad's own button) went down: shows the page, or
-/// hides it.
+/// hides it; one that only shows on another screen is given the keys.
 pub fn page_key_pressed() {
     {
         let mut b = board();
+        if b.open && only_shows() {
+            take_over(&mut b);
+            drop(b);
+            show_board();
+            return;
+        }
         if b.open {
             b.close();
             return;
@@ -8899,6 +9135,8 @@ pub fn greet() -> bool {
             return false;
         }
         open_page(&mut b);
+        // (Over the game, where the player looks.)
+        ASIDE.store(false, Ordering::Release);
         welcome::open(&mut b, false);
     }
     show_board();
@@ -8908,6 +9146,7 @@ pub fn greet() -> bool {
 fn open_page(b: &mut Board) {
     {
         b.open = true;
+        put_aside();
         OPEN.store(true, Ordering::Release);
         b.settings = None;
         if b.arrange.take().is_some() {
@@ -9262,7 +9501,13 @@ pub fn board_input(held: u32) {
             if b.search.is_empty() {
                 // A clicked search box lets go first.
                 if !b.focus {
-                    b.close();
+                    // (On another screen it stays, and the game goes on.)
+                    if !hand_back(&mut b) {
+                        b.close();
+                        return;
+                    }
+                    drop(b);
+                    show_board();
                     return;
                 }
                 b.focus = false;
@@ -9409,6 +9654,9 @@ fn map_pointer(b: &mut Board, x: f32, y: f32, click: bool) -> (bool, bool) {
         return (false, false);
     };
     let mut drag = DRAG.lock().unwrap_or_else(PoisonError::into_inner);
+    if click || drag.is_some() {
+        map::touched();
+    }
     if let Some((px, py, moved)) = drag.filter(|_| !click) {
         let (dx, dy) = (x - px, y - py);
         // (A hand that shakes drags nothing.)
@@ -9642,7 +9890,7 @@ pub fn board_top(h: u32, page: u32) -> u32 {
 
 /// How opaque the page is, 0 to 255.
 pub fn board_alpha() -> u8 {
-    if welcome::shows() || arranging() {
+    if welcome::shows() || arranging() || board_aside() {
         return 255;
     }
     (u32::from(config().list_opacity.min(100)) * 255 / 100) as u8
@@ -9978,6 +10226,7 @@ fn board_wheel(delta: i16) {
         }
         let over = *OVER_MAP.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(at) = over.filter(|_| b.map_rect().is_some()) {
+            map::touched();
             map::zoom(0.8f32.powf(f32::from(delta) / 120.0), at, false);
             return;
         }
@@ -11281,6 +11530,10 @@ enum Row {
     Checklist,
     Veil,
     Mark,
+    /// The page on another screen.
+    Second,
+    /// The achievements ticked by hand.
+    Edit,
     Backup,
     Restore,
     Tutorial,
@@ -11319,13 +11572,14 @@ fn theme_row() -> usize {
     ROWS.iter().position(|&r| r == Row::Theme).unwrap_or(0)
 }
 
-const ROWS: [Row; 29] = [
+const ROWS: [Row; 31] = [
     Row::HeadControls,
     Row::Key,
     Row::Pad,
     Row::HeadWindow,
     Row::WindowSize,
     Row::WindowSide,
+    Row::Second,
     Row::Arrange,
     Row::HeadLook,
     Row::Theme,
@@ -11338,6 +11592,7 @@ const ROWS: [Row; 29] = [
     Row::Language,
     Row::Checklist,
     Row::Veil,
+    Row::Edit,
     Row::HeadPlay,
     Row::LinePopup,
     Row::Summary,
@@ -11942,6 +12197,20 @@ fn settings_step(row: Row, forward: bool) {
             let next = !c.mark;
             change_config(|c| c.mark = next, "game_map", on_off(next));
         }
+        Row::Second => {
+            let next = next_screen(c.second, &host().screens(), forward);
+            let value = match next {
+                0 => "off".to_owned(),
+                n => n.to_string(),
+            };
+            change_config(|c| c.second = next, "second_monitor", &value);
+            // (It goes there, or back, at once.)
+            put_aside();
+        }
+        Row::Edit => {
+            let next = !c.edit;
+            change_config(|c| c.edit = next, "edit_achievements", on_off(next));
+        }
         Row::LinePopup => {
             let next = !c.line_popup;
             change_config(|c| c.line_popup = next, "popup_lines", on_off(next));
@@ -12216,6 +12485,8 @@ fn stepped_row(row: Row) -> bool {
             | Row::Checklist
             | Row::Veil
             | Row::Mark
+            | Row::Second
+            | Row::Edit
             | Row::LinePopup
             | Row::Summary
             | Row::SimpleView
@@ -12236,7 +12507,13 @@ fn stepped_row(row: Row) -> bool {
 fn is_switch(row: Row) -> bool {
     matches!(
         row,
-        Row::LinePopup | Row::Summary | Row::Nearby | Row::Veil | Row::Mark | Row::ListLook
+        Row::LinePopup
+            | Row::Summary
+            | Row::Nearby
+            | Row::Veil
+            | Row::Mark
+            | Row::Edit
+            | Row::ListLook
     )
 }
 
@@ -12250,6 +12527,7 @@ fn gear_switch(c: &Config, row: Row) -> (bool, &'static str, &'static str) {
         Row::Nearby => c.nearby,
         Row::Veil => c.veil,
         Row::Mark => c.mark,
+        Row::Edit => c.edit,
         _ => c.custom_list,
     };
     let (yes, no) = if row == Row::ListLook {
@@ -12775,6 +13053,20 @@ fn paint_settings(
             Row::Checklist => (checklist::word(d.config.lang, "@set"), source_line.as_str()),
             Row::Veil => checklist::text(d.config.lang, "@veil"),
             Row::Mark => checklist::text(d.config.lang, "@game_map"),
+            Row::Second => {
+                let (name, about) = checklist::text(d.config.lang, "@second");
+                let screens = host().screens();
+                let (to, others) = (d.config.second, screens.iter().filter(|s| !s.game));
+                let other = others.clone().any(|s| s.number == to);
+                if others.count() == 0 {
+                    (name, checklist::word(d.config.lang, "@second_none"))
+                } else if to != 0 && !other {
+                    (name, checklist::word(d.config.lang, "@second_game"))
+                } else {
+                    (name, about)
+                }
+            }
+            Row::Edit => checklist::text(d.config.lang, "@edit"),
             Row::Backup => (words.set_backup, words.set_backup_detail),
             Row::Restore => (words.set_restore, words.set_restore_detail),
             Row::Tutorial => checklist::text(d.config.lang, "@tutorial"),
@@ -12813,7 +13105,13 @@ fn paint_settings(
             ) => inner,
             // A switch: its pill, lit when on (as in the tutorial).
             (
-                Row::LinePopup | Row::Summary | Row::Nearby | Row::Veil | Row::Mark | Row::ListLook,
+                Row::LinePopup
+                | Row::Summary
+                | Row::Nearby
+                | Row::Veil
+                | Row::Mark
+                | Row::Edit
+                | Row::ListLook,
                 _,
             ) => {
                 let (on, label, other) = gear_switch(&d.config, *row);
@@ -12831,9 +13129,17 @@ fn paint_settings(
                 c.text(x0 + (pill - tw) / 2.0, small_top(cy, f), label, f, front);
                 x0
             }
-            (Row::SimpleView | Row::NearbyRange | Row::WindowSize | Row::WindowSide, _) => {
+            (
+                Row::SimpleView
+                | Row::NearbyRange
+                | Row::WindowSize
+                | Row::WindowSide
+                | Row::Second,
+                _,
+            ) => {
                 let lang = d.config.lang;
                 let t = match row {
+                    Row::Second => chosen_screen(&d.config, false),
                     Row::SimpleView => checklist::word(
                         lang,
                         if d.config.simple {
@@ -14671,6 +14977,7 @@ mod tests {
         );
         b.settle(true);
         BoardData {
+            aside: None,
             items: b.items,
             got: got.clone(),
             config: config.clone(),
@@ -18044,6 +18351,105 @@ mod tests {
         let right = at(w - 10, 10) != at(w - 13, 13);
         let left = at(9, 10) != at(12, 13);
         assert!(right || left);
+    }
+
+    /// An achievement ticked by hand is unlocked now, and one taken back is as
+    /// far as it was.
+    #[test]
+    fn an_achievement_is_ticked_by_hand() {
+        let half = Got {
+            percent: 40,
+            when: 0,
+        };
+        let full = |when| Got { percent: 100, when };
+        let mut kept = Progress::from([(1, half), (2, full(5))]);
+        let mut before = Progress::new();
+        for id in [1, 3] {
+            set_by_hand(&mut kept, &mut before, id, true, 9);
+            assert_eq!(kept[&id], full(9));
+        }
+        for id in [1, 2, 3] {
+            set_by_hand(&mut kept, &mut before, id, false, 10);
+        }
+        assert_eq!(kept, Progress::from([(1, half)]));
+        // What the title tells later is taken as ever.
+        merge(&mut kept, &Update::from([(1, 100)]), 11);
+        assert_eq!(kept[&1], full(11));
+        assert!(!Config::default().edit);
+        assert!(parse_config("edit_achievements = on").0.edit);
+    }
+
+    /// The gear goes through the screens that are not the game's, and over
+    /// the game.
+    #[test]
+    fn the_page_s_screen_is_chosen_by_its_number() {
+        let screen = |number, game| Screen {
+            number,
+            name: String::new(),
+            width: 1920,
+            height: 1080,
+            main: number == 2,
+            game,
+        };
+        let all = [screen(1, false), screen(2, true), screen(3, false)];
+        let through = |forward| {
+            let mut at = 0;
+            [(); 3].map(|()| {
+                at = next_screen(at, &all, forward);
+                at
+            })
+        };
+        assert_eq!(through(true), [3, 1, 0]);
+        assert_eq!(through(false), [1, 3, 0]);
+        let named = Screen {
+            name: "ABC 27".to_owned(),
+            ..screen(2, true)
+        };
+        let text = |s| screen_text(Lang::Pl, s, false);
+        assert_eq!(text(&named), "2 · ABC 27 · 1920×1080 (główny)");
+        assert_eq!(text(&all[0]), "1 · 1920×1080");
+        let short = screen_text(Lang::Pl, &named, true);
+        assert_eq!(short, "2 · ABC 27 (główny)");
+        // The one chosen is the game's now, or gone.
+        assert_eq!(next_screen(2, &all, true), 3);
+        assert_eq!(next_screen(9, &all, true), 3);
+        assert_eq!(next_screen(0, &[screen(1, true)], true), 0);
+        assert_eq!(next_screen(3, &[], true), 0);
+        for (value, to) in [("off", Some(0)), ("2", Some(2)), ("left", None)] {
+            let (c, bad) = parse_config(&format!("second_monitor = {value}"));
+            assert_eq!((c.second, bad.is_empty()), (to.unwrap_or(0), to.is_some()));
+        }
+    }
+
+    /// On another screen the page stays as the player goes back out of it,
+    /// the game played meanwhile; its key gives it the keys again, and then
+    /// closes it.
+    #[test]
+    fn a_page_on_another_screen_stays_while_playing() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        *board() = board_of(Vec::new(), Hidden::Folded, 0, (1920.0, 1080.0));
+        board().close();
+        page_key_pressed();
+        assert!(board_open_now() && game_held() && !board_aside());
+        ASIDE.store(true, Ordering::Release);
+        assert!(board_aside() && game_held());
+        assert!(hand_back(&mut board()));
+        assert!(board_open_now() && board_aside() && !game_held());
+        page_key_pressed();
+        assert!(board_open_now() && game_held());
+        page_key_pressed();
+        assert!(!board_open_now() && !game_held() && !board_aside());
+        // Its screen gone, it is over the game again; or shut, while playing.
+        for played in [false, true] {
+            page_key_pressed();
+            ASIDE.store(true, Ordering::Release);
+            if played {
+                hand_back(&mut board());
+            }
+            other_screen_gone();
+            assert_eq!((board_open_now(), board_aside()), (!played, false));
+            board().close();
+        }
     }
 
     /// The gear's rows that change what the list shows make it anew.

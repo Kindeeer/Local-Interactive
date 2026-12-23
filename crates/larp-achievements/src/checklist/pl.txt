@@ -91,6 +91,14 @@
 @l_eggs=Easter eggi
 @veil=Ukrywaj nazwy misji|Bez spoilerów: nazwa misji pojawi się, gdy zaliczysz poprzednią
 @game_map=Cel na mapie gry|Gra rysuje trasę zamiast naszej strzałki
+@second=Monitor|Na którym ekranie jest lista; poza ekranem gry zostaje podczas grania
+@second_off=Nad grą
+@second_main=główny
+@second_game=Jest tam gra albo monitor jest wyłączony: lista jest nad grą
+@second_none=Nie widać drugiego monitora: lista jest nad grą
+@second_take=steruj listą
+@second_play=wróć do gry
+@edit=Edycja osiągnięć|Zaznaczaj osiągnięcia na liście ręcznie (tylko tu, w modzie)
 @by_you=zaznaczone ręcznie
 @read=Wczytaj postęp z gry|Twoje zaznaczenia zostają
 @reading=Odczytuję postęp z gry...|To potrwa chwilę.

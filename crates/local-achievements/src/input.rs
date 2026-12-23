@@ -107,7 +107,7 @@ fn still_held(open: bool, held: bool, at_rest: bool, since: Duration) -> bool {
 fn holding(held: &AtomicBool, at_rest: bool) -> bool {
     let now = epoch().elapsed().as_millis() as u64;
     // (While the destination is set on the game's map the pad is ours too.)
-    let open = larp_achievements::board_open_now() || crate::mark::runs();
+    let open = larp_achievements::game_held() || crate::mark::runs();
     if open {
         OPEN_AT.store(now, Ordering::Relaxed);
         PAD_HELD.store(true, Ordering::Relaxed);
@@ -225,12 +225,12 @@ fn at_rest(state: &[u8]) -> bool {
             .all(|v| v < 0.25)
 }
 
-fn read_u32(at: usize) -> Option<u32> {
+pub(crate) fn read_u32(at: usize) -> Option<u32> {
     let mut b = [0u8; 4];
     read_into(at, &mut b).then(|| u32::from_le_bytes(b))
 }
 
-fn read_u64(at: usize) -> Option<u64> {
+pub(crate) fn read_u64(at: usize) -> Option<u64> {
     let mut b = [0u8; 8];
     read_into(at, &mut b).then(|| u64::from_le_bytes(b))
 }
@@ -349,7 +349,7 @@ fn import_slot(base: usize, dll: &str) -> Option<usize> {
 ///
 /// # Safety
 /// `table` must be a table of methods, with at least `slot + 1` slots.
-unsafe fn put(table: usize, slot: usize, ours: usize, original: &AtomicUsize) -> bool {
+pub(crate) unsafe fn put(table: usize, slot: usize, ours: usize, original: &AtomicUsize) -> bool {
     let at = table + slot * 8;
     let Some(was) = read_u64(at) else {
         return false;

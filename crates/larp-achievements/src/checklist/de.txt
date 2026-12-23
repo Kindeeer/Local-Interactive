@@ -91,6 +91,14 @@
 @l_eggs=Easter Eggs
 @veil=Missionsnamen verbergen|Keine Spoiler: ein Missionsname erscheint erst nach der Mission davor
 @game_map=Ziel auf der Spielkarte|Das Spiel zeigt die Route statt unseres Pfeils
+@second=Monitor|Wo die Liste erscheint; neben dem Spiel bleibt sie beim Spielen offen
+@second_off=Über dem Spiel
+@second_main=Hauptmonitor
+@second_game=Dort ist das Spiel oder er ist aus: Die Liste liegt über dem Spiel
+@second_none=Kein zweiter Monitor gefunden: Die Liste liegt über dem Spiel
+@second_take=Liste steuern
+@second_play=zurück zum Spiel
+@edit=Erfolge bearbeiten|Erfolge in der Liste selbst abhaken (nur hier, im Mod)
 @by_you=von dir abgehakt
 @read=Fortschritt aus dem Spiel laden|Deine Häkchen bleiben erhalten
 @reading=Zahlen des Spiels werden gelesen...|Das dauert einen Moment.
