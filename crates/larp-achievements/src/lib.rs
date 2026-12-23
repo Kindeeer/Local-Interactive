@@ -12,8 +12,8 @@
 //! are never opened: a save loaded with achievements already earned is
 //! credited when the title reports them again.
 //!
-//! Written by Kindeeer (github.com/Kindeeer) for VODKA and the Local
-//! Achievements mod. Copyright (C) 2026 Kindeeer, GPL-3.0-or-later.
+//! Written by Kindeeer (github.com/Kindeeer) for VODKA and the
+//! Local-Interactive mod. Copyright (C) 2026 Kindeeer, GPL-3.0-or-later.
 //!
 //! Reading the update body is from larpcity/larp #3313 (zorde23); the
 //! notice, the page and the chime follow larpcity/larp #4686 (Lucy,
@@ -68,7 +68,7 @@ pub use store::{kept_file, move_file_in, move_in};
 
 /// A program with the achievements built in (VODKA) creates a named event
 /// of this name and its process id (`Local\\LocalAchievementsHost-1234`),
-/// so that the Local Achievements mod, loaded beside it, stands aside: a
+/// so that the Local-Interactive mod, loaded beside it, stands aside: a
 /// notice shows once.
 pub const BUILT_IN_EVENT: &str = "Local\\LocalAchievementsHost-";
 
@@ -4247,7 +4247,7 @@ fn theme_files() -> Vec<String> {
 
 /// A theme file to start from, written once beside the settings.
 const THEME_EXAMPLE: &str = "\
-; A look of your own for Local Achievements: copy this file to a new name
+; A look of your own for Local-Interactive: copy this file to a new name
 ; in this folder, change the colours, and pick it in the game's settings
 ; (the gear, Notice style). Changes show the next time the list or a
 ; notice is painted. Colours are #rrggbb; a line left out keeps the base's.

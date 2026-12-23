@@ -1,4 +1,4 @@
-//! Local Achievements, by Kindeeer (github.com/Kindeeer): a mod for the
+//! Local-Interactive, by Kindeeer (github.com/Kindeeer): a mod for the
 //! `mods` folder of VODKA, LarpCity (NVIDIA, AMD, Arc) and other builds
 //! with the same loader, which keeps the title's achievement progress on
 //! this PC and shows it: a notice when one unlocks, and a page of them on
@@ -123,7 +123,7 @@ fn start() {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         folder = %folder.display(),
-        "Local Achievements by Kindeeer (github.com/Kindeeer): looking for the game"
+        "Local-Interactive by Kindeeer (github.com/Kindeeer): looking for the game"
     );
     #[cfg(feature = "pilot")]
     pilot::run(&folder);

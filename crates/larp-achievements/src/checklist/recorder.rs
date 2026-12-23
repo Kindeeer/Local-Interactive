@@ -88,7 +88,7 @@ pub(super) fn counts_read() {
     if !std::mem::replace(&mut rec.began, true) {
         let port = host().one_file().and_then(|f| port_name(&f));
         out.push_str(&format!(
-            "\r\n=== Local Achievements {version} | port: {} | {} ===\r\n",
+            "\r\n=== Local-Interactive {version} | port: {} | {} ===\r\n",
             port.as_deref().unwrap_or("?"),
             local_time()
         ));
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn on_in_test_versions_only() {
-        let v = version_in("Local Achievements 3.0.0-test18 · by Kindeeer");
+        let v = version_in("Local-Interactive 3.0.0-test18 · by Kindeeer");
         assert_eq!(v, Some("3.0.0-test18"));
         assert!(on_by_default(v.unwrap()));
         assert!(!on_by_default("3.0.0"));

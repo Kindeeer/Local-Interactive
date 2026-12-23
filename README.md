@@ -1,26 +1,70 @@
-# Local Achievements
+# Local-Interactive
 
-![Local Achievements](assets/banner.png)
+![Local-Interactive](assets/banner.png)
 
-Achievements, a 100% checklist and a map for **GTA VI on PC** (VODKA, LarpCity and other builds), kept on **your PC only**.
-Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, with the map), and the photo pack, `local_achievements.pak` (about 700 MB).
+**Everything there is to do in Leonida, one button away.**
+A 100% checklist that ticks itself, a full map with thousands of photos and GPS, and achievements with pop-ups and sounds, right inside **GTA VI on PC** (VODKA, LarpCity and other builds).
 
-**Made by [Kindeeer](https://github.com/Kindeeer).** GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
+*Formerly Local Achievements: [why the new name](#a-new-name).*
 
-[What's new](#whats-new-in-410) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Known limits](#known-limits) · [Support](#support)
+**Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-- **Unlock notices** with the sound you choose (a chime, Xbox, PS4, PS5 or Steam style): a platinum one, and a count when several land at once.
-- **The list on F7** (or the Xbox / PS button): unlocked and locked, progress bars, points, percent, dates, tabs and search.
-- **A 100% checklist**: what the game counts towards 100%, and the extras it does not ("True 100%"), ticked from the running game by itself.
-- **A map of Leonida** inside the mod: collectibles, places, animals and vehicles, with photos and where you are.
-- **Over the game**: what is nearby, an arrow to the place you chose, and timers for places that come back.
-- **Statistics**: what the game counts of your save.
-- **6 notice styles** that colour the list too, one of them your own.
-- **Pads, keyboard and mouse**: the button prompts follow what you use.
-- **14 languages.**
-- **No account, no network, no keys.** Nothing goes to Xbox Live or anywhere else. Game save files are never opened or changed.
+[What's new](#whats-new-in-420) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
 
-## What's new in 4.1.0
+Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
+
+✅ **100% without a guide on your phone.** The checklist ticks itself as you play and shows what is still missing. There is a **True 100%** too, for those who want really everything.
+
+🗺️ **All of Leonida on one map.** Over 6,200 places: collectibles, secrets, shops, robberies, animals, vehicles and unique weapons. Over 5,900 of them have a photo, so you know what to look for.
+
+📍 **Pick a place and drive.** Choose anything on the map and the game sets the route, on the minimap too. No more guessing where that last flamingo is.
+
+🏆 **Achievements that feel real.** They pop up as you play, in the style and with the sound you like: Xbox, PlayStation, Steam, or your own. Points, percent, dates and progress bars are all there.
+
+👀 **See what is around you.** The **Nearby** card shows the closest things you still need, and timers tell you when a store or a bank can be robbed again.
+
+🙈 **No spoilers.** Mission names stay hidden until you get there.
+
+🎮 **Made for the pad**, and for the mouse and keyboard. Buttons on the screen follow what you play with.
+
+🌍 **14 languages**, statistics of your save, a summary of your last session, and a layout you can arrange the way you want.
+
+No account, no internet, no ads. Your saves are never touched.
+
+## What's new in 4.2.0
+
+### A new name
+
+**Local Achievements is now Local-Interactive.** It started as a small mod with achievements. Today it is also a 100% checklist, a map of over 6,200 places with photos, timers, Nearby, statistics, and now GPS inside the game, so the old name told only a small part of it. It is the same mod by the same author, and the file names stay, so updating is still just replacing them.
+
+### GPS and more
+
+- **GPS to any place**: choose a place on the mod's map, press **Guide here**, and it is set on the game's own map at once, near or far. In a vehicle the route shows on the minimap.
+- **Second monitor**: have the list and the live map on your other screen while you play. The map follows you. Choose the monitor by its name in the welcome tour or in the settings; **Arrange on screen** opens there too.
+- **Back in the game at once**: the game stands still while the list is open and goes on the moment you close it.
+- **A clean screen**: the arrow over the game shows only when the game cannot show the way itself. Do you prefer the arrow? Turn **Mark it on the game's map** off.
+- **Lock selections**: your map layers stay as you set them, whatever you click.
+- **Edit achievements**: turn it on in the settings and tick any achievement yourself on the list, or take the tick back. Only in the mod, nothing is sent anywhere.
+- **Better backup**: Back up and Restore also keep what you ticked by hand and the map's layers.
+- **54 more photos** on the map.
+
+### Fixed
+
+- The criminal profiles of Jason and Lucia could be missing from the statistics.
+- A few photos showed the wrong thing: they are gone.
+- The words in the small tags were not in the middle.
+- **Works best on the newest VODKA version** (tested with 0.9.1).
+
+**The story behind the GPS.** You asked for it, and it was the hardest thing in this mod so far. It took me a whole day and a good part of the night: first the map's cursor crawled to the place, then the game froze for a moment after closing the list, then the car drove on by itself behind the menu... Several versions went to the bin. Now the game sets the route itself the moment you press the button, with nothing opened and nothing frozen. I finally got it ^^
+
+**What's next:** 5.0.0 will bring a giga map update. I'm not saying more yet ^^
+
+**Updating:** replace both files, `mods\local_achievements.dll` and `mods\local_achievements.pak`. The photo pack is new, and the one from 4.1.0 does not work with 4.2.0. Your progress, settings and ticks stay.
+
+<details>
+<summary><b>What came in earlier versions</b> (4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
+
+### 4.1.0
 
 - **Sharp on 4K screens**: the list, the notices, Nearby and the arrow follow Windows' display scale (150 %, 200 %), so they are no longer blurred.
 - **Over 400 more photos**: loot boxes, encounters, landmarks, Scoop containers, helipads and more. Over 5,900 places have a photo now.
@@ -28,7 +72,7 @@ Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, 
 
 **Coming from 4.0.0:** replace both files, `mods\local_achievements.dll` and `local_achievements.pak`. The pack of 4.0.0 does not work with 4.1.0, nor the other way round. Your progress, settings and ticks stay.
 
-## What's new in 4.0.0
+### 4.0.0
 
 - **Ukrainian**: 14 languages now, with the achievements, the checklist and the map.
 - **Statistics**, a new tab: what the game counts of your save (time played, money, fights, the police, travel...), for the whole save and for Jason and Lucia, with their criminal profiles.
@@ -51,7 +95,7 @@ Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, 
 
 **Coming from 3.1.0:** replace both files, `mods\local_achievements.dll` and `local_achievements.pak`. The pack of 3.1.0 does not work with 4.0.0, nor the other way round. Your progress, settings and ticks stay.
 
-## What's new in 3.1.0
+### 3.1.0
 
 - **The photos are their own file**: the photos of places are in `local_achievements.pak`, beside the DLL. The DLL, with the map, is now about 30 MB, so an update that changes only the mod is small. The pack changes only when the photos do.
 - **Without the pack** everything works (the achievements, the checklist, the map with its pins, guiding to a place and the descriptions); only the photos of places are missing, and the page's header says where to put the pack.
@@ -59,21 +103,23 @@ Two files in the `mods` folder: the mod, `local_achievements.dll` (about 35 MB, 
 
 **Coming from 3.0.0:** replace `mods\local_achievements.dll` and put `local_achievements.pak` beside it.
 
-## What's new in 3.0.0
+### 3.0.0
 
 - **The 100% checklist**, a new tab: story and tasks, exploration and activities, discovery, and the extras the game does not count. Each line opens into its single things.
-- **Ticked by itself**: after you load a save, each time the game saves (about once a minute while you play) and when you ask. The mod only reads the running game's own data: it never writes to the game or to a save.
+- **Ticked by itself**: after you load a save, each time the game saves (about once a minute while you play) and when you ask.
 - **Mission names stay hidden** until the one before is done, so the list does not spoil the story. It can be turned off.
 - **Things that can be missed** have a red **!**.
 - **Sound styles**: the built-in chime, Xbox style (three sounds, by the achievement's points: under 20, 20 to 39, 40 and more), PS4 style, PS5 style (with its own sound for the last one), Steam style and Steam style 2. A style plays as you choose it.
 - **A welcome window** on the first start: how to open the list, the notice style, the colour and the sound. It comes back from the settings (Tutorial).
 - **Settings in groups**: Controls, Customization, Sound, General and Other.
 - **The map**, a new tab: one list on the left, the map on the right, show all or hide all, photos of places, and an arrow where you stand.
-- **The game pauses** while the page is open, with the game blurred behind it (a setting).
+- **The game pauses** while the page is open, with the game blurred behind it.
 - **One folder**: everything the mod keeps is in `mods\Local-interactives\`: `local_achievements.txt` and the log `local_achievements.log`.
 - **Bigger download**: the map and its photos (since 3.1.0 in their own pack). Nothing is fetched from the internet.
 
 **Coming from 2.0.0:** replace `mods\local_achievements.dll`. On the first start your progress, settings and ticks are moved from `mods\local-achievements\` into `mods\Local-interactives\local_achievements.txt`; after that the old folder can be deleted. Your own icons, names, sounds and theme files are no longer used.
+
+</details>
 
 ## Notice styles
 
@@ -106,7 +152,7 @@ The styles are the mod's own drawings: no logos or console artwork.
 ## Install
 
 1. Close the game.
-2. Download `local-achievements-<version>.zip` from [Releases](../../releases) and unzip it into your emulator's folder
+2. Download `local-interactive-<version>.zip` from [Releases](../../releases) and unzip it into your emulator's folder
    (where `vodka.exe` is), so that you have `mods\local_achievements.dll`.
 3. Download `local_achievements.pak` from the same release and put it beside the DLL: `mods\local_achievements.pak`
    (or in `mods\Local-interactives\`). Without it the places have no photos; everything else works. See [Photos on the map](#photos-on-the-map).
@@ -163,6 +209,8 @@ The log `mods\Local-interactives\local_achievements.log` says where the mod look
 On the map the sticks move and the triggers zoom; the prompts at the bottom of the page show every key and button.
 In the search box letters type; elsewhere they are the page's keys. A click anywhere outside the box leaves it.
 
+**On another monitor** (chosen under Monitor in the settings): F7 or the pad's button opens the list there and you use it as usual, the game waiting. Esc / B / Circle gives the game back, and the list stays on the other screen with the map going along. F7 or the pad's button takes the list again, and once more closes it. The mouse works on it too (while you play, only where the game does not hold the mouse), and a right click closes it.
+
 **Arrange on screen** (in the settings): drag with the mouse, or Tab to pick and the arrows to move; Del puts the chosen one back, Esc is done. On a pad: the shoulder buttons pick, the d-pad or the left stick moves.
 
 Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key and the pad button that open the page can be changed.
@@ -171,21 +219,23 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key
 
 - **What counts**: the lines the game itself counts towards 100%, with how far each is.
 - **True 100%**: the extras the game does not count, marked as such.
-- **Where the ticks come from**: `auto` reads the running game whenever the page opens, `button` only when you ask, `manual` reads nothing and you tick by hand. Your own ticks are kept apart and a reading never removes them.
-- A few things leave no trace in the game's data; those say **Mark it yourself** and are ticked by hand.
+- **You choose how it ticks**: by itself (`auto`), when you press a button (`button`), or all by hand (`manual`). What you ticked by hand always stays.
+- A few things the game does not keep track of; those say **Mark it yourself** and are ticked by hand.
 - **Simple** view: one section at a time, with bars and milestones. **Full**: every line, with "Expand all".
 - **Closest to done** and **Nearby** over the lists: what is nearest its end, and what is close to you, with a button that guides there.
 
 ## The map
 
 - Collectibles, places, missions, shops and services, and where animals and vehicles are most often found.
-- Photos of most places (over 5,900 of about 6,300), numbered places, the districts' names, and an arrow where you are.
+- Photos of most places (over 5,900 of almost 6,300), numbered places, the districts' names, and an arrow where you are.
 - The icons: services grey, collectibles coloured, what is done faded with a tick, a clock on places that come back.
 - A place's card: its photo, a hint, what is near it and where it is (on a roof, underwater...). Tags say **Mark it yourself** or **Comes back**.
 - Timers for places that come back (stores, banks, gang operations, cash machines): they start as the game counts a robbery, or by hand.
 - The unique weapon variants: where each one is and how to get it, and the gun shops that sell a weapon. Vehicles and weapons have a rating.
 - Hints for places in all 14 languages.
 - Choose a line in the checklist and the map shows where it is.
+- **Guide here** on a place sets it as the destination on the game's own map, and the game shows the way. In a vehicle the route is on the minimap too.
+- **Lock selections**: the layers cannot be changed by accident while it is on. Moving the map, a place's card and guiding work as before.
 - Everything is inside the DLL: nothing is loaded from the internet.
 
 ## Settings
@@ -195,15 +245,17 @@ Open the page and choose the gear. The settings are in groups: Controls, Window,
 - **Open with a key**: a key alone, or with Ctrl, Shift or Alt.
 - **Open with the pad**: the Xbox / PS button, or 2-3 buttons held together. A Default button puts either back.
 - **Window size and position**, and **Arrange on screen**: the notices, Nearby, the summary, the guide arrow and the list window, where you put them.
+- **Monitor**: which of your screens the list is on, by its name. On another than the game's it stays while you play, and Arrange on screen is there too.
 - **Where notices show**: the four corners, or the middle at the top or the bottom.
 - **Notice style**, with a sample. On Custom, Y / Triangle or the Edit button opens its editor.
 - **How long notices stay.**
 - **Sound style** (it plays as you choose it) and **volume**, or no sound.
 - **Language**: the game's, Windows', or one you pick.
 - **Checklist**: read by itself, on a button, or by hand; hide mission names.
-- **Pause the game** while the page is open.
 - **Checklist notices**, the **summary at start**, the **Nearby** card and how far it looks, and the **checklist view** (simple or full).
-- **Back up** your progress, and **restore** the last copy.
+- **Edit achievements**: tick achievements yourself on their list, or take a tick back. Off by default; it changes only what the mod keeps.
+- **Mark it on the game's map**: a place you are guided to is set as the destination in the game. Off: the mod's arrow shows the way instead.
+- **Back up** your progress, what you ticked by hand and the map's layers, and **restore** the last copy.
 
 ## Languages
 
@@ -261,7 +313,9 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `list_width`, `list_height` | the page's size in percent (dragging its corner sets them) |
 | `checklist` | `auto`, `button`, `manual` |
 | `hide_missions` | `on`, `off` |
-| `pause_game` | `on`, `off` |
+| `game_map` | `on`, `off`: a place you are guided to is set on the game's own map |
+| `second_monitor` | `off` (over the game), or the screen's number, such as `2`: the page is there, also while you play |
+| `edit_achievements` | `on`, `off`: achievements can be ticked by hand |
 | `popup_lines`, `session_summary`, `nearby` | `on`, `off` |
 | `nearby_range` | metres, such as `300` |
 | `checklist_view` | `simple`, `full` |
@@ -270,31 +324,22 @@ The map, its icons, the names and the sounds are inside the DLL.
 
 </details>
 
-## How it works
+## Is it heavy?
 
-At start the mod looks in the game's code for the routine that sends the game's achievement reports (by its bytes, not a fixed address,
-so it can work on other game versions), and reads the reports there before they go on. If it is not found, the mod does nothing and says so in its log.
-If the emulator already has these achievements built in, the mod stands aside so nothing shows twice.
+No. The mod draws only while something of it is on the screen, reads your progress in the background, and takes only the photos you look at from the disk. In our tests the game ran as fast after using the list as before it.
 
-The checklist reads the running game's own counts (statistics, found collectibles, completed missions) after a save is loaded and as the game saves.
-It only reads: nothing in the game or in its saves is changed.
+## Good to know
 
-**Performance:**
-- The mod draws only while a notice or the list is on screen; the rest of the time it draws nothing.
-- The checklist reads the progress on a thread of its own, so the game does not wait for it: about 10 seconds once after a save is
-  loaded (7 to 15 s in our tests), then about 1 to 1.5 seconds each time the game saves (about once a minute).
-- The map and the photo pack are not loaded into memory as a whole: only the parts of the map and the photos you look at are read from the disk.
-- In our tests there was no fps drop you could notice.
-
-## Known limits
-
-- Tested on **VODKA 0.7.0 and 0.7.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
-- Where you are (the arrow on the map, the guide arrow, Nearby) and the pause work only on GTA VI 1.0.2.1; on other versions they are left out.
+- **Works best on the newest VODKA version.** Tested on **VODKA 0.7.0, 0.7.1, 0.8.1 and 0.9.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
+- Where you are (the arrow on the map, the guide arrow, Nearby), the pause and setting a destination on the game's map work only on GTA VI 1.0.2.1; on other versions they are left out.
+- On foot the game shows the destination and how far it is, but draws no route; in a vehicle it does. Stop guiding does not take the destination off the game's map: do that on the game's map.
 - The timers do not read the game's clock: its time is worked out from how long the game ran (about a game minute every 6 seconds), so it is an estimate.
 - Some things the game does not record (Scoop containers, safes, yellow loot boxes...) say **Mark it yourself** and are ticked by hand.
+- If your build already has these achievements built in, the mod stands aside so that nothing shows twice.
+- With DLSS frame generation on, VODKA 0.8.1 can stutter for up to about a second after you close the list. VODKA 0.9.1 does not.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
 - The photo pack is large (about 700 MB); it can be left out, and the map works without it.
-- Some antivirus programs may flag the DLL: it reads the game's memory and the keyboard while the game runs. The SHA-256 of each release is in its notes.
+- Some antivirus programs may flag the DLL, as they do with many mods that work inside a running game. The SHA-256 of each release is in its notes, and the whole code is here.
 - If the Xbox button opens the Xbox Game Bar as well, turn that off in Windows: Settings → Gaming → Game Bar → "Open Game Bar using this button on a controller".
 - Exclusive fullscreen may hide the overlay.
 - **Spoilers:** in the game, mission names stay hidden until you get there. The checklist's data files in this repository (`crates/larp-achievements/src/checklist`, `.../map`) name every mission in order.

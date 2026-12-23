@@ -31,7 +31,7 @@ jobs:
           Get-FileHash pak/local_achievements.pak -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
         with:
-          name: local-achievements
+          name: local-interactive
           path: out/
       - uses: actions/upload-artifact@v4
         with:

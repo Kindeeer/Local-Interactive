@@ -193,7 +193,7 @@ pub struct Mod {
 
 impl Host for Mod {
     fn name(&self) -> &str {
-        "Local Achievements"
+        "Local-Interactive"
     }
     fn default_key(&self) -> u8 {
         0x76 // F7
@@ -220,7 +220,7 @@ impl Host for Mod {
     }
     fn credit(&self) -> Option<String> {
         Some(format!(
-            "Local Achievements {} · by Kindeeer",
+            "Local-Interactive {} · by Kindeeer",
             env!("CARGO_PKG_VERSION")
         ))
     }

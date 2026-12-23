@@ -16,7 +16,7 @@ use super::{host, write_whole};
 static BUSY: Mutex<()> = Mutex::new(());
 
 const ABOUT: &str = "\
-; Local Achievements: your progress, settings and ticks, kept on this PC only.
+; Local-Interactive: your progress, settings and ticks, kept on this PC only.
 ; Delete this file to start anew.
 ";
 

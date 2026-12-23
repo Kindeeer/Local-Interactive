@@ -1,6 +1,6 @@
 [package]
 name = "larp-achievements"
-description = "Achievements kept on this PC: progress from the title's own reports, notices and a page of them, for VODKA's layer and for the Local Achievements mod."
+description = "Achievements kept on this PC: progress from the title's own reports, notices and a page of them, for VODKA's layer and for the Local-Interactive mod."
 version.workspace = true
 authors = ["Kindeeer <https://github.com/Kindeeer>"]
 edition.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "larp-formats"
-description = "VODKA's larp-formats, only its gfx module (the button prompts' vector pictures), as Local Achievements uses it."
+description = "VODKA's larp-formats, only its gfx module (the button prompts' vector pictures), as Local-Interactive uses it."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
