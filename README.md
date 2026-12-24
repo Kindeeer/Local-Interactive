@@ -3,7 +3,7 @@
 ![Local-Interactive](assets/banner.png)
 
 **Everything there is to do in Leonida, one button away.**
-A 100% checklist that ticks itself, a full map with thousands of photos and GPS, and achievements with pop-ups and sounds, right inside **GTA VI on PC** (VODKA, LarpCity and other builds).
+A 100% checklist that ticks itself, a full map with thousands of photos and GPS, and achievements with pop-ups and sounds, right inside **GTA VI on PC**.
 
 *Formerly Local Achievements.*
 
@@ -67,7 +67,7 @@ No account, no internet, no ads. Your saves are never touched.
 
 ### Fixed
 
-- **The mouse stuck in the middle of the list** on builds that hold the cursor there, LarpMoreBetter among them. Does it still stick for you? Please tell me in the [issues](../../issues).
+- **The mouse stuck in the middle of the list** when something else holds the cursor there. Does it still stick for you? Please tell me in the [issues](../../issues).
 - After a save was loaded, some places found before went missing for a moment or were told as new, and the counts could drop to 0.
 - Another save, or a new game, is noticed much sooner, and nothing is told as done just because a later save was loaded.
 - A key held while the list opened stayed pressed in the game.
@@ -76,7 +76,7 @@ No account, no internet, no ads. Your saves are never touched.
 - On an upright monitor with large texts the list did not show at all.
 - The mod's files are written more safely, so a power cut should not cost you your progress.
 
-**Works best on the newest VODKA version.** The places on the game's map and minimap need GTA VI 1.0.2.1; on other versions the mod's own map has them as before.
+**Works best with GTA VI 1.0.2.1.** The places on the game's map and minimap need it; on other versions the mod's own map has them as before.
 
 ### How to update
 
@@ -84,7 +84,7 @@ No account, no internet, no ads. Your saves are never touched.
 
 1. Close the game.
 2. Download **both** files from the [latest release](../../releases/latest): `local-interactive-5.0.0.zip` and `local_achievements.pak` (about 700 MB).
-3. Unzip `local-interactive-5.0.0.zip` into your emulator's folder (where `vodka.exe` is) and let it replace `mods\local_achievements.dll`.
+3. Unzip `local-interactive-5.0.0.zip` into the folder you start the game from (the one with the `mods` folder) and let it replace `mods\local_achievements.dll`.
 4. Put the new `local_achievements.pak` where the old one is (`mods\` or `mods\Local-interactives\`) and let it replace the old one.
 5. Start the game. The *What's new* window shows once, and that's it.
 
@@ -204,14 +204,11 @@ The styles are the mod's own drawings: no logos or console artwork.
 ## Install
 
 1. Close the game.
-2. Download `local-interactive-<version>.zip` from [Releases](../../releases) and unzip it into your emulator's folder
-   (where `vodka.exe` is), so that you have `mods\local_achievements.dll`.
+2. Download `local-interactive-<version>.zip` from [Releases](../../releases) and unzip it into the folder you start the game from
+   (the one with the `mods` folder), so that you have `mods\local_achievements.dll`.
 3. Download `local_achievements.pak` from the same release and put it beside the DLL: `mods\local_achievements.pak`
    (or in `mods\Local-interactives\`). Without it the places have no photos; everything else works. See [Photos on the map](#photos-on-the-map).
 4. Start the game, load a save and press **F7**.
-
-**On Kelvaroq:** in the launcher, Mods → **Add a mod…** and choose `local_achievements.dll`; then **Open mods folder** and put
-`local_achievements.pak` there too.
 
 **Updating:** the pack changes only when the map or its photos do. Its SHA-256 is in each release's notes: if it is the same as
 the one you have, download only the zip.
@@ -225,21 +222,14 @@ To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pa
 The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 700 MB).
 Without it everything works, the map too; only the places have no photos. To get them:
 
-**VODKA and other builds with a `mods` folder**
 1. Open the [latest release](../../releases/latest) and download **`local_achievements.pak`** (under *Assets*).
 2. Put it in the same `mods` folder as `local_achievements.dll`:
    ```
-   <emulator folder>\mods\local_achievements.dll
-   <emulator folder>\mods\local_achievements.pak
+   mods\local_achievements.dll
+   mods\local_achievements.pak
    ```
    (`mods\Local-interactives\local_achievements.pak` works too.)
 3. Start the game, open the **Map** tab and choose a place: its photo is there.
-
-**Kelvaroq**
-1. Download **`local_achievements.pak`** from the [latest release](../../releases/latest).
-2. In the Kelvaroq launcher go to **Mods** and click **Open mods folder**.
-3. Put `local_achievements.pak` in that folder, beside `local_achievements.dll`.
-4. Start the game and open the **Map** tab.
 
 **Still no photos?** The page's header shows *Photo pack not found*. Check that the file is named exactly `local_achievements.pak`
 (Windows may hide the `.pak`), that it is in the folder named above, and that it comes from the same release as the DLL.
@@ -373,7 +363,7 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `game_map` | `on`, `off`: a place you are guided to is set on the game's own map |
 | `places_on` | `both`, `mod`, `game`: which map the places are on |
 | `minimap_places` | `auto` (as on the game's map), `on`, `off` |
-| `places_drawn_by` | `game`, or `mod` if the icons on the game's map look wrong on your build |
+| `places_drawn_by` | `game`, or `mod` if the icons on the game's map look wrong for you |
 | `pattern` | `none`, or the name of a pattern (the settings set it) |
 | `second_monitor` | `off` (over the game), or the screen's number, such as `2`: the page is there, also while you play |
 | `edit_achievements` | `on`, `off`: achievements can be ticked by hand |
@@ -391,13 +381,13 @@ No. The mod draws only while something of it is on the screen, reads your progre
 
 ## Good to know
 
-- **Works best on the newest VODKA version.** Tested on **VODKA 0.7.0, 0.7.1, 0.8.1 and 0.9.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
+- **Works best with GTA VI 1.0.2.1**, the version it is tested with. On other versions the checklist may not read, and can be ticked by hand.
 - Where you are (the arrow on the map, the guide arrow, Nearby), the pause, the places on the game's map and minimap, and setting a destination work only on GTA VI 1.0.2.1; on other versions they are left out.
 - On foot the game shows the destination and how far it is, but draws no route; in a vehicle it does. Stop guiding does not take the destination off the game's map: do that on the game's map.
 - The timers do not read the game's clock: its time is worked out from how long the game ran (about a game minute every 6 seconds), so it is an estimate.
 - Some things the game does not record (Scoop containers, safes, yellow loot boxes...) say **Mark it yourself** and are ticked by hand.
-- If your build already has these achievements built in, the mod stands aside so that nothing shows twice.
-- With DLSS frame generation on, VODKA 0.8.1 can stutter for up to about a second after you close the list. VODKA 0.9.1 does not.
+- If these achievements are already built in, the mod stands aside so that nothing shows twice.
+- With DLSS frame generation on, the game may stutter for up to about a second after you close the list.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
 - The photo pack is large (about 700 MB); it can be left out, and the map works without it.
 - Some antivirus programs may flag the DLL, as they do with many mods that work inside a running game. The SHA-256 of each release is in its notes, and the whole code is here.
@@ -421,10 +411,10 @@ The DLL is `target\release\local_achievements.dll`. GitHub Actions builds it on 
 
 ## Credits
 
-- **Kindeeer**: this mod, the achievements code (also proposed to VODKA as [skuza-oss/vodka#501](https://github.com/skuza-oss/vodka/pull/501)), the checklist and the map.
-- [VODKA](https://github.com/skuza-oss/vodka) by skuza (GPL-3.0-or-later): `crates/larp-formats` (its `gfx` part) and `crates/larp-opus` are taken from it unchanged.
-- LarpCity [#3313](https://git.larpcity.xyz/larpcity/larp/pulls/3313) by **zorde23**: reading the progress from the game's report.
-- LarpCity [#4686](https://git.larpcity.xyz/larpcity/larp/pulls/4686) by **Lucy (Amzi-01)**: the notice, list and chime design.
+- **Kindeeer**: this mod, the achievements code, the checklist and the map.
+- **skuza** (GPL-3.0-or-later): `crates/larp-formats` (its `gfx` part) and `crates/larp-opus` are skuza's work, used unchanged.
+- **zorde23**: reading the progress from the game's report.
+- **Lucy (Amzi-01)**: the notice, list and chime design.
 - [libopus](https://opus-codec.org) by Xiph.Org and others (BSD-3-Clause, `third-party/opus-1.5.2/COPYING`).
 - [gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) by **NotHGM** (MIT): the numbers of the game's own labels for the standout vehicles and the weapons' unique variants.
 
