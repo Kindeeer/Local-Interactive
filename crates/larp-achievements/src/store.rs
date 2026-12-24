@@ -70,6 +70,13 @@ fn parts_at(path: &Path) -> Result<Vec<(String, String)>> {
 fn put_at(path: &Path, change: impl FnOnce(&mut Vec<(String, String)>)) -> Result<()> {
     let _one = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
     let mut parts = parts_at(path)?;
+    if parts.is_empty() && std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+        // (Damaged: what is there is kept beside it.)
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".damaged");
+        tracing::warn!("achievements: the file has nothing of ours; kept as {aside:?}");
+        std::fs::copy(path, aside)?;
+    }
     change(&mut parts);
     write_whole(path, &whole(&parts))
 }
@@ -142,7 +149,16 @@ fn move_in_to(folder: &Path, one: &Path) -> bool {
     if one.exists() {
         return false;
     }
-    let Some(parts) = old_parts(folder).filter(|parts| !parts.is_empty()) else {
+    // (Another program may have them open as the game starts.)
+    let mut old = old_parts(folder);
+    for _ in 0..8 {
+        if old.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        old = old_parts(folder);
+    }
+    let Some(parts) = old.filter(|parts| !parts.is_empty()) else {
         return false;
     };
     match write_whole(one, &whole(&parts)) {
@@ -318,6 +334,21 @@ mod tests {
         assert_eq!(again[1].1, "# none\n");
         assert_eq!((again.len(), &again[0]), (3, &all[0]));
         assert!(parts("what\nis this\n").is_empty());
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_beside() {
+        let dir = std::env::temp_dir().join(format!("achievements-hurt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("one.txt");
+        std::fs::write(&path, [0u8; 300]).unwrap();
+        put_at(&path, |p| set(p, "a", "1\n")).unwrap();
+        assert_eq!(parts_at(&path).unwrap().len(), 1);
+        assert_eq!(
+            std::fs::read(dir.join("one.txt.damaged")).unwrap(),
+            [0u8; 300]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

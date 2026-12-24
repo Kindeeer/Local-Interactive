@@ -191,7 +191,9 @@ pub(super) fn card_place(
     from: f32,
     k: f32,
 ) -> (i32, i32) {
-    let gap = 30.0 * k;
+    // (Clear of the game's cross and of how far it is, under that: they are
+    // as large as the screen is wide.)
+    let gap = (36.0 * k).max(42.0 * w / 1920.0);
     let left = x - gap - iw;
     let left = if left >= from + 8.0 * k {
         left
@@ -249,6 +251,8 @@ const FILTER_WIDE: f32 = 306.0;
 const HEAD: f32 = 44.0;
 const ROOM: f32 = 476.0;
 const FOOT: f32 = 76.0;
+/// The least height of a screen it fits on, in units.
+pub(super) const FILTER_TALL: f32 = HEAD + ROOM + FOOT + 24.0;
 
 /// The filter as it stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -286,9 +290,9 @@ pub fn over_filter_open() -> bool {
 
 /// The host tells whether our places are on the game's map now.
 pub fn over_map_shown(on: bool) {
-    SHOWN.store(on, Ordering::Release);
+    SHOWN.store(on, Ordering::SeqCst);
     if !on {
-        OPEN.store(false, Ordering::Release);
+        OPEN.store(false, Ordering::SeqCst);
     }
 }
 
@@ -301,7 +305,11 @@ pub(crate) fn filter_key() -> bool {
     let mut f = filter();
     f.held = u32::MAX;
     f.again = None;
-    OPEN.store(!over_filter_open(), Ordering::Release);
+    OPEN.store(!over_filter_open(), Ordering::SeqCst);
+    // (The map shut just now: nobody would shut the filter.)
+    if !SHOWN.load(Ordering::SeqCst) {
+        OPEN.store(false, Ordering::Release);
+    }
     true
 }
 
@@ -733,10 +741,13 @@ mod tests {
     fn a_card_keeps_off_the_pin_and_the_edges() {
         let (size, area) = ((340.0, 400.0), (1920.0, 1080.0));
         let at = |x: f32, y: f32| card_place((x, y), size, area, 416.0, 1.0);
-        assert_eq!(at(960.0, 540.0), (590, 340));
+        assert_eq!(at(960.0, 540.0), (578, 340));
         // No room at its left: at its right.
-        assert_eq!(at(700.0, 540.0), (730, 340));
+        assert_eq!(at(700.0, 540.0), (742, 340));
         assert_eq!((at(960.0, 110.0).1, at(960.0, 1070.0).1), (104, 656));
+        // A wide screen's cross is larger than its height tells.
+        let wide = card_place((1720.0, 720.0), size, (3440.0, 1440.0), 0.0, 4.0 / 3.0);
+        assert!(wide.0 as f32 + size.0 <= 1720.0 - 59.0);
     }
 
     #[test]

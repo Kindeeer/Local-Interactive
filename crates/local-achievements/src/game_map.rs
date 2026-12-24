@@ -216,6 +216,13 @@ fn steps_and(on: usize, middle: usize) -> Option<([[f32; 16]; STEP.len()], [f32;
     None
 }
 
+/// The number of the sign the open map's cross is on.
+pub fn pointed_at() -> Option<u32> {
+    way(crate::here::image() + MAP)
+        .and_then(|m| read_u32(m + SIGN))
+        .filter(|&sign| sign != 0)
+}
+
 /// How it shows now; None: it does not, or a building's inside does.
 fn read((camera, on): (usize, usize)) -> Option<GameMap> {
     if byte(camera + INSIDE)? != 0 || read_u32(camera + OPENS)? != 0 {
@@ -241,9 +248,9 @@ fn read((camera, on): (usize, usize)) -> Option<GameMap> {
         );
     }
     let mut map = known?;
-    map.on_its_sign = way(crate::here::image() + MAP)
-        .and_then(|m| read_u32(m + SIGN))
-        .is_some_and(|sign| sign != 0);
+    let sign = pointed_at();
+    map.on_its_sign = sign.is_some();
+    map.of_ours = sign.and_then(crate::icons::place_of);
     Some(map)
 }
 

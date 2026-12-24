@@ -22,6 +22,8 @@ pub struct GameMap {
     pointer: (f32, f32),
     /// The game points at a sign of its own: its card about that shows.
     pub on_its_sign: bool,
+    /// That sign is one of ours, of this place.
+    pub of_ours: Option<usize>,
 }
 
 /// `a`, then `b` (rows by columns, as the game keeps them).
@@ -63,6 +65,7 @@ impl GameMap {
             size,
             pointer: (on(pointer.0, drawn.0), on(pointer.1, drawn.1)),
             on_its_sign: false,
+            of_ours: None,
         };
         let (x, y) = map.at(middle)?;
         ((x - 0.5).abs() < 0.01 && (y - 0.5).abs() < 0.01).then_some(map)
@@ -77,6 +80,7 @@ impl GameMap {
             size,
             pointer: (0.5, 0.5),
             on_its_sign: false,
+            of_ours: None,
         };
         let sane = |v: f32| (100.0..=16_384.0).contains(&v);
         if !map.to.iter().all(|v| v.is_finite()) || !sane(size.0) || !sane(size.1) {
@@ -119,6 +123,7 @@ impl GameMap {
             size: next.size,
             pointer: next.pointer,
             on_its_sign: next.on_its_sign,
+            of_ours: next.of_ours,
         }
     }
 
@@ -426,8 +431,14 @@ impl OverMap {
                 lay(n, r * 0.5, (x + r * 0.8, y + r * 0.8));
             }
         }
-        // The one pointed at, the nearest: its card.
-        let under = (shown.iter().map(|(g, at)| (g.place, *at, far(at))))
+        // The one pointed at, the nearest: its card. (Of ours the game draws
+        // the one it says: of two on one spot that may be the other, or one
+        // that is only among others as the map shows now.)
+        let its = (map.of_ours).map(|p| {
+            let it = shown.iter().find(|s| s.0.place == p);
+            it.map_or((p, (px0, py0), 0.0), |(_, at)| (p, *at, far(at)))
+        });
+        let nearest = (shown.iter().map(|(g, at)| (g.place, *at, far(at))))
             // (Beside a sign of the game's, whose card shows too, only the
             // one right under it.)
             .filter(|u| {
@@ -438,12 +449,14 @@ impl OverMap {
                 }
             })
             .min_by(|a, b| a.2.total_cmp(&b.2));
+        let under = its.or(nearest);
         let count = shown.len();
         self.under = under.map(|u| {
             let was = self.under.filter(|w| w.0 == u.0);
             was.unwrap_or_else(|| (u.0, Instant::now()))
         });
-        let of = filter_for(kt);
+        // (With the largest texts and signs it would not fit the screen.)
+        let of = filter_for(kt.min(hf / super::beside::FILTER_TALL));
         if self.filter.as_ref().is_none_or(|f| f.0 != of) {
             self.filter = filter_picture(c, &of).map(|s| {
                 filter_put(filter_place((s.w, s.h), (w, h)));
@@ -727,6 +740,16 @@ mod tests {
             let [b, g, r, a] = p.to_le_bytes();
             assert!(a >= b.max(g).max(r).saturating_sub(1), "{p:#x}");
         }
+        // Its card is about the one the game says is under its cross.
+        let places: Vec<usize> = over.found.bunches.1.iter().map(|g| g.place).collect();
+        let said = |over: &mut OverMap, px: &mut [u32], place: usize| {
+            let mut map = seen();
+            (map.on_its_sign, map.of_ours) = (true, Some(place));
+            over.draw(&map, px, (w, h), true);
+            over.under.is_some_and(|u| u.0 == place)
+        };
+        let told = places.iter().filter(|&&p| said(&mut over, &mut px, p));
+        assert_eq!(told.count(), places.len());
         assert!(over.clear(&mut px, (w, h)));
         assert!(px.iter().all(|&p| p == 0));
         assert!(!over.clear(&mut px, (w, h)));

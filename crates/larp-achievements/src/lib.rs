@@ -60,7 +60,9 @@ mod stats_page;
 mod store;
 mod welcome;
 
-pub use checklist::{Counts, Missions, Single, Wanted, counts_gone, counts_read, counts_read_as};
+pub use checklist::{
+    Counts, Missions, Single, Wanted, counts_gone, counts_of_before, counts_read, counts_read_as,
+};
 pub use corner::{Corner, corner_now, corner_picture, corner_turning};
 pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding, on_game_map};
 use host::host;
@@ -584,7 +586,26 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     }
     let mut new = path.as_os_str().to_owned();
     new.push(".new");
-    let written = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, path));
+    // (On the disk before it takes the old one's place: else a power cut may
+    // leave neither.)
+    let write = || {
+        let mut file = std::fs::File::create(&new)?;
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+        file.sync_all()
+    };
+    // (Another program may have the old one open for a moment, to look for
+    // viruses or to copy it.)
+    let put = || {
+        let mut tries = 0;
+        loop {
+            match std::fs::rename(&new, path) {
+                Err(_) if tries < 4 => tries += 1,
+                done => return done,
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    };
+    let written = write().and_then(|()| put());
     if written.is_err() {
         let _ = std::fs::remove_file(&new);
     }
@@ -824,7 +845,7 @@ pub fn noted_update(body: &[u8]) {
         );
         return;
     };
-    checklist::follow(config());
+    checklist::follow(config(), &update);
     if update.is_empty() {
         return;
     }
@@ -1733,8 +1754,11 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             }
             "places_drawn_by" => {
                 let game = value.eq_ignore_ascii_case("game");
-                c.by_the_game = game;
-                game || value.eq_ignore_ascii_case("mod")
+                let ours = value.eq_ignore_ascii_case("mod");
+                if game || ours {
+                    c.by_the_game = game;
+                }
+                game || ours
             }
             "edit_achievements" => switch(value).map(|v| c.edit = v).is_some(),
             "tutorial" => switch(value).map(|v| c.tutorial = v).is_some(),
@@ -1886,9 +1910,9 @@ fn with_settings(text: &str, set: &[(&str, &str)]) -> Option<String> {
         let mut named = text.lines().filter_map(|l| {
             let l = l.trim();
             let (k, v) = l.split_once('=')?;
-            (!l.starts_with([';', '#']) && k.trim().eq_ignore_ascii_case(name)).then(|| v.trim())
+            (!l.starts_with([';', '#']) && same_setting(k.trim(), name)).then(|| v.trim())
         });
-        named.next() == Some(value)
+        named.next() == Some(value) && named.next().is_none()
     };
     if set.iter().all(|(name, value)| has(name, value)) {
         return None;
@@ -1911,8 +1935,19 @@ fn settings_of(old: &str) -> String {
     })
 }
 
+/// Whether two names are of one setting: some have an older one too.
+fn same_setting(a: &str, b: &str) -> bool {
+    let named = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "lang" => "language".to_owned(),
+        "theme" => "popup_theme".to_owned(),
+        other => other.to_owned(),
+    };
+    named(a) == named(b)
+}
+
 /// `text` with the setting `name` set to `value`: its line replaced,
-/// comments and the rest kept; added at the end when missing.
+/// comments and the rest kept; added at the end when missing. Any more lines
+/// of it go: the last would be the one read.
 fn with_setting(text: &str, name: &str, value: &str) -> String {
     let text = text.trim_start_matches('\u{FEFF}');
     let ends = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -1920,16 +1955,18 @@ fn with_setting(text: &str, name: &str, value: &str) -> String {
     let mut found = false;
     let mut out: Vec<String> = text
         .lines()
-        .map(|l| {
+        .filter_map(|l| {
             let t = l.trim();
             let named = !t.starts_with([';', '#'])
                 && t.split_once('=')
-                    .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(name));
-            if named && !found {
-                found = true;
-                line.clone()
+                    .is_some_and(|(k, _)| same_setting(k.trim(), name));
+            if !named {
+                Some(l.to_owned())
+            } else if found {
+                None
             } else {
-                l.to_owned()
+                found = true;
+                Some(line.clone())
             }
         })
         .collect();
@@ -4373,10 +4410,18 @@ fn over_scale(h: u32) -> f32 {
     scale(h) * sizes::sizes().over()
 }
 
-/// The same of the page, which the player has a size of its own for.
-fn page_scale(h: u32, own: u8) -> f32 {
-    scale(h) * sizes::of_the_page(own, sizes::sizes().over())
+/// The same of the page, which the player has a size of its own for: no
+/// larger than it has room for (a monitor on its side is narrow).
+fn page_scale(w: u32, h: u32, own: u8) -> f32 {
+    let k = scale(h) * sizes::of_the_page(own, sizes::sizes().over());
+    k.min(w as f32 / ROOMY).min(h as f32 / LEAST.1)
 }
+
+/// So wide at least a screen is, in the page's units: on one on its side the
+/// page would be too narrow for its words else.
+const ROOMY: f32 = 800.0;
+/// The least a page is wide and high, in its units.
+const LEAST: (f32, f32) = (600.0, 400.0);
 
 /// The mask of a rectangle with corners rounded by `r`, `w` x `h`.
 fn rounded_mask(w: u32, h: u32, r: f32) -> Vec<bool> {
@@ -7055,6 +7100,49 @@ fn pressed_prompt(
     x + 3.0 * k + c.width(label, f)
 }
 
+/// One prompt of the page's foot: its glyphs, those of them pressed and its
+/// word. Where there is no room for all, those of the lowest `keep` go.
+struct Hint<'a> {
+    glyphs: &'a [Glyph],
+    word: &'a str,
+    lit: Vec<usize>,
+    keep: u8,
+}
+
+/// Paints `hints` from `x0` on, `gap` apart, none past `x1`: without some of
+/// them where the page is narrow, then smaller. Where the last of them ends.
+fn paint_hints(
+    c: &mut paint::Canvas,
+    mut hints: Vec<Hint>,
+    (x0, x1): (f32, f32),
+    cy: f32,
+    k: f32,
+    gap: f32,
+) -> f32 {
+    hints.retain(|h| !h.glyphs.is_empty());
+    let long = |c: &mut paint::Canvas, hints: &[Hint]| {
+        let all = hints.iter().map(|h| prompt_width(c, h.glyphs, h.word, k));
+        all.sum::<f32>() + gap * k * hints.len().saturating_sub(1) as f32
+    };
+    let mut wide = long(c, &hints);
+    while wide > x1 - x0 {
+        let least = hints.iter().map(|h| h.keep).min();
+        let Some(least) = least.filter(|&l| hints.iter().any(|h| h.keep > l)) else {
+            break;
+        };
+        let at = hints.iter().rposition(|h| h.keep == least);
+        hints.remove(at.unwrap_or_default());
+        wide = long(c, &hints);
+    }
+    let k = k * ((x1 - x0) / wide.max(1.0)).min(1.0);
+    let mut x = x0;
+    for (i, h) in hints.iter().enumerate() {
+        x += if i > 0 { gap * k } else { 0.0 };
+        x = pressed_prompt(c, h.glyphs, h.word, x, cy, k, pal().muted, &h.lit);
+    }
+    x
+}
+
 /// `glyph`, or pressed: the same room, a light behind it and the glyph
 /// pushed in (smaller).
 fn pressed_glyph(c: &mut paint::Canvas, g: &Glyph, x: f32, cy: f32, k: f32, pressed: bool) -> f32 {
@@ -7799,7 +7887,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         return welcome::paint(d, shown, w, h);
     }
     use_list_look(&d.config);
-    let k = page_scale(h, d.config.list_scale);
+    let k = page_scale(w, h, d.config.list_scale);
     let size = (w as f32 / k, h as f32 / k);
     board().size = size;
     let l = layout(&d.items, size, d.place());
@@ -7829,10 +7917,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         (words.page, words.kept)
     };
     c.text(pad, 24.0 * k, title, title_f, pal().white);
-    c.text(pad + 2.0 * k, 76.0 * k, about, small_f, pal().subtle);
-    let words_end = pad
-        + c.width(title, title_f)
-            .max(2.0 * k + c.width(about, small_f));
+    let mut words_end = pad + c.width(title, title_f);
     // (The checklist has its own in its left column.)
     let count = if let Some(found) = d.found {
         checklist::of(lang, found)
@@ -7874,6 +7959,12 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     }
     let sub = sub.join("  ·  ");
     c.text_right(right, 76.0 * k, &sub, small_f, pal().muted);
+    // (On a narrow page as much of it as there is room for.)
+    let about_x = pad + 2.0 * k;
+    let room = right - c.width(&sub, small_f) - 20.0 * k - about_x;
+    let about = checklist_page::cut(&mut c, about, small_f, room);
+    c.text(about_x, 76.0 * k, &about, small_f, pal().subtle);
+    words_end = words_end.max(about_x + c.width(&about, small_f));
     // Without the map's pack: where it goes, between the title and the
     // count (not over the map).
     if d.no_pack {
@@ -8086,12 +8177,18 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             Vec::new()
         }
     };
-    let mut x = pad;
+    let foot = (pad, bw - pad);
     if d.aside == Some(true) {
         // The game is played: what gives the page the keys and the pad.
         let key = [Glyph::Key(self::opener(&d.config))];
         let word = checklist::word(lang, "@second_take");
-        let end = prompt(&mut c, &key, word, x, foot_y, k, pal().muted);
+        let hints = vec![Hint {
+            glyphs: &key,
+            word,
+            lit: Vec::new(),
+            keep: 1,
+        }];
+        let end = paint_hints(&mut c, hints, foot, foot_y, k, 34.0);
         paint_credit(&mut c, (end, bw - pad), foot_y, k);
         paint_grip(&mut c, d, bw, bh, k);
         let (iw, ih) = (bw as u32, bh as u32);
@@ -8118,18 +8215,19 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         };
         let word = d.on_map.then(map::tick_word).flatten();
         let tick = if word.is_some() { &confirm[..1] } else { &[] };
-        for (glyphs, word, lit) in [
-            (&sides[..], "@turn_photo", lit),
-            (tick, word.unwrap_or_default(), on(Press::Confirm, tick)),
-            (&back[..1], "@shrink", on(Press::Back, &back[..1])),
-        ] {
-            if !glyphs.is_empty() {
-                let word = checklist::word(lang, word);
-                x = pressed_prompt(&mut c, glyphs, word, x, foot_y, k, pal().muted, &lit)
-                    + 30.0 * k;
-            }
-        }
-        paint_credit(&mut c, (x - 30.0 * k, bw - pad), foot_y, k);
+        let hints = [
+            (&sides[..], "@turn_photo", lit, 1),
+            (tick, word.unwrap_or_default(), on(Press::Confirm, tick), 2),
+            (&back[..1], "@shrink", on(Press::Back, &back[..1]), 3),
+        ];
+        let hints = hints.map(|(glyphs, word, lit, keep)| Hint {
+            glyphs,
+            word: checklist::word(lang, word),
+            lit,
+            keep,
+        });
+        let end = paint_hints(&mut c, hints.into(), foot, foot_y, k, 30.0);
+        paint_credit(&mut c, (end, bw - pad), foot_y, k);
         let (iw, ih) = (bw as u32, bh as u32);
         return Some(Image {
             width: iw,
@@ -8164,22 +8262,23 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         let arrow = if can { &arrow[..] } else { &[] };
         let word = map::tick_word();
         let tick = if word.is_some() { &confirm[..1] } else { &[] };
-        for (glyphs, word, lit) in [
-            (jump, "@jump", choose_pressed(d.pressed, jump)),
-            (&[stick][..], "@move", Vec::new()),
-            (&page[..], "@zoom", Vec::new()),
-            (tick, word.unwrap_or_default(), on(Press::Confirm, tick)),
-            (arrow, "@navigate", Vec::new()),
-            (me, "@me", Vec::new()),
-            (&back[..1], "@leave", on(Press::Back, &back[..1])),
-        ] {
-            if !glyphs.is_empty() {
-                let word = checklist::word(lang, word);
-                x = pressed_prompt(&mut c, glyphs, word, x, foot_y, k, pal().muted, &lit)
-                    + 30.0 * k;
-            }
-        }
-        paint_credit(&mut c, (x - 30.0 * k, bw - pad), foot_y, k);
+        let hints = [
+            (jump, "@jump", choose_pressed(d.pressed, jump), 2),
+            (&[stick][..], "@move", Vec::new(), 1),
+            (&page[..], "@zoom", Vec::new(), 3),
+            (tick, word.unwrap_or_default(), on(Press::Confirm, tick), 5),
+            (arrow, "@navigate", Vec::new(), 4),
+            (me, "@me", Vec::new(), 1),
+            (&back[..1], "@leave", on(Press::Back, &back[..1]), 6),
+        ];
+        let hints = hints.map(|(glyphs, word, lit, keep)| Hint {
+            glyphs,
+            word: checklist::word(lang, word),
+            lit,
+            keep,
+        });
+        let end = paint_hints(&mut c, hints.into(), foot, foot_y, k, 30.0);
+        paint_credit(&mut c, (end, bw - pad), foot_y, k);
         let (iw, ih) = (bw as u32, bh as u32);
         return Some(Image {
             width: iw,
@@ -8189,17 +8288,17 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             alpha: None,
         });
     }
-    x = pressed_prompt(
-        &mut c,
-        &choose,
-        words.choose,
-        x,
-        foot_y,
-        k,
-        pal().muted,
-        &choose_pressed(d.pressed, &choose),
-    ) + 34.0 * k;
     if d.keyboard.is_some() {
+        let mut x = pressed_prompt(
+            &mut c,
+            &choose,
+            words.choose,
+            pad,
+            foot_y,
+            k,
+            pal().muted,
+            &choose_pressed(d.pressed, &choose),
+        ) + 34.0 * k;
         // The on-screen keyboard's own (the rest are on its keys).
         let typed = if matches!(d.pressed, Some(Press::Key(..))) {
             (0..confirm.len()).collect()
@@ -8227,39 +8326,32 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             alpha: None,
         });
     }
+    let hint = |glyphs, word, lit, keep| Hint {
+        glyphs,
+        word,
+        lit,
+        keep,
+    };
+    let lit = choose_pressed(d.pressed, &choose);
+    let mut hints = vec![hint(&choose[..], words.choose, lit, 2)];
     if l.max_scroll() > 0.0 {
-        x = pressed_prompt(
-            &mut c,
-            &page,
-            if d.device == Device::Keys {
-                words.page_jump
-            } else {
-                words.section_jump
-            },
-            x,
-            foot_y,
-            k,
-            pal().muted,
-            &match d.pressed {
-                // The one pressed (of the two).
-                Some(Press::PageUp) => vec![0],
-                Some(Press::PageDown) => vec![page.len().saturating_sub(1)],
-                _ => Vec::new(),
-            },
-        ) + 34.0 * k;
+        let word = if d.device == Device::Keys {
+            words.page_jump
+        } else {
+            words.section_jump
+        };
+        let lit = match d.pressed {
+            // The one pressed (of the two).
+            Some(Press::PageUp) => vec![0],
+            Some(Press::PageDown) => vec![page.len().saturating_sub(1)],
+            _ => Vec::new(),
+        };
+        hints.push(hint(&page, word, lit, 1));
     }
     let chosen = d.items.get(d.selected).filter(|_| !d.on_gear);
     if let Some(action) = chosen.and_then(Item::action) {
-        x = pressed_prompt(
-            &mut c,
-            &confirm,
-            action_word(d.config.lang, action),
-            x,
-            foot_y,
-            k,
-            pal().muted,
-            &on(Press::Confirm, &confirm),
-        ) + 34.0 * k;
+        let word = action_word(d.config.lang, action);
+        hints.push(hint(&confirm, word, on(Press::Confirm, &confirm), 5));
     }
     // The keyboard's: Ctrl+F into the search box (unless in it already).
     let search = if d.device == Device::Keys && !d.focus {
@@ -8267,29 +8359,21 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     } else {
         search
     };
-    if !search.is_empty() && (!d.photo || d.device == Device::Keys) {
-        x = pressed_prompt(
-            &mut c,
-            &search,
-            words.find,
-            x,
-            foot_y,
-            k,
-            pal().muted,
-            &on(Press::Search, &search),
-        ) + 34.0 * k;
+    if !d.photo || d.device == Device::Keys {
+        let lit = on(Press::Search, &search);
+        hints.push(hint(&search, words.find, lit, 4));
     }
-    if !menu.is_empty() {
-        let label = words.settings.to_lowercase();
-        x = prompt(&mut c, &menu, &label, x, foot_y, k, pal().muted) + 34.0 * k;
-    }
-    // While something is typed, going back clears it (F4 still closes).
+    let settings = words.settings.to_lowercase();
+    hints.push(hint(&menu, &settings, Vec::new(), 3));
+    // While something is typed, going back clears it (F4 still closes); in
+    // the empty search box it leaves that.
     // (Under an unfolded heading of the checklist, it folds that first.)
     let folds = !(d.deep && d.photo && map::large_open())
+        && d.search.is_empty()
         && heading_back(&d.items, d.selected, d.filter).is_some();
     let (back, back_word) = if folds {
         (&back[..1], words.collapse)
-    } else if d.deep {
+    } else if d.deep || d.search.is_empty() && d.focus {
         (&back[..1], checklist::word(lang, "@leave"))
     } else if d.search.is_empty() && d.aside.is_some() {
         (&back[..1], checklist::word(lang, "@second_play"))
@@ -8298,13 +8382,12 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     } else {
         (&back[..1], words.clear)
     };
-    let back_on = on(Press::Back, back);
-    let mut end = pressed_prompt(&mut c, back, back_word, x, foot_y, k, pal().muted, &back_on);
+    hints.push(hint(back, back_word, on(Press::Back, back), 6));
+    let key = [Glyph::Key(self::opener(&d.config))];
     if d.aside.is_some() {
-        let key = [Glyph::Key(self::opener(&d.config))];
-        let x = end + 34.0 * k;
-        end = prompt(&mut c, &key, words.close, x, foot_y, k, pal().muted);
+        hints.push(hint(&key, words.close, Vec::new(), 6));
     }
+    let end = paint_hints(&mut c, hints, foot, foot_y, k, 34.0);
     paint_credit(&mut c, (end, bw - pad), foot_y, k);
     paint_grip(&mut c, d, bw, bh, k);
     let (iw, ih) = (bw as u32, bh as u32);
@@ -8429,6 +8512,8 @@ const ACCENTS: [&str; 4] = ["ąćęłńóśźżé", "áàâäãåæçèê", "ë�
 /// the bottom's span several).
 const OSK_ROWS: usize = 5;
 const OSK_COLS: usize = 12;
+/// How wide and high it is, with its edge, in the page's units.
+const OSK_SIZE: (f32, f32) = (979.0, 317.0);
 
 /// The on-screen keyboard (as a console's): its chosen cell, its layout and
 /// whether it types capitals.
@@ -8572,6 +8657,11 @@ fn paint_keyboard(
     };
     let words = words(d.config.lang);
     let prompts = glyphs(d.device, &d.config);
+    // (Smaller on a page it would not fit.)
+    let k = k
+        * (list_w / (OSK_SIZE.0 * k))
+            .min(list_h / (OSK_SIZE.1 * k))
+            .min(1.0);
     let (key_w, side_w, key_h, gap) = (58.0 * k, 136.0 * k, 50.0 * k, 8.0 * k);
     let inner = 2.0 * side_w + 10.0 * key_w + 11.0 * gap;
     let (pad_x, pad_y) = (18.0 * k, 16.0 * k);
@@ -8954,7 +9044,7 @@ pub fn snowing() -> Option<std::time::Duration> {
 /// The page, with its map if it has one: the page itself is painted once
 /// for all the moves of the map.
 fn paint_page(d: &Arc<BoardData>, scene: Option<&map::Scene>, w: u32, h: u32) -> Option<Image> {
-    let k = page_scale(h, d.config.list_scale);
+    let k = page_scale(w, h, d.config.list_scale);
     let rect = d.map_rect((w as f32 / k, h as f32 / k));
     let rect = rect.filter(|_| d.arrange.is_none());
     let (Some(rect), Some(scene)) = (rect, scene) else {
@@ -9235,7 +9325,7 @@ pub fn sets_on_game_map() -> bool {
 /// Where it is, if it can be set on the game's map; with none chosen on the
 /// map's own tab the middle of the map, where one may be chosen next.
 fn aimed_on_page() -> Option<(f32, f32)> {
-    if !game_held() || !config().mark {
+    if !game_stopped() || !config().mark {
         return None;
     }
     let filter = board().filter;
@@ -9265,11 +9355,16 @@ pub fn timers_tick() {
     guide::tick();
 }
 
-/// Whether the game is to be paused now, what it showed blurred, and the
-/// keys and the pad are the page's: it is open, and not only shown on another
-/// screen.
+/// Whether the keys and the pad are the page's now: it is open, and not only
+/// shown on another screen.
 pub fn game_held() -> bool {
     board_open_now() && !only_shows()
+}
+
+/// Whether the game is to stand now, what it showed blurred: the page is open
+/// over it. One on another screen never stops it, used or only shown.
+pub fn game_stopped() -> bool {
+    board_open_now() && !ASIDE.load(Ordering::Acquire)
 }
 
 /// The page's key, as a virtual key; None when it is off.
@@ -9293,10 +9388,16 @@ pub fn reveal_key_now() -> Option<u8> {
 }
 
 /// The page's key (or the pad's own button) went down: shows the page, or
-/// hides it; one that only shows on another screen is given the keys.
+/// hides it. On another screen it only shows at first, the game played on;
+/// pressed again it is given the keys, and once more it is hidden.
 pub fn page_key_pressed() {
     {
         let mut b = board();
+        // (Over the game's map it is the filter's, beside a list that only
+        // shows too.)
+        if (!b.open || only_shows()) && map_page::filter_key() {
+            return;
+        }
         if b.open && only_shows() {
             take_over(&mut b);
             drop(b);
@@ -9307,10 +9408,7 @@ pub fn page_key_pressed() {
             b.close();
             return;
         }
-        if map_page::filter_key() {
-            return;
-        }
-        open_page(&mut b);
+        open_page(&mut b, true);
     }
     ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     show_board();
@@ -9321,10 +9419,14 @@ pub(crate) fn page_in_place() {
     {
         let mut b = board();
         if b.open {
-            return;
+            if !only_shows() {
+                return;
+            }
+            // (It is there already, and is given the keys.)
+            b.close();
         }
         b.filter = Filter::Map;
-        open_page(&mut b);
+        open_page(&mut b, false);
     }
     ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     show_board();
@@ -9340,7 +9442,7 @@ pub fn greet() -> bool {
         if b.open || !config().tutorial && !news {
             return false;
         }
-        open_page(&mut b);
+        open_page(&mut b, false);
         // (Over the game, where the player looks.)
         ASIDE.store(false, Ordering::Release);
         if news {
@@ -9353,10 +9455,14 @@ pub fn greet() -> bool {
     true
 }
 
-fn open_page(b: &mut Board) {
+/// Opens the page; on another screen it `shows` only, or has the keys.
+fn open_page(b: &mut Board, shows: bool) {
     {
         b.open = true;
         put_aside();
+        // (Known before it is open: the game would have its input held for a
+        // moment, and what is held then stays so till it is let go.)
+        ONLY_SHOWS.store(shows && ASIDE.load(Ordering::Acquire), Ordering::Release);
         OPEN.store(true, Ordering::Release);
         b.settings = None;
         if b.arrange.take().is_some() {
@@ -9706,7 +9812,9 @@ pub fn board_input(held: u32) {
             b.cursor = b.search.chars().count();
         }
         // Out of the checklist's right column first.
-        if acts & NAV_BACK != 0 && !b.back_one() && !b.surface() {
+        // (With something typed nothing is folded: that is cleared.)
+        let folded = acts & NAV_BACK != 0 && b.search.is_empty() && b.back_one();
+        if acts & NAV_BACK != 0 && !folded && !b.surface() {
             b.all = false;
             if b.search.is_empty() {
                 // A clicked search box lets go first.
@@ -9938,7 +10046,8 @@ fn map_let_go() {
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     if let Some((w, h)) = sized {
-        set_page_size(w, h);
+        // (Not wider than it shows, or it would jump once it is higher.)
+        set_page_size(w.min(widest_of(h)), h);
         {
             let mut b = board();
             b.refresh();
@@ -11242,7 +11351,7 @@ fn sample_of(e: Element, c: &Config, (w, h): (u32, u32)) -> Option<(paint::Canva
         Element::Guide => guide::sample(c, h),
         Element::Filter => map_page::filter_sample(c, k),
         Element::List => {
-            let kl = page_scale(h, c.list_scale);
+            let kl = page_scale(w, h, c.list_scale);
             let (bw, bh) = page_size((w as f32 / kl, h as f32 / kl));
             let (pw, ph) = ((bw * kl).round() as u32, (bh * kl).round() as u32);
             Some((welcome::list_sketch(c, (pw, ph), kl)?, 18.0 * kl))
@@ -12284,6 +12393,10 @@ fn settings_choose(b: &mut Board) {
             None
         }
     };
+    if s.capture.is_some() && only_shows() {
+        // (Clicked while the game is played: what is pressed next is ours.)
+        take_over(b);
+    }
     CAPTURING.store(s.capture.is_some(), Ordering::Relaxed);
     b.settings = Some(s);
 }
@@ -12438,8 +12551,11 @@ fn settings_step(row: Row, forward: bool) {
                 n => n.to_string(),
             };
             change_config(|c| c.second = next, "second_monitor", &value);
-            // (It goes there, or back, at once.)
+            // (It goes there, or back, at once; clicked where it only shows,
+            // the game is still played.)
+            let shows = only_shows();
             put_aside();
+            ONLY_SHOWS.store(shows, Ordering::Release);
         }
         Row::Maps => {
             let next = c.maps.step(forward);
@@ -12642,10 +12758,17 @@ fn page_size_of(c: &Config, (wk, hk): (f32, f32)) -> (f32, f32) {
     let dragged = *RESIZING.lock().unwrap_or_else(PoisonError::into_inner);
     let (w, h) = dragged.unwrap_or((c.list_w, c.list_h));
     let part = |p: u16| f32::from(p) / 100.0;
-    let bh = (1010.0 * part(h)).min(hk - 70.0).max(400.0);
+    let bh = (1010.0 * part(h)).min(hk - 70.0).max(LEAST.1);
     let widest = (wk - 40.0).min(1240f32.max(bh * 2.1));
-    let bw = (1240.0 * part(w)).min(widest).max(600.0);
+    let bw = (1240.0 * part(w)).min(widest).max(LEAST.0);
     (bw, bh)
+}
+
+/// How wide a page `h` percent high shows at most, in percent of its own:
+/// as `page_size_of` has it, but for the screen.
+fn widest_of(h: u16) -> u16 {
+    let bh = (1010.0 * f32::from(h) / 100.0).max(400.0);
+    (1240f32.max(bh * 2.1) / 12.4).ceil() as u16
 }
 
 /// Whether a sample notice is showing, and how many were asked for.
@@ -13042,6 +13165,18 @@ fn settings_footer(
         ..
     } = glyphs(d.device, &d.config);
     let end = match s.capture {
+        _ if d.aside == Some(true) => {
+            // The game is played: what gives the page the keys and the pad.
+            let key = [Glyph::Key(self::opener(&d.config))];
+            let word = checklist::word(d.config.lang, "@second_take");
+            let hint = Hint {
+                glyphs: &key,
+                word,
+                lit: Vec::new(),
+                keep: 1,
+            };
+            paint_hints(&mut c, vec![hint], (pad, bw - pad), foot_y, k, 34.0)
+        }
         Some(_) => {
             // Escape stops a wait (and on the pad: one button alone).
             let esc = if d.device == Device::Keys || matches!(s.capture, Some(Capture::Pad { .. }))
@@ -13060,26 +13195,6 @@ fn settings_footer(
                     Vec::new()
                 }
             };
-            let mut x = pressed_prompt(
-                &mut c,
-                &choose,
-                words.choose,
-                pad,
-                foot_y,
-                k,
-                pal().muted,
-                &choose_pressed(d.pressed, &choose),
-            ) + 34.0 * k;
-            x = pressed_prompt(
-                &mut c,
-                &confirm,
-                words.change,
-                x,
-                foot_y,
-                k,
-                pal().muted,
-                &all(Press::Confirm, &confirm),
-            ) + 34.0 * k;
             let row = d
                 .settings
                 .map_or(Row::Key, |s| rows_of(&s)[s.row.min(rows_of(&s).len() - 1)]);
@@ -13088,31 +13203,25 @@ fn settings_footer(
                 Row::Theme if d.config.custom => Some(words.edit),
                 _ => None,
             };
-            if let Some(word) = y_does
-                && !search.is_empty()
-            {
-                let label = word.to_lowercase();
-                x = pressed_prompt(
-                    &mut c,
-                    &search,
-                    &label,
-                    x,
-                    foot_y,
-                    k,
-                    pal().muted,
-                    &all(Press::Search, &search),
-                ) + 34.0 * k;
+            let y_does = y_does.filter(|_| !search.is_empty());
+            let y_does = y_does.map(str::to_lowercase);
+            let hint = |glyphs, word, lit, keep| Hint {
+                glyphs,
+                word,
+                lit,
+                keep,
+            };
+            let chosen = choose_pressed(d.pressed, &choose);
+            let mut hints = vec![
+                hint(&choose[..], words.choose, chosen, 1),
+                hint(&confirm, words.change, all(Press::Confirm, &confirm), 3),
+            ];
+            if let Some(word) = &y_does {
+                hints.push(hint(&search, word, all(Press::Search, &search), 2));
             }
-            pressed_prompt(
-                &mut c,
-                &back[..1],
-                words.back,
-                x,
-                foot_y,
-                k,
-                pal().muted,
-                &all(Press::Back, &back[..1]),
-            )
+            let lit = all(Press::Back, &back[..1]);
+            hints.push(hint(&back[..1], words.back, lit, 4));
+            paint_hints(&mut c, hints, (pad, bw - pad), foot_y, k, 34.0)
         }
     };
     paint_credit(&mut c, (end, bw - pad), foot_y, k);
@@ -15797,6 +15906,23 @@ mod tests {
         assert_eq!(c.pad_open, PadOpen::Guide);
     }
 
+    /// A setting written twice by hand, or by its older name: the last is
+    /// read, so none of the old ones is left once it is changed.
+    #[test]
+    fn a_setting_written_twice_is_one_once_changed() {
+        let old = "; mine\nvolume = 80\nlanguage = pl\nVolume = 30\nlang = de\n";
+        assert_eq!(parse_config(old).0.volume, 30);
+        let new = with_settings(old, &[("volume", "80"), ("language", "fr")]).unwrap();
+        assert_eq!(new, "; mine\nvolume = 80\nlanguage = fr\n");
+        assert_eq!(with_settings(&new, &[("volume", "80")]), None);
+        // One not understood changes nothing.
+        let (c, bad) = parse_config("places_drawn_by = gmae\n");
+        assert_eq!(
+            (c.by_the_game, bad.len()),
+            (Config::default().by_the_game, 1)
+        );
+    }
+
     #[test]
     fn a_setting_is_written_in_its_line() {
         let text = "; key = F2 is a comment\r\nkey = F7\r\nsound = on\r\n";
@@ -16283,6 +16409,11 @@ mod tests {
         counts_read(Some(counts.clone()));
         assert_eq!(here().1, "jewelry 80000");
         // Another save: what the one before had is not shown as its.
+        // (Till it is read that one's is, not nothing.)
+        counts_of_before();
+        assert_eq!(here().1, "jewelry 80000");
+        counts_read(None);
+        assert_eq!(here().1, "jewelry 80000");
         counts_gone();
         assert_eq!(here().1, "jewelry 0");
         counts_read(Some(counts));
@@ -18695,6 +18826,51 @@ mod tests {
         assert_eq!(size, (70, 70));
     }
 
+    /// The foot's prompts on the narrowest page and wider ones: never past
+    /// the edge, those that take one out of the page always there.
+    #[test]
+    fn the_foot_fits_the_narrowest_page() {
+        let mut c = paint::Canvas::new(1300, 60).unwrap();
+        let config = Config::default();
+        for lang in Lang::ALL {
+            for device in [Device::Keys, Device::Xbox, Device::PlayStation] {
+                let w = words(lang);
+                let g = glyphs(device, &config);
+                let second = checklist::word(lang, "@second_play");
+                for wide in [600.0, 880.0, 1240.0] {
+                    let hint = |glyphs, word, keep| Hint {
+                        glyphs,
+                        word,
+                        lit: Vec::new(),
+                        keep,
+                    };
+                    let hints = vec![
+                        hint(&g.choose, w.choose, 2),
+                        hint(&g.page, w.page_jump, 1),
+                        hint(&g.confirm, w.expand, 5),
+                        hint(&g.search, w.find, 4),
+                        hint(&g.back[..1], second, 6),
+                        hint(&g.confirm[..1], w.close, 6),
+                    ];
+                    let end = paint_hints(&mut c, hints, (PAD, wide - PAD), 30.0, 1.0, 34.0);
+                    assert!(end <= wide - PAD + 1.0, "{lang:?} {device:?} {wide}: {end}");
+                    let least = prompt_width(&mut c, &g.back[..1], second, 0.8);
+                    assert!(end > PAD + least, "{lang:?} {device:?} {wide}: {end}");
+                }
+            }
+        }
+        // It shows on a monitor on its side, however large the game's texts.
+        for (w, h) in [(1080, 1920), (1440, 2560), (720, 1280), (1920, 1080)] {
+            for own in [50, 100, 150] {
+                let k = page_scale(w, h, own) * 1.0001;
+                let (bw, bh) = page_size_of(&config, (w as f32 / k, h as f32 / k));
+                assert!(bw * k <= w as f32 + 1.0 && bh * k <= h as f32 + 1.0);
+            }
+        }
+        // What a drag leaves is what shows.
+        assert_eq!((widest_of(100), widest_of(60)), (172, 103));
+    }
+
     /// The filters' tabs on the narrowest page, in every language, with the
     /// keys' and each pad's buttons beside them: all on the page, one after
     /// the other, clear of the gear and its button.
@@ -18843,12 +19019,13 @@ mod tests {
         board().close();
         page_key_pressed();
         assert!(board_open_now() && game_held() && !board_aside());
+        assert!(game_stopped());
         ASIDE.store(true, Ordering::Release);
-        assert!(board_aside() && game_held());
+        assert!(board_aside() && game_held() && !game_stopped());
         assert!(hand_back(&mut board()));
-        assert!(board_open_now() && board_aside() && !game_held());
+        assert!(board_open_now() && board_aside() && !game_held() && !game_stopped());
         page_key_pressed();
-        assert!(board_open_now() && game_held());
+        assert!(board_open_now() && game_held() && !game_stopped());
         page_key_pressed();
         assert!(!board_open_now() && !game_held() && !board_aside());
         // Its screen gone, it is over the game again; or shut, while playing.
@@ -18862,6 +19039,39 @@ mod tests {
             assert_eq!((board_open_now(), board_aside()), (!played, false));
             board().close();
         }
+    }
+
+    /// Opened there it only shows, the game going on; pressed again it is
+    /// used, and once more it is shut. The game never stands for it.
+    #[test]
+    fn a_page_opens_on_another_screen_with_the_game_played_on() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        *board() = board_of(Vec::new(), Hidden::Folded, 0, (1920.0, 1080.0));
+        board().close();
+        change_config(|c| c.second = 99, "second_monitor", "99");
+        page_key_pressed();
+        assert!(board_aside() && !game_held() && !game_stopped());
+        page_key_pressed();
+        assert!(board_aside() && game_held() && !game_stopped());
+        page_key_pressed();
+        assert!(!board_open_now() && !game_held() && !game_stopped());
+        // A key to be caught, clicked for while it only shows, is the page's.
+        page_key_pressed();
+        board().settings = Some(Settings::default());
+        settings_choose(&mut board());
+        assert!(capturing_key() && game_held() && !game_stopped());
+        end_capture(&mut board());
+        board().close();
+        // From the map's filter it is there to be used at once, open or not.
+        for open in [false, true] {
+            if open {
+                page_key_pressed();
+            }
+            page_in_place();
+            assert!(board_aside() && game_held() && !game_stopped(), "{open}");
+            board().close();
+        }
+        change_config(|c| c.second = 0, "second_monitor", "off");
     }
 
     /// The gear's rows that change what the list shows make it anew.

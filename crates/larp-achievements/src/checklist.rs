@@ -1149,6 +1149,9 @@ struct State {
     reading: Reading,
     at: Option<Instant>,
     counts: Option<Counts>,
+    /// They are of the save before the one that is being loaded: shown till
+    /// that one is read, and nothing is told by them.
+    before: bool,
     /// The places seen to be robbed in this save, and when.
     robbed: BTreeMap<u32, Instant>,
     /// The user's own, as in `checklist.txt`; None until it is read.
@@ -1175,6 +1178,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     reading: Reading::Never,
     at: None,
     counts: None,
+    before: false,
     robbed: BTreeMap::new(),
     ticks: None,
     ticks_frozen: false,
@@ -1831,7 +1835,8 @@ fn file_text(state: &State) -> String {
 /// Ticks of before this was known are taken as this save's. Whether the file
 /// is to be written again.
 fn sort_out(state: &mut State) -> bool {
-    let Some(far) = state.counts.as_ref().map(how_far) else {
+    let of_now = state.counts.as_ref().filter(|_| !state.before);
+    let Some(far) = of_now.map(how_far) else {
         return false;
     };
     ticks(state);
@@ -1887,7 +1892,7 @@ pub(crate) fn read(config: &Config, again: bool) {
     {
         let mut s = state();
         // (Once there are counts, the next come by themselves: `follow`.)
-        let fresh = s.counts.is_some() || s.at.is_some_and(|at| at.elapsed() < FRESH);
+        let fresh = s.counts.is_some() && !s.before || s.at.is_some_and(|at| at.elapsed() < FRESH);
         if s.reading == Reading::Busy || !again && fresh {
             return;
         }
@@ -1900,11 +1905,29 @@ pub(crate) fn read(config: &Config, again: bool) {
 
 /// The title reported how far its achievements are, as it does when a save
 /// is loaded: what it has of that save is there to be read, only then.
-pub(crate) fn follow(config: &Config) {
+pub(crate) fn follow(config: &Config, update: &super::Update) {
+    let again = told_again(&mut TOLD.lock().unwrap_or_else(|e| e.into_inner()), update);
     if config.checklist == Source::Auto {
-        let first = state().counts.is_none();
-        host().follow_counts(wanted(), first);
+        let first = {
+            let s = state();
+            s.counts.is_none() || s.before
+        };
+        host().follow_counts(wanted(), first, again);
     }
+}
+
+/// How far each achievement is, as the title told of the save loaded.
+static TOLD: Mutex<super::Update> = Mutex::new(BTreeMap::new());
+
+/// Whether the title tells what it `told` already, or less: as a save is
+/// loaded it tells of all there is, one a second, which can take over a
+/// minute, and of each once. What is done in the game is more than it told.
+fn told_again(told: &mut super::Update, update: &super::Update) -> bool {
+    let mut again = !update.is_empty();
+    for (&id, &percent) in update {
+        again &= told.insert(id, percent).is_some_and(|was| percent <= was);
+    }
+    again
 }
 
 /// How many times what is done changed: counts read, ticks made.
@@ -1921,9 +1944,21 @@ fn changed() {
 
 /// Another save is loaded: what was read of the one before is not its.
 pub fn counts_gone() {
+    gone(false);
+}
+
+/// The same, but it is read soon (mostly it is the same save again): what was
+/// read of the one before is shown till then, not a list with nothing done.
+pub fn counts_of_before() {
+    gone(true);
+}
+
+fn gone(shown: bool) {
+    TOLD.lock().unwrap_or_else(|e| e.into_inner()).clear();
     {
         let mut s = state();
-        s.counts = None;
+        s.counts = s.counts.take().filter(|_| shown);
+        s.before = s.counts.is_some();
         s.robbed.clear();
         s.reading = Reading::Never;
     }
@@ -1951,7 +1986,8 @@ pub fn counts_read_as(found: Option<Counts>, whole: bool) {
         let mut counted = Vec::new();
         let mut rose = Vec::new();
         let s_ = &mut *s;
-        if let (Some(was), Some(now)) = (&s_.counts, &found) {
+        let had = s_.counts.as_ref().filter(|_| !s_.before);
+        if let (Some(was), Some(now)) = (had, &found) {
             let robbed = &mut s_.robbed;
             let many = |c: &Counts, place: u32| c.counters.get(&(ROBBED, place)).copied();
             rose = (places_robbed())
@@ -1960,7 +1996,8 @@ pub fn counts_read_as(found: Option<Counts>, whole: bool) {
             robbed.extend(rose.iter().map(|&p| (p, at)));
             counted.extend((COMPLETABLE.iter()).filter_map(|l| counted_one(l, was, now, robbed)));
         }
-        let was = s.counts.as_ref().and_then(bottles_in);
+        let was = s.counts.as_ref().filter(|_| !s.before);
+        let was = was.and_then(bottles_in);
         let now = found.as_ref().and_then(bottles_in);
         s.at = Some(at);
         s.reading = match (&found, &s.counts) {
@@ -1969,7 +2006,7 @@ pub fn counts_read_as(found: Option<Counts>, whole: bool) {
             (None, None) => Reading::Failed,
         };
         if found.is_some() {
-            s.counts = found;
+            (s.counts, s.before) = (found, false);
         }
         if sort_out(&mut s) && !s.ticks_frozen {
             write_ticks(text_now(&s));
@@ -2859,7 +2896,7 @@ fn change_as(how: impl FnOnce(&mut BTreeMap<String, u32>), by_game: bool) {
         let mut s = state();
         how(ticks(&mut s));
         let s_ = &mut *s;
-        let far = s_.counts.as_ref().map(how_far);
+        let far = s_.counts.as_ref().filter(|_| !s_.before).map(how_far);
         let ticks = s_.ticks.get_or_insert_default();
         // (A tick taken back and made again is of the save loaded then.)
         s_.bases
@@ -2910,7 +2947,7 @@ pub(crate) fn stepped(goal: &Goal, more: bool) -> bool {
 #[cfg(test)]
 pub(crate) fn set_for_tests(counts: Option<Counts>, own: &[(&str, u32)], reading: Reading) {
     let mut s = state();
-    s.counts = counts;
+    (s.counts, s.before) = (counts, false);
     s.reading = reading;
     s.ticks = Some(own.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect());
     drop(s);
@@ -2982,6 +3019,7 @@ mod tests {
             reading: Reading::Done,
             at: None,
             counts,
+            before: false,
             robbed: BTreeMap::new(),
             ticks: Some(ticks),
             ticks_frozen: false,
@@ -3129,6 +3167,21 @@ mod tests {
         // Not read: nothing.
         assert_eq!(goal("standout", shares(&[]), None, Source::Auto).have, 0);
         assert_eq!(goal("murals", shares(&[]), None, Source::Auto).have, 0);
+    }
+
+    /// A load's reports go on for over a minute and are each told once; the
+    /// next load tells them again.
+    #[test]
+    fn another_load_is_told_by_what_is_told_again() {
+        let one = |id: u32, percent: u8| super::super::Update::from([(id, percent)]);
+        let mut told = super::super::Update::new();
+        assert!((1..=55).all(|id| !told_again(&mut told, &one(id, 100 - id as u8))));
+        // More of one as it is played, and a report with nothing in it.
+        assert!(!told_again(&mut told, &one(7, 94)));
+        assert!(!told_again(&mut told, &super::super::Update::new()));
+        // The same save again, and an older one.
+        assert!((1..=4).all(|id| told_again(&mut told, &one(id, 100 - id as u8))));
+        assert!(told_again(&mut told, &one(7, 20)));
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! The game stands still while the page shows: it is held where it asks for
+//! The game stands still while the page shows over it (not while that is on
+//! another screen): it is held where it asks for
 //! its pad (`wait_here`), in the middle of a frame, and goes on from there
 //! as soon as the page is shut, with no menu of its own to leave. Every few
 //! seconds it is let go for a frame: it ends itself when it stands for 30 s.
@@ -400,7 +401,8 @@ pub fn tick() -> bool {
         crate::mark::want(Some(to));
     }
     let now = Instant::now();
-    let open = larp_achievements::game_held();
+    // (No window of the game's: it is quitting, and is not to be held.)
+    let open = larp_achievements::game_stopped() && crate::overlay::game_is_there();
     TICKED.store(ms_now(), Ordering::Relaxed);
     let mut s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     let words = crate::here::words(CLOCKS);
@@ -430,7 +432,7 @@ pub fn tick() -> bool {
         let runs = s.clocks.run(now);
         if was == Is::Paused && !runs {
             crate::mark::begin(s.by_map);
-        } else if was == Is::Idle && !larp_achievements::game_held() {
+        } else if was == Is::Idle && !larp_achievements::game_stopped() {
             // (Not over the player's game: the arrow shows the way then.)
             crate::mark::drop_wanted();
         }
@@ -680,7 +682,7 @@ pub fn to_go() -> bool {
         is => matches!(is, Is::Paused | Is::Going(_)),
     };
     let is = is || s.dark.is_some_and(|at| at.elapsed() <= DARK);
-    is && !larp_achievements::game_held()
+    is && !larp_achievements::game_stopped()
 }
 
 /// The button that is to be down as the game reads its pad; 0: none.

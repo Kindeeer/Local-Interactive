@@ -184,6 +184,8 @@ static WAITS: AtomicBool = AtomicBool::new(false);
 static CAN: AtomicU8 = AtomicU8::new(0);
 /// The place whose icon is the destination, plus one; 0: none is.
 static CHOSEN: AtomicUsize = AtomicUsize::new(0);
+/// The numbers the game gave our icons, and their places.
+static NUMBERS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
 /// Whether the game can be asked for icons.
 pub fn can() -> bool {
@@ -226,6 +228,12 @@ fn give_up(why: &'static str) {
 /// The place whose icon is the destination.
 pub fn chosen() -> Option<usize> {
     CHOSEN.load(Ordering::Acquire).checked_sub(1)
+}
+
+/// The place whose icon has this number of the game's.
+pub fn place_of(number: u32) -> Option<usize> {
+    let all = NUMBERS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.iter().find(|n| n.0 == number).map(|n| n.1)
 }
 
 /// What was asked for last, on the thread that asks.
@@ -650,8 +658,15 @@ pub fn on_the_games_thread() {
         ask!(game, One, UNLOCK, game.image + LOCKED);
         more
     };
+    // (The map may be open again before the game let go of it.)
+    made.keep_the_destination();
+    // (On the game's thread nothing is waited for: else the next time.)
+    let told = NUMBERS.try_lock().map(|mut all| {
+        all.clear();
+        all.extend(made.icons.iter().map(|(&place, i)| (i.number, place)));
+    });
     made.took(began.elapsed());
-    if more {
+    if more || told.is_err() {
         WAITS.store(true, Ordering::Release);
     }
     if made.fails >= FAILS {
@@ -717,17 +732,23 @@ impl Made {
                 .filter(|_| !shut)
                 .is_some_and(|c| c.0 == *place && (wanted.contains_key(place) || now - c.1 < STAYS))
         };
+        // The one under the cross waits till that is off it (it may only be
+        // one of several now, as the map is zoomed): the game would go on
+        // telling of it. Not while the kinds are chosen: it may be hidden.
+        let under = (!shut && !larp_achievements::over_filter_open())
+            .then(crate::game_map::pointed_at)
+            .flatten();
         let mut go: Vec<usize> = (self.icons.iter())
-            .filter(|&(place, i)| goes((place, i)) && !stays(place))
+            .filter(|&(place, i)| goes((place, i)) && !stays(place) && under != Some(i.number))
             .map(|i| *i.0)
             .collect();
         let mut more = false;
         if shut {
-            self.left = (self.chosen.take())
+            let at = (self.chosen.take())
                 .and_then(|c| self.icons.get(&c.0))
                 .map(|i| ((i.at[0], i.at[1]), LEFT));
+            self.left = at.or(self.left);
         } else {
-            self.left = None;
             more = go.len() > A_FRAME || (self.chosen).is_some_and(|c| !wanted.contains_key(&c.0));
             go.truncate(A_FRAME);
         }
@@ -814,8 +835,10 @@ impl Made {
     fn look_for_the_chosen(&mut self, now: Instant) {
         let it = crate::straight::destination().and_then(|to| {
             (self.icons.iter())
-                .find(|(_, i)| (i.at[0] - to.0).hypot(i.at[1] - to.1) < IT)
-                .map(|i| *i.0)
+                .map(|(&place, i)| (place, (i.at[0] - to.0).hypot(i.at[1] - to.1)))
+                .filter(|i| i.1 < IT)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|i| i.0)
         });
         self.chosen = it.map(|p| {
             let was = self.chosen.filter(|c| c.0 == p);

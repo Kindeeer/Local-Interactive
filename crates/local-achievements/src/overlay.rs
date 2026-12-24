@@ -262,8 +262,8 @@ impl Host for Mod {
         crate::stats::ask(wanted, self.folder.clone());
         true
     }
-    fn follow_counts(&self, wanted: page::Wanted, first: bool) {
-        crate::stats::follow(wanted, self.folder.clone(), first);
+    fn follow_counts(&self, wanted: page::Wanted, first: bool, again: bool) {
+        crate::stats::follow(wanted, self.folder.clone(), first, again);
     }
     fn screens(&self) -> Vec<page::Screen> {
         let (devices, screens): (Vec<u32>, Vec<page::Screen>) =
@@ -369,6 +369,11 @@ fn ours(hwnd: HWND) -> bool {
 /// screen, for the black beside the picture.)
 fn may_be_the_games(style: u32) -> bool {
     style & wm::WS_EX_NOACTIVATE == 0
+}
+
+/// Whether the game has a window (none any more as it quits).
+pub fn game_is_there() -> bool {
+    game_window().is_some()
 }
 
 /// The game's window: this process's largest visible top-level window (that
@@ -660,7 +665,11 @@ fn other_screen() -> Option<(i32, i32, u32, u32)> {
 /// build shows it behind other windows too. A screenshot tool in front
 /// counts as the game, so that what is on the screen is in the picture.
 fn game_in_front() -> bool {
-    cfg!(feature = "pilot") || in_front() || shot_in_front()
+    #[cfg(feature = "pilot")]
+    if !crate::pilot::FRONT.load(Ordering::Acquire) {
+        return true;
+    }
+    in_front() || shot_in_front()
 }
 
 /// Whether what is ours shows over the game: it is in front, or what is in
@@ -1081,9 +1090,13 @@ fn over_the_game() -> HWND {
     wm::HWND_TOPMOST
 }
 
-/// In a test's build only just over the game, under whatever covers it.
+/// In a test's build the same while the game is in front, else only just over
+/// the game, under whatever covers it.
 #[cfg(feature = "pilot")]
 fn over_the_game() -> HWND {
+    if in_front() {
+        return wm::HWND_TOPMOST;
+    }
     let mut at = game_window().unwrap_or(std::ptr::null_mut());
     // SAFETY: plain queries of windows.
     unsafe {
@@ -1562,7 +1575,7 @@ fn repaint_guide(hwnd: HWND) {
         static LAST: Cell<Option<Guided>> = const { Cell::new(None) };
     }
     let wanted = (|| {
-        if !page::guiding() || page::game_held() || crate::pause::going() {
+        if !page::guiding() || page::game_stopped() || crate::pause::going() {
             return None;
         }
         // (The page's thread finds the game's window at every tick.)
@@ -1708,7 +1721,7 @@ fn repaint_corner(hwnd: HWND) {
         if !front || !(running || crate::pause::draws() == Some(true)) {
             return None;
         }
-        let card = page::corner_now(crate::here::here(), pressed, page::game_held())?;
+        let card = page::corner_now(crate::here::here(), pressed, page::game_stopped())?;
         if card.left == running {
             return None;
         }
@@ -1944,8 +1957,9 @@ fn repaint_board(hwnd: HWND) {
     } else {
         hide_aside();
     }
-    // (Asked again: its screen may be gone, and it shut.)
-    let painter = painter.filter(|_| !aside || page::game_held());
+    // (Over the game there is nothing of one on another screen. Asked again:
+    // that screen may be gone.)
+    let painter = painter.filter(|_| page::game_stopped());
     if painter.is_none() {
         // (The game's pause menu is not shown as it goes.)
         if game_waited_for() && game_shown() && game_area().is_some() {
@@ -1979,17 +1993,15 @@ fn repaint_board(hwnd: HWND) {
     else {
         return gone();
     };
-    // (Of one on another screen only what is behind it is over the game.)
-    let image = if aside { None } else { painter(w, h) };
-    if image.is_none() && !aside {
+    let Some(image) = painter(w, h) else {
         return gone();
-    }
+    };
     // What is behind, before the page is over it for the first time.
-    if !SHOWS.replace(true) && page::game_held() {
+    if !SHOWS.replace(true) && page::game_stopped() {
         BACKDROP.set(Backdrop::of_screen(left, top, w, h));
         PAGE.set(None);
         crate::pause::pictured();
-    } else if !page::game_held() && BACKDROP.take().is_some() {
+    } else if !page::game_stopped() && BACKDROP.take().is_some() {
         PAGE.set(None);
     }
     // The whole game area, the page where the settings put it: a click maps
@@ -2000,15 +2012,6 @@ fn repaint_board(hwnd: HWND) {
         }
         let Some(page) = kept else {
             return hide(hwnd);
-        };
-        let Some(image) = image else {
-            // (Once: it does not change while the page is moved about.)
-            if page.laid.is_some() || !page.sheet.up {
-                page.clear();
-                let_clicks_through(hwnd, false);
-                page.sheet.show(hwnd, left, top);
-            }
-            return;
         };
         let spot = (
             page::board_left(w, image.width),
@@ -2039,8 +2042,9 @@ thread_local! {
 fn repaint_aside(painter: &Painter) {
     let hwnd = ASIDE_WINDOW.load(Ordering::Relaxed) as HWND;
     let Some((left, top, w, h)) = other_screen() else {
-        // (No game's window: soon there is one again, or none to show for.)
-        if game_window().is_some() {
+        // (No game's window, or a minimized one: soon there is one again, or
+        // none to show for.)
+        if game_area().is_some() {
             page::other_screen_gone();
         }
         return hide_aside();
@@ -2105,6 +2109,25 @@ fn in_front_there(hwnd: HWND) {
     }
 }
 
+/// Now and then whether the screen the page is on is still there: unplugged
+/// or turned off, the page would keep the keys and be seen nowhere.
+fn see_the_other_screen() {
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+    thread_local! {
+        static LOOKED: std::cell::Cell<Option<std::time::Instant>> =
+            const { std::cell::Cell::new(None) };
+    }
+    if !page::board_aside() || LOOKED.get().is_some_and(|at| at.elapsed() < EVERY) {
+        return;
+    }
+    LOOKED.set(Some(std::time::Instant::now()));
+    // (A minimized game is on no screen: nothing is told by it.)
+    if game_area().is_some() && other_screen().is_none() {
+        tracing::info!("the page's screen is gone");
+        page::other_screen_gone();
+    }
+}
+
 /// The page on the other screen is kept over all others there.
 static ASIDE_UP: AtomicBool = AtomicBool::new(false);
 
@@ -2146,9 +2169,9 @@ fn keep_in_sight(pressed: bool) {
     }
 }
 
-/// The mouse is free to go to the page on the other screen while that has the
-/// keys, where the game keeps it in its window (`mouse`), and with the keys
-/// used it is put there; and all as it was after.
+/// The mouse is free while the page has the keys, where the game keeps it in
+/// its window or on one spot (`mouse`); to a page on another screen it is
+/// also put, with the keys used; and all as it was after.
 fn free_the_mouse() {
     thread_local! {
         static KEPT_IN: std::cell::Cell<Option<RECT>> = const { std::cell::Cell::new(None) };
@@ -2156,7 +2179,7 @@ fn free_the_mouse() {
         /// Where the mouse was before it was put on the page.
         static WAS_AT: std::cell::Cell<Option<POINT>> = const { std::cell::Cell::new(None) };
     }
-    let has = page::board_aside() && page::game_held();
+    let has = page::game_held() || page::over_filter_open();
     if has {
         crate::mouse::let_go();
     }
@@ -2179,6 +2202,7 @@ fn free_the_mouse() {
             }
             let mut at = POINT { x: 0, y: 0 };
             if !was_free
+                && page::board_aside()
                 && LAST_INPUT.load(Ordering::Relaxed) == 1
                 && let Some((left, top, w, h)) = other_screen()
                 && wm::GetCursorPos(&mut at) != 0
@@ -2206,6 +2230,9 @@ fn free_the_mouse() {
                     None => wm::ClipCursor(std::ptr::null()),
                 };
             }
+        } else if !has {
+            // (Asked behind another program: old by the next time.)
+            crate::mouse::asked();
         }
     }
 }
@@ -2314,99 +2341,127 @@ fn plays_with_keys(vk: u8, alt_alone: bool, windows_held: bool) -> bool {
 /// at a side last looked (`pressed_now`): a short tap too.
 static TAPPED: AtomicBool = AtomicBool::new(false);
 
+/// Keys whose going down went on to the game: their being let go does too,
+/// or they would stay held there (and in Windows) once the page is shut.
+struct WentOn([AtomicBool; 256]);
+
+static WENT_ON: WentOn = WentOn([const { AtomicBool::new(false) }; 256]);
+
+impl WentOn {
+    /// Whether a key's event is kept from the game, `ours` as the page has it.
+    fn keeps(&self, vk: u8, down: bool, ours: bool) -> bool {
+        let went_on = &self.0[usize::from(vk)];
+        if down {
+            // (Held on as the page opens, its repeats are the page's.)
+            if !ours {
+                went_on.store(true, Ordering::Relaxed);
+            }
+            ours
+        } else {
+            !went_on.swap(false, Ordering::Relaxed) && ours
+        }
+    }
+}
+
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // (Nothing here waits on a lock: Windows drops a hook that is slow, and
     // the page holds its own while it reads files.)
     if code == wm::HC_ACTION as i32 && !crate::built_in() {
         // SAFETY: for HC_ACTION, `lparam` is the key's KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam as *const wm::KBDLLHOOKSTRUCT) };
-        let vk = k.vkCode as u8;
         let down = matches!(wparam as u32, wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN);
-        let front = in_front();
-        let was = note_key(vk, down, front);
-        if !front {
-            // SAFETY: passing the event on, as every hook must.
-            return unsafe { wm::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
-        }
-        let alt_alone = held(VK_LMENU) && !held(VK_RMENU);
-        // A key played with in the game makes the prompts the keyboard's, as
-        // a pad's button makes them the pad's (`tick`); not one a program
-        // sent, nor Windows' own (`plays_with_keys`).
-        if down
-            && !was
-            && k.flags & wm::LLKHF_INJECTED == 0
-            && plays_with_keys(vk, alt_alone, windows_key_held())
-        {
-            LAST_INPUT.store(1, Ordering::Relaxed);
-        }
-        if down && !was && matches!(vk, 0x0D | 0x20 | 0x1B) {
-            TAPPED.store(true, Ordering::Relaxed);
-        }
-        let filter = page::over_filter_open();
-        let open = page::game_held() || filter;
-        // The gear waits for a key: every key is its (its own key too).
-        let mods = held_mods();
-        if open && page::capturing_key() {
-            if down && !was {
-                LAST_INPUT.store(1, Ordering::Relaxed);
-                post_with(
-                    &BOARD_WINDOW,
-                    CAPTURED,
-                    WPARAM::from(vk) | WPARAM::from(mods) << 8,
-                );
-            }
-            return 1;
-        }
-        // With a Windows key held, the keys are Windows' own shortcuts
-        // (Win+Shift+S for a screenshot, Win+G, ...): they all go on.
-        if windows_key_held() {
-            // SAFETY: passing the event on, as every hook must.
-            return unsafe { wm::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
-        }
-        // The page's key, with just its modifiers held; let go, it is
-        // swallowed if it went down as the page's.
-        if page::page_key() == Some(vk) {
-            static AS_PAGE_KEY: AtomicBool = AtomicBool::new(false);
-            if down && (mods == page::page_key_mods() || was && AS_PAGE_KEY.load(Ordering::Relaxed))
-            {
-                if !was {
-                    LAST_INPUT.store(1, Ordering::Relaxed);
-                    post(&BOARD_WINDOW, PAGE_KEY);
-                }
-                AS_PAGE_KEY.store(true, Ordering::Relaxed);
-                return 1;
-            }
-            if !down && AS_PAGE_KEY.swap(false, Ordering::Relaxed) {
-                return 1;
-            }
-        }
-        if page::reveal_key_now() == Some(vk) && !(0x30..=0x5A).contains(&vk) {
-            if down && !was {
-                post(&BOARD_WINDOW, REVEAL_KEY);
-            }
-            return 1;
-        }
-        // While the page shows, every key is the page's (Alt+Tab and the
-        // like are left alone).
-        if open && !alt_alone && !matches!(vk, 0x5B | 0x5C) {
-            if down {
-                LAST_INPUT.store(1, Ordering::Relaxed);
-                // Delete types nothing: it is sent as DEL (clears a
-                // selected search).
-                let ch = if vk == 0x2E {
-                    Some(0x7F)
-                } else {
-                    typed(k.vkCode, k.scanCode)
-                };
-                if let Some(ch) = ch.filter(|_| !filter) {
-                    post_with(&BOARD_WINDOW, TYPED, ch as WPARAM);
-                }
-            }
+        if WENT_ON.keeps(k.vkCode as u8, down, is_ours(k, down)) {
             return 1;
         }
     }
     // SAFETY: passing the event on, as every hook must.
     unsafe { wm::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// What the page does with a key that went `down` or was let go; whether it
+/// is the page's, and not the game's.
+fn is_ours(k: &wm::KBDLLHOOKSTRUCT, down: bool) -> bool {
+    let vk = k.vkCode as u8;
+    let front = in_front();
+    let was = note_key(vk, down, front);
+    if !front {
+        return false;
+    }
+    let alt_alone = held(VK_LMENU) && !held(VK_RMENU);
+    // A key played with in the game makes the prompts the keyboard's, as
+    // a pad's button makes them the pad's (`tick`); not one a program
+    // sent, nor Windows' own (`plays_with_keys`).
+    if down
+        && !was
+        && k.flags & wm::LLKHF_INJECTED == 0
+        && plays_with_keys(vk, alt_alone, windows_key_held())
+    {
+        LAST_INPUT.store(1, Ordering::Relaxed);
+    }
+    if down && !was && matches!(vk, 0x0D | 0x20 | 0x1B) {
+        TAPPED.store(true, Ordering::Relaxed);
+    }
+    let filter = page::over_filter_open();
+    let open = page::game_held() || filter;
+    // The gear waits for a key: every key is its (its own key too).
+    let mods = held_mods();
+    if open && page::capturing_key() {
+        if down && !was {
+            LAST_INPUT.store(1, Ordering::Relaxed);
+            post_with(
+                &BOARD_WINDOW,
+                CAPTURED,
+                WPARAM::from(vk) | WPARAM::from(mods) << 8,
+            );
+        }
+        return true;
+    }
+    // With a Windows key held, the keys are Windows' own shortcuts
+    // (Win+Shift+S for a screenshot, Win+G, ...): they all go on.
+    if windows_key_held() {
+        return false;
+    }
+    // The page's key, with just its modifiers held; let go, it is
+    // swallowed if it went down as the page's.
+    if page::page_key() == Some(vk) {
+        static AS_PAGE_KEY: AtomicBool = AtomicBool::new(false);
+        if down && (mods == page::page_key_mods() || was && AS_PAGE_KEY.load(Ordering::Relaxed)) {
+            if !was {
+                LAST_INPUT.store(1, Ordering::Relaxed);
+                post(&BOARD_WINDOW, PAGE_KEY);
+            }
+            AS_PAGE_KEY.store(true, Ordering::Relaxed);
+            return true;
+        }
+        if !down && AS_PAGE_KEY.swap(false, Ordering::Relaxed) {
+            return true;
+        }
+    }
+    if page::reveal_key_now() == Some(vk) && !(0x30..=0x5A).contains(&vk) {
+        if down && !was {
+            post(&BOARD_WINDOW, REVEAL_KEY);
+        }
+        return true;
+    }
+    // While the page shows, every key is the page's (Alt+Tab and the
+    // like are left alone).
+    if open && !alt_alone && !matches!(vk, 0x5B | 0x5C) {
+        if down {
+            LAST_INPUT.store(1, Ordering::Relaxed);
+            // Delete types nothing: it is sent as DEL (clears a
+            // selected search).
+            let ch = if vk == 0x2E {
+                Some(0x7F)
+            } else {
+                typed(k.vkCode, k.scanCode)
+            };
+            if let Some(ch) = ch.filter(|_| !filter) {
+                post_with(&BOARD_WINDOW, TYPED, ch as WPARAM);
+            }
+        }
+        return true;
+    }
+    false
 }
 
 // ------------------------------------------------------------ the pad
@@ -2645,6 +2700,12 @@ fn tick() {
     }
     // (Only shown on another screen: the map goes on, the pad is the game's.)
     if !page::game_held() && !filter {
+        return page::map_moves((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
+    }
+    // The page is out of sight, another program in front of the game: the
+    // pad may be that one's.
+    if !filter && page::game_stopped() && !game_shown() {
+        page::board_input(0);
         return page::map_moves((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
     }
     let searching = !filter && page::board_searching();
@@ -2930,6 +2991,7 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             page::timers_tick();
             greet();
             tick();
+            see_the_other_screen();
             free_the_mouse();
             let now = (game_area().unwrap_or_default(), game_shown());
             let mut placed = PLACED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2963,11 +3025,6 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         wm::WM_MOUSEACTIVATE => return wm::MA_NOACTIVATE as LRESULT,
         _ => {}
-    }
-    // (With the page on another screen, what is over the game takes no mouse.)
-    let mouse = (wm::WM_MOUSEFIRST..=wm::WM_MOUSELAST).contains(&message);
-    if mouse && page::board_aside() && hwnd as isize == BOARD_WINDOW.load(Ordering::Relaxed) {
-        return 0;
     }
     // Our window takes the click and is never made active: the game is
     // brought in front instead, else the keyboard stays with the window that
@@ -3005,13 +3062,19 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             _ => {}
         }
     }
+    let shown = !page::game_held();
     if message != wm::WM_CHAR
         && let Some(r) = page::window_message(hwnd, message, wparam, lparam)
     {
         if matches!(message, wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN) {
             LAST_INPUT.store(1, Ordering::Relaxed);
         }
-        if message == wm::WM_LBUTTONDOWN && page::typed_on_aside() {
+        if message == wm::WM_LBUTTONDOWN {
+            page::typed_on_aside();
+        }
+        // (One that only showed has the keys by this click: to be typed in
+        // its search box, to set a key, or as it is over the game now.)
+        if shown && page::game_held() && brings_game_forward(message, in_front()) {
             bring_game_forward();
         }
         return r;
@@ -3127,7 +3190,7 @@ impl OverTheMinimap {
     /// Puts our places on it as it shows now; false: it does not.
     fn put(&mut self, hwnd: HWND) -> bool {
         let area = (*PLACED.lock().unwrap_or_else(PoisonError::into_inner))
-            .filter(|p| p.1 && page::on_the_minimap() && !page::game_held())
+            .filter(|p| p.1 && page::on_the_minimap() && !page::game_stopped())
             .map(|p| p.0);
         let now = area.and_then(|(left, top, w, h)| {
             let shows = self.watch.shows()?;
@@ -3212,7 +3275,7 @@ impl ByTheGame {
         let Some((area, true)) = placed else {
             return;
         };
-        if page::game_held() || !crate::icons::can() {
+        if page::game_stopped() || !crate::icons::can() {
             return;
         }
         self.looked = Some(std::time::Instant::now());
@@ -3271,7 +3334,7 @@ fn over_the_games_map(hwnd: HWND) {
         }
         sizes.look();
         let area = (*PLACED.lock().unwrap_or_else(PoisonError::into_inner))
-            .filter(|p| p.1 && page::over_games_map() && !page::game_held())
+            .filter(|p| p.1 && page::over_games_map() && !page::game_stopped())
             .map(|p| p.0)
             .filter(|_| crate::game_map::Watch::open());
         let now = area.and_then(|area| Some((area, watch.look(MAP_BEHIND)?)));
@@ -3320,6 +3383,11 @@ fn over_the_games_map(hwnd: HWND) {
                 over = page::OverMap::default();
                 sheet = Sheet::new(w, h);
             }
+            if sheet.is_none() {
+                // (Nothing to paint on: nothing is there to be steered.)
+                page::over_map_shown(false);
+                crate::drawn::shows(false);
+            }
             if let Some(s) = &mut sheet {
                 let t = std::time::Instant::now();
                 took.3 = over.draw(&map, s.pixels(), (w, h), by_the_game);
@@ -3361,6 +3429,12 @@ unsafe extern "system" fn over_map_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    guarded("the filter over the game's map", || {
+        over_map_message(hwnd, message, wparam, lparam)
+    })
+}
+
+fn over_map_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         wm::WM_MOUSEACTIVATE => wm::MA_NOACTIVATE as LRESULT,
         wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN => {
@@ -3454,7 +3528,17 @@ pub fn run() {
                 tracing::warn!("the window over the game's map could not be made");
                 return;
             }
-            over_the_games_map(hwnd);
+            // (A fault of ours: it begins anew, a few times.)
+            for _ in 0..3 {
+                guarded("the places over the game's map", || {
+                    over_the_games_map(hwnd);
+                    0
+                });
+                page::over_map_shown(false);
+                crate::drawn::shows(false);
+                hide(hwnd);
+                std::thread::sleep(MAP_ASKED);
+            }
         });
         let board = window("LocalAchievementsPage", Some(board_proc), false);
         if board.is_null() {
@@ -3467,6 +3551,8 @@ pub fn run() {
         // The keyboard hook on a thread of its own that does nothing else,
         // so that it always answers in time.
         std::thread::spawn(|| {
+            // (Windows takes away a hook that is late.)
+            ahead_of_the_game();
             // (The settings read before the first key: the hook then only
             // looks at what is read already.)
             let _ = (page::page_key(), crate::built_in());
@@ -3493,16 +3579,15 @@ pub fn run() {
         std::thread::spawn(|| {
             let since = std::time::Instant::now();
             loop {
-                if page::game_held()
-                    && let Some((g, _)) = pad()
-                {
+                let ours = page::game_held() || page::over_filter_open();
+                if ours && let Some((g, _)) = pad() {
                     SEEN_BUTTONS.fetch_or(g.wButtons, Ordering::Relaxed);
                     let now = since.elapsed().as_millis() as u64;
                     LEFT_TRIGGER.sample(g.bLeftTrigger, now);
                     RIGHT_TRIGGER.sample(g.bRightTrigger, now);
                 }
                 // (Seldom while the page is shut.)
-                let ms = if page::game_held() { 4 } else { 50 };
+                let ms = if ours { 4 } else { 50 };
                 std::thread::sleep(std::time::Duration::from_millis(ms));
             }
         });
@@ -3522,6 +3607,23 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key held as the page opens is let go in the game too, whatever
+    /// opened; one of the page's own is not heard of there.
+    #[test]
+    fn a_key_held_as_the_page_opens_is_let_go_in_the_game() {
+        let w = WentOn([const { AtomicBool::new(false) }; 256]);
+        // W goes down in the game, repeats and is let go with the page open.
+        assert!(!w.keeps(0x57, true, false));
+        assert!(w.keeps(0x57, true, true));
+        assert!(!w.keeps(0x57, false, true));
+        // Pressed on the page it is all the page's.
+        assert!(w.keeps(0x57, true, true));
+        assert!(w.keeps(0x57, false, true));
+        // Let go once the page is shut: the game may hear of that.
+        assert!(w.keeps(0x57, true, true));
+        assert!(!w.keeps(0x57, false, false));
+    }
 
     /// As VODKA 0.9.1 has them (23 December 2026): the game's own, and the
     /// black behind it.

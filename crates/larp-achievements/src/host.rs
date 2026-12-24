@@ -117,11 +117,12 @@ pub trait Host: Send + Sync {
     fn read_counts(&self, _wanted: crate::Wanted) -> bool {
         false
     }
-    /// As `read_counts`, a little later and more than once: a save is being
-    /// loaded (surely so when it is the `first`), and what the game has of it
-    /// is there only for a moment. It comes through `counts_read` when it is
-    /// found.
-    fn follow_counts(&self, _wanted: crate::Wanted, _first: bool) {}
+    /// As `read_counts`, a little later and more than once: a save may be
+    /// being loaded (surely so when it is the `first`; when it is not, the
+    /// title tells `again` what it told of the one before), and what the game
+    /// has of it is there only for a moment. It comes through `counts_read`
+    /// when it is found.
+    fn follow_counts(&self, _wanted: crate::Wanted, _first: bool, _again: bool) {}
     /// The screens there are, the game's among them, for the page to be put
     /// on one of the others.
     fn screens(&self) -> Vec<Screen> {

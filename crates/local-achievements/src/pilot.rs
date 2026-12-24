@@ -21,6 +21,8 @@ const NONE: XINPUT_GAMEPAD = XINPUT_GAMEPAD {
     sThumbRY: 0,
 };
 static PAD: Mutex<XINPUT_GAMEPAD> = Mutex::new(NONE);
+/// `front 1`: what is in front of the game counts, as in the build given away.
+pub static FRONT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn pad() -> XINPUT_GAMEPAD {
     *PAD.lock().unwrap_or_else(PoisonError::into_inner)
@@ -138,6 +140,7 @@ fn line(l: &str) -> Option<()> {
             crate::icons::OFF.store(w.get(1) == Some(&"0"), std::sync::atomic::Ordering::Release)
         }
         "forget" => crate::pause::forget(),
+        "front" => FRONT.store(w.get(1) == Some(&"1"), std::sync::atomic::Ordering::Release),
         // Meanwhile: the lines after it are done as it lasts.
         "&" => {
             let rest = l.trim_start_matches('&').trim().to_owned();

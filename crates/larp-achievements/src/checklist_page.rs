@@ -636,10 +636,13 @@ fn view_row(c: &mut paint::Canvas, simple: bool, at: &Row, d: &BoardData) {
     let f = paint::font(14.0 * k, 600);
     let right = w - 10.0 * k;
     let title = checklist::word(lang, "@view").to_uppercase();
-    c.text(10.0 * k, small_top(cy, f), &title, f, pal().muted);
     let half = 96.0 * k;
     let (h0, h1) = (y + 8.0 * k, y + at.ch - 8.0 * k);
     let x0 = right - 2.0 * half;
+    // (On a narrow page there is no room for it.)
+    if 10.0 * k + c.width(&title, f) <= x0 - 8.0 * k {
+        c.text(10.0 * k, small_top(cy, f), &title, f, pal().muted);
+    }
     // Chosen: the button that switches it, beside it.
     if at.chosen {
         confirm_glyph(c, d, x0 - 10.0 * k, cy, k);
