@@ -231,7 +231,7 @@ P|card_corkers_carlos_larios_gold|-1024|795||native_cards_corkers|356,357|||15|6
 P|card_corkers_carlos_larios_silver|-2155|442||native_cards_corkers|358,359|||4|303b5db5
 P|card_corkers_terrence_jackson_silver|-1185|7023||native_cards_corkers|360,361|||28|a059e3de
 P|card_corkers_victor_maravilla_standard|-3363|4130||native_cards_corkers|362,363|||30|d4fbc37a
-P|card_corkers_victor_maravilla_standard_02|-5335|3437||native_cards_corkers|||||d4fbc37a
+P|card_corkers_victor_maravilla_standard_02|-5335|3437||native_cards_corkers|8828||||d4fbc37a
 P|card_corkers_franklin_turner_silver|253|3914||native_cards_corkers|364,365|||3|9b7e440b
 P|card_corkers_anthony_herndon_silver|-2343|-797||native_cards_corkers|366,367|||10|31934269
 P|card_corkers_jesus_de_fuente_standard|-2527|-3295||native_cards_corkers|368,369|||14|2feda9f6
@@ -1034,7 +1034,7 @@ P|book_swap_06|63|3688|19|native_book_swaps|1784,1785|||3|798b8b76
 P|book_swap_07|-1942|-5486|19|native_book_swaps|1786,1787|||1|9cf8524f
 P|readable_body_copy_04|-1291|1010||native_reading_collectibles|||||9bc2e95d
 P|readable_body_copy_05|-2230|-3189||native_reading_collectibles|8774||||9bc2e95d
-P|readable_foiled_03|-3370|2819||native_reading_collectibles|||||05063356
+P|readable_foiled_03|-3370|2819||native_reading_collectibles|8850||||05063356
 P|readable_foiled_04|-5287|3587||native_reading_collectibles|1788||||05063356
 P|readable_peche_05|-2761|-3349||native_reading_collectibles|||||8bfd8fef
 P|readable_rx_men_02|-1291|1010||native_reading_collectibles|||||224543af
@@ -1042,17 +1042,17 @@ P|readable_ratface_02|-1973|185||native_reading_collectibles|1789||||5de029f9
 P|readable_trigger_happy_04|-3370|2819||native_reading_collectibles|8776||||b99ae042
 P|readable_remote_strike_05|-6246|-6490||native_reading_collectibles|1790||||6e69f5f0
 P|readable_special_friends_force_02|-2229|-3189||native_reading_collectibles|8775||||4354f2a1
-P|readable_bombazo_04|-2229|-3189||native_reading_collectibles|||||84c90081
+P|readable_bombazo_04|-2229|-3189||native_reading_collectibles|8849||||84c90081
 P|readable_11_59_03|-6336|2745||native_reading_collectibles|||||082aef7e
 P|readable_drive_shaft_05|-414|1627||native_reading_collectibles|||||1740a366
 P|readable_wizard_wang_05|-5250|-3415||native_reading_collectibles|1791||||b472752c
-P|readable_foiled_05|-6239|-784||native_reading_collectibles|||||05063356
+P|readable_foiled_05|-6239|-784||native_reading_collectibles|8851||||05063356
 P|readable_foiled_06|-6343|2744||native_reading_collectibles|||||05063356
 P|readable_special_friends_force_03|-705|1154||native_reading_collectibles|||||4354f2a1
-P|readable_bombazo_05|1652|1733||native_reading_collectibles|||||84c90081
+P|readable_bombazo_05|1652|1733||native_reading_collectibles|8855||||84c90081
 P|readable_high_rollerz_04|-6848|547||native_reading_collectibles|||||dbbb16b1
-P|readable_11_59_04|-6235|-780||native_reading_collectibles|||||082aef7e
-P|readable_drive_shaft_06|-798|2938||native_reading_collectibles|||||1740a366
+P|readable_11_59_04|-6235|-780||native_reading_collectibles|8848||||082aef7e
+P|readable_drive_shaft_06|-798|2938||native_reading_collectibles|8856||||1740a366
 P|readable_high_rollerz_05|-69|1928||native_reading_collectibles|||||dbbb16b1
 P|readable_drive_shaft_07|-1094|727||native_reading_collectibles|||||1740a366
 L|meditation|20|meditation|
@@ -1937,7 +1937,7 @@ P|hunt_turtle_rare_gulfcoast_3|-5767|-2434
 P|hunt_crab_mutated|-4433|-4550|||2799
 P|hunt_dog_poi_discodho|-7478|358|||2800
 P|hunt_dog_poi_discohh|-2792|-6146|||2801
-P|hunt_crocodile_american_mutated|-3342|-5213
+P|hunt_crocodile_american_mutated|-3342|-5213|||8831
 P|hunt_cat_poi_discocp|-1208|7157|||2802
 P|hunt_cat_poi_baby|-1129|240
 P|hunt_dog_poi_salon|-171|2185
@@ -1992,7 +1992,7 @@ P|lm_allied_crystal_stadium|-2735|4694|||2832
 P|lm_fotheringham_inlet|-6856|3823
 P|lm_lake_leonida|-1975|4732|||8794
 P|lm_underwater_ruins|530|-2650
-P|lm_capri_city_jackals_stadium|-6402|-208
+P|lm_capri_city_jackals_stadium|-6402|-208|||8832
 P|lm_quality_lighting|-1357|-644|||8822
 P|lm_prison_main_gate|-2681|-2939
 P|lm_tybee_canal|-557|3884|||2833
@@ -2030,7 +2030,7 @@ P|lm_fenestra_plaza|-613|-879|||2843
 P|lm_tennis_courts_port_vice_city|492|-523
 P|lm_cottonmouth_lake|-3480|-4788
 P|lm_switchback_watch_tower|-2555|6287
-P|lm_manifest_reservoir|-4578|5826
+P|lm_manifest_reservoir|-4578|5826|||8833
 P|lm_fake_tunnel_mural|-355|2062|||2844
 P|lm_mill_station_radar_base|-5091|-2360|||2845
 P|lm_was_ist_das|-339|666
@@ -2964,7 +2964,7 @@ P|loot_key_lento_8|-2756|-6078|||4347
 P|loot_key_lento_9|-2211|-5220|||4348
 P|loot_key_lento_10|-2246|-5646|||4349
 P|loot_port_gellhorn_3|-6571|3988|||4350
-P|loot_hamlet|-2499|-3623
+P|loot_hamlet|-2499|-3623|||8841
 P|loot_mount_kalaga_national_park|-2691|7533
 P|loot_gellhorn_2|-5604|4484|||4351
 P|loot_port_gellhorn_4|-6508|3842|||8803
@@ -2983,7 +2983,7 @@ P|loot_downtown|-716|-155|||4363
 P|loot_key_lento_13|-2288|-5852|||4364
 P|loot_port_gellhorn_7|-6548|3365|||4365
 P|loot_port_gellhorn_8|-6779|3869|||4366
-P|loot_grayson_2|-5376|6979
+P|loot_grayson_2|-5376|6979|||8840
 P|loot_southside|-1664|-2066|||4367
 P|loot_saint_attaway_islands|-3416|8575|||4368
 P|loot_port_gellhorn_9|-6562|3678|||4369
@@ -2999,7 +2999,7 @@ P|loot_decor_district|-289|2083|||4379
 P|loot_key_lento_16|-2564|-6292|||4380,4381
 P|loot_key_lento_17|-2651|-6034|||4382
 P|loot_little_hardin_island|286|5597|||4383
-P|loot_capri|-7076|501
+P|loot_capri|-7076|501|||8837
 P|loot_key_lento_18|-2267|-5922|||4384
 P|loot_wild_hog_point_3|-7334|3199|||4385
 P|loot_wild_hog_point_4|-7248|3417|||4386
@@ -3034,7 +3034,7 @@ P|loot_grayson_3|-5372|6907|||4410
 P|loot_kelly_county_3|-4341|5602|||4411
 P|loot_gellhorn_5|-5190|2152
 P|loot_mount_kalaga_national_park_2|-3278|6309|||4412
-P|loot_kelly_county_4|-3866|5318
+P|loot_kelly_county_4|-3866|5318|||8842
 P|loot_hamlet_5|-3225|-3072
 P|loot_southside_3|-1967|-2056|||4413
 P|loot_little_hardin_island_2|489|6258|||4414
@@ -3058,7 +3058,7 @@ P|loot_la_perle|-839|1715|||4431
 P|loot_belville_3|-968|2735|||4432
 P|loot_corsair_key|-827|-3602|||4433
 P|loot_frogswater_3|-5178|4095|||4434
-P|loot_gellhorn_6|-5402|3672
+P|loot_gellhorn_6|-5402|3672|||8838
 P|loot_saint_attaway_islands_2|-2943|8455|||4435
 P|loot_mariana_county_2|-3265|-1255|||4436
 P|loot_hamlet_6|-2533|-3393|||4437
@@ -3143,7 +3143,7 @@ P|loot_tequesta_retreat|-141|-907|||4515
 P|loot_ambrosia|-3298|4243
 P|loot_oldby_island|1430|1845
 P|loot_salton_5|-1155|-587|||4516
-P|loot_belville_8|-1637|4312
+P|loot_belville_8|-1637|4312|||8836
 P|loot_port_gellhorn_14|-6398|4396|||4517
 P|loot_grayson_7|-5526|6951|||4518,4519
 P|loot_gellhorn_9|-5980|3308|||4520
@@ -3171,14 +3171,14 @@ P|loot_belville_10|-1013|3621|||4542
 P|loot_emerald_springs_5|-3492|2567|||4543
 P|loot_emerald_springs_6|-3546|2461|||4544
 P|loot_east_lummox_county_2|-1185|7134|||4545,4546
-P|loot_vinewood_beach_2|616|3859
+P|loot_vinewood_beach_2|616|3859|||8845
 P|loot_hamlet_10|-3010|-2699|||4547
 P|loot_little_cuba_3|-1040|154|||4548
 P|loot_balsero_3|-1749|797
 P|loot_frampton_islands|-2189|8126|||4549
 P|loot_frampton_islands_2|-2005|8430|||4550,4551
 P|loot_tallaloko|-1920|7004|||4552
-P|loot_gloriana_key_3|1146|-1226
+P|loot_gloriana_key_3|1146|-1226|||8839
 P|loot_ambrosia_2|-2285|3342|||4553
 P|loot_manifest_canyon_5|-5238|5567|||4554
 P|loot_zephyr_islands_4|-6615|6944|||4555
@@ -3256,7 +3256,7 @@ P|loot_emerald_springs_10|-3880|2389|||4626,4627
 P|loot_kalaga_national_park_3|-4743|5976|||4628
 P|loot_balsero_7|-2402|1177|||4629
 P|loot_key_lento_29|-3216|-6692|||4630,4631
-P|loot_ambrosia_7|-2569|4232
+P|loot_ambrosia_7|-2569|4232|||8835
 P|loot_watson_bay_8|-4898|-3397|||4632
 P|loot_east_lummox_county_5|-1247|7232|||4633
 P|loot_downtown_7|-861|-110
@@ -3281,7 +3281,7 @@ P|loot_catalan_key_5|193|-1685|||4649
 P|loot_south_leonard_county|-2350|2605|||4650
 P|loot_washington_beach_5|1321|2454|||4651,4652
 P|loot_corsair_key_2|-1749|-5092|||4653
-P|loot_mile_zero_air_station|-6286|-6800
+P|loot_mile_zero_air_station|-6286|-6800|||8843
 P|loot_emerald_springs_12|-4259|1941|||4654,4655
 P|loot_salton_10|-1599|85
 P|loot_south_kelly_county_5|-5577|311|||4656
@@ -3308,8 +3308,8 @@ P|loot_grayson_9|-5665|6865|||4674
 P|loot_ambrosia_10|-2739|4585|||4675,4676
 P|loot_buckskin_swamp_3|-4229|1680|||4677,4678
 P|loot_ambrosia_11|-2654|4159|||4679,4680
-P|loot_north_leonard_county|-1927|5651
-P|loot_ambrosia_12|-3350|3728
+P|loot_north_leonard_county|-1927|5651|||8844
+P|loot_ambrosia_12|-3350|3728|||8834
 P|loot_manifest_canyon_7|-5254|4893
 P|loot_la_perle_7|-649|1594|||4681
 P|loot_bayside_4|-513|1255|||4682
@@ -3413,7 +3413,7 @@ P|easter_egg_cartoon_labrador|-1865|-5334|||4780
 P|easter_egg_rooftop_mini_golf|-7138|48|||4781
 P|ufo_abduction_abandoned_car_west_gellhorn|-5629|3603
 P|easter_egg_old_goliath_carving|-3353|4246|||4782,4783
-P|easter_egg_noflushers_qr_code|-2521|-4600
+P|easter_egg_noflushers_qr_code|-2521|-4600|||8854
 P|easter_egg_fisherwoman_swallowed_by_a_python|-4048|-3770|||8777
 P|easter_egg_mysterious_purple_drank|-624|724|||4784
 P|easter_egg_piano_demo_gta_iv_theme|-6857|110|||4785
@@ -3796,7 +3796,7 @@ P|native_safe_2695723a0e556e30|1777|1166|||5383,5384|||3
 P|native_safe_7a732e75dbd7b982|1401|367|||5385,5386|||4
 P|native_safe_673e8ed90780bcde|1783|1016|||5387|||4
 P|native_safe_cf43fae967cb9372|1760|1296|||5388,5389|||3
-P|native_safe_e935f43e4199544a|1657|1362||||||2
+P|native_safe_e935f43e4199544a|1657|1362|||8846|||2
 P|native_safe_45359d2b4680ade4|1770|677|||5390,5391|||3
 P|native_safe_03b2f13a7a22e578|1805|20|||5392,5393|||6
 P|native_safe_6a80a289294f57b3|1558|230|||5394,5395|||8
@@ -3888,7 +3888,7 @@ P|native_safe_91bbb62b7283a9e0|-4025|6862|||5527,5528|||104
 P|native_safe_1fd464818c3b2417|-2202|7970|||5354|||4
 P|native_safe_71243fdde9a7cd3c|-2205|7970|||5529|||4
 P|native_safe_6cd0f175dd0821d4|-4047|7172|||5530|||66
-P|native_safe_f155fd03a3df89bd|-5759|6624||||||15
+P|native_safe_f155fd03a3df89bd|-5759|6624|||8847|||15
 P|native_safe_3a54fafc13ee125d|-3164|6978|||5531,5532|||140
 P|native_safe_e60451c96a3bf5b9|-2500|7941|||5533|||25
 P|native_safe_63a80f62c04fc635|-2543|622|||5534,5535|||4
@@ -4487,11 +4487,11 @@ P|scoop_fe671005|-1902|-3403|||6397,6398|||1
 P|scoop_port_gellhorn_building_site|-6170|3972|||6399
 P|scoop_cq3zq584|-4223|-378|||8812
 P|scoop_p3sg3gak|-343|5059|||6400
-P|scoop_k1amj4wj|-5261|-844
+P|scoop_k1amj4wj|-5261|-844|||8853
 P|scoop_kwgd8vbf|-1320|-257
 P|scoop_j54wts78|866|1436|||6401
 P|scoop_bqg2ta80|-1747|9131|||6402
-P|scoop_bca5p42f|-7719|5030
+P|scoop_bca5p42f|-7719|5030|||8852
 P|scoop_wb6br9ze|-954|6910
 P|scoop_dvy842j4|-1662|845
 P|scoop_bdq9adeq|151|227
@@ -5013,7 +5013,7 @@ P|encounter_1074d8cf|-1739|416|||6910
 P|encounter_79996b4f_a|-981|112
 P|encounter_79996b4f_b|-1438|445
 P|encounter_35688f81|-6947|3681|||8781
-P|encounter_f387589a|-2501|-5730
+P|encounter_f387589a|-2501|-5730|||8830
 P|encounter_fbc3b4c2_a|-982|1614
 P|encounter_fbc3b4c2_b|1614|930
 P|encounter_8833c1bc|-572|1154|||6911
@@ -5035,7 +5035,7 @@ P|encounter_2ad783bd_a|-6325|4154
 P|encounter_2ad783bd_b|-6378|3799
 P|encounter_3d41fb14_a|-5677|6803
 P|encounter_3d41fb14_b|-1242|7032
-P|encounter_b58f6012|-4116|-3963
+P|encounter_b58f6012|-4116|-3963|||8829
 P|encounter_24f907e1|-3940|-5448|||6923,6924
 P|encounter_d9d7f78e|-2927|-6426|||6925
 P|encounter_4688e4a2|-2018|-5347|||6926,6927

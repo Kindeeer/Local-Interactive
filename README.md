@@ -35,6 +35,8 @@ No account, no internet, no ads. Your saves are never touched.
 
 ## What's new in 5.0.0
 
+> 🎄 **Merry Christmas, everyone!** I finished this version remotely, away from my PC, so a bug or two may have slipped through. If something is wrong, or you simply have an idea, please write in the [issues](../../issues). I am waiting for your feedback. Have fun, and happy holidays! ~ Kindeeer
+
 ### The places are on the game's own map
 
 ![The places on the game's own map](assets/gallery-12-game-map.png)
@@ -59,6 +61,7 @@ No account, no internet, no ads. Your saves are never touched.
 - **Background patterns**: 17 drawings under the list, from a sunset to retro neon, and some for the holidays. Snow falls on the Christmas one. They start switched off.
 - **The list on another monitor no longer stops the game**: no pause and no blur. F7 or the pad's button shows it there and you keep playing; press it again to use the list, and once more to close it.
 - **A new welcome tour** with every setting in it, and pictures of what each one changes. Settings → Tutorial opens it.
+- **New photos**: 29 more places have one now, among them loot boxes, magazines, encounters and safes.
 - **What's new**: after an update a window shows once what came with it.
 - The mod's version is written, small, at the bottom of the page.
 
@@ -75,7 +78,18 @@ No account, no internet, no ads. Your saves are never touched.
 
 **Works best on the newest VODKA version.** The places on the game's map and minimap need GTA VI 1.0.2.1; on other versions the mod's own map has them as before.
 
-**Updating from 4.2.0:** replace only `mods\local_achievements.dll`. The photo pack is the same, so there is no need to download it again. Coming from 4.1.0 or older, replace `mods\local_achievements.pak` too. Your progress, settings and ticks stay.
+### How to update
+
+**This time both files are new.** The photo pack has new photos, and the old `local_achievements.pak` does not work with 5.0.0.
+
+1. Close the game.
+2. Download **both** files from the [latest release](../../releases/latest): `local-interactive-5.0.0.zip` and `local_achievements.pak` (about 700 MB).
+3. Unzip `local-interactive-5.0.0.zip` into your emulator's folder (where `vodka.exe` is) and let it replace `mods\local_achievements.dll`.
+4. Put the new `local_achievements.pak` where the old one is (`mods\` or `mods\Local-interactives\`) and let it replace the old one.
+5. Start the game. The *What's new* window shows once, and that's it.
+
+Do not delete the folder `mods\Local-interactives`: your progress, settings and ticks are in it, and they stay.
+**The photos are gone, or the page says *Photo pack not found*?** Then the old `.pak` is still there: replace it with the one from this release.
 
 <details>
 <summary><b>What came in earlier versions</b> (4.2.0, 4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
