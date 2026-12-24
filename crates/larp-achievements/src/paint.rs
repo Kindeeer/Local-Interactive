@@ -31,6 +31,20 @@ pub(crate) fn face() -> &'static str {
     FACE.get_or_init(|| if installed(NEW) { NEW } else { "Segoe UI" })
 }
 
+/// Narrow capitals as the game's own, and where their middle is from the
+/// line's top, in the font's height; the system's typeface where Windows
+/// does not have it.
+pub(crate) fn narrow(px: f32) -> (Font, f32) {
+    const NARROW: &str = "Bahnschrift SemiBold Condensed";
+    static HAS: OnceLock<bool> = OnceLock::new();
+    let high = px.round().max(6.0) as u32;
+    if *HAS.get_or_init(|| installed(NARROW)) {
+        ((NARROW, high, 600), 0.645)
+    } else {
+        ((face(), high, 700), 0.548)
+    }
+}
+
 /// Whether Windows has the typeface `name` (it names another when asked for
 /// one it lacks).
 fn installed(name: &str) -> bool {

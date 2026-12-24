@@ -802,7 +802,8 @@ pub fn map_is_open() -> bool {
     cursor().is_some_and(crate::leap::is_open)
 }
 
-fn cursor() -> Option<(f32, f32)> {
+/// Where the cross of the game's map is, in the world.
+pub fn cursor() -> Option<(f32, f32)> {
     let at = crate::here::words([CURSOR, CURSOR + 4])?.map(f32::from_bits);
     let is = at.iter().all(|v| v.is_finite() && v.abs() < WORLD);
     is.then_some((at[0], at[1]))

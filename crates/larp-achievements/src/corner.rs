@@ -1,6 +1,7 @@
-//! The small card at a side of the game: what the last session did, as the
-//! game starts (until it is played, or a button is pressed), and while
-//! playing, the nearest things not done yet ("nearby").
+//! The small card at a side of the game: on its start screen, what the last
+//! session did, or all there is so far when that did nothing new (until a
+//! button is pressed, or the game is played); and while playing, the
+//! nearest things not done yet ("nearby").
 //!
 //! It only looks: where the player is comes from the camera the arrow
 //! uses too, what is done from the checklist.
@@ -44,10 +45,8 @@ pub(crate) struct Near {
 struct State {
     /// When the card was first asked for.
     first: Option<Instant>,
-    /// The summary was shown and put away (or there is none).
+    /// The summary was shown and put away (or it is off).
     summary_done: bool,
-    /// Since when the game is played.
-    playing: Option<Instant>,
     /// The places not done of the groups shown, and when they were found.
     places: Vec<usize>,
     found: Option<Instant>,
@@ -58,7 +57,6 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State {
     first: None,
     summary_done: false,
-    playing: None,
     places: Vec::new(),
     found: None,
     found_for: None,
@@ -71,10 +69,11 @@ const MOST: usize = 3;
 pub(crate) const STEPS: u16 = 72;
 /// The card's arrows as they turn (`guide::Turning`).
 static TURNING: Mutex<guide::Turning> = Mutex::new(guide::Turning::new());
-/// A button pressed sooner than this after the card came is not for it.
+/// The start's card comes so long after the game draws first: its start
+/// screen is black until about then.
+const COMES: Duration = Duration::from_millis(1200);
+/// A button pressed sooner than this after that is not for the card.
 const SETTLE: Duration = Duration::from_secs(2);
-/// The summary goes after the game was played so long.
-const PLAYED: Duration = Duration::from_secs(8);
 /// How often the places not done are looked for again (and at once when
 /// the checklist changed: something was found or ticked).
 const AGAIN: Duration = Duration::from_secs(2);
@@ -112,34 +111,19 @@ fn card_now(here: Option<Here>, pressed: bool, page_open: bool) -> Option<Corner
     let mut s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     let now = Instant::now();
     if !s.summary_done {
-        if !c.summary || checklist::last_session().is_none() {
+        let first = *s.first.get_or_insert(now);
+        // (Off, it is not kept for later either.)
+        if !c.summary || here.is_some() || (pressed && first.elapsed() >= SETTLE) {
             s.summary_done = true;
-            // (Off, it is not kept for later either.)
-            if !c.summary {
-                drop(s);
-                checklist::shown();
-                return None;
-            }
-        } else {
-            let first = *s.first.get_or_insert(now);
-            if here.is_some() {
-                s.playing.get_or_insert(now);
-            } else {
-                s.playing = None;
-            }
-            let played = s.playing.is_some_and(|t| t.elapsed() >= PLAYED);
-            if (pressed && first.elapsed() >= SETTLE) || played {
-                s.summary_done = true;
-                drop(s);
-                checklist::shown();
-                return None;
-            }
-            return (!page_open).then_some(Corner {
-                what: What::Summary,
-                left: true,
-                told: Vec::new(),
-            });
+            drop(s);
+            checklist::shown();
+            return None;
         }
+        return (!page_open && first.elapsed() >= COMES).then_some(Corner {
+            what: What::Summary,
+            left: true,
+            told: Vec::new(),
+        });
     }
     drop(s);
     if !c.nearby || page_open {
@@ -251,7 +235,7 @@ pub fn corner_picture(corner: &Corner, h: u32) -> Option<Image> {
 /// `corner_picture` in `c`'s look, the places called `names`.
 fn card_picture(c: &Config, corner: &Corner, names: &[String], h: u32) -> Option<Image> {
     super::use_look(c);
-    let k = super::scale(h);
+    let k = super::over_scale(h);
     let r = 16.0 * k;
     let finished = |canvas: paint::Canvas| {
         let (w, h) = (canvas.w, canvas.h);
@@ -272,7 +256,7 @@ fn card_picture(c: &Config, corner: &Corner, names: &[String], h: u32) -> Option
         super::pal(),
         super::accent_of(c),
         c.nearby_range,
-        h,
+        k.to_bits(),
         (near.iter().zip(names))
             .enumerate()
             .map(|(i, (n, name))| {
@@ -309,7 +293,7 @@ fn card_picture(c: &Config, corner: &Corner, names: &[String], h: u32) -> Option
 }
 
 /// What a nearby card without its arrows is painted of: the language, the
-/// look, the accent, the range, the output's height, and each place's name,
+/// look, the accent, the range, its scale, and each place's name,
 /// how far (and up) it is, where, its layer (what its tag says, and whether
 /// it comes back: its pill), whether it is ticked by hand (its pill) and
 /// what its timer says.
@@ -400,7 +384,9 @@ fn percent(lang: Lang, p: f32) -> String {
 }
 
 /// What the last session did: how long, three tiles (things done,
-/// achievements, of the whole game), the lines that went up the most.
+/// achievements, of the whole game), the lines that went up the most. When
+/// it did nothing new (or there was none), the tiles have all there is so
+/// far.
 fn summary(c: &Config, k: f32, sample: bool) -> Option<paint::Canvas> {
     let s = if sample {
         // Made up: 2 h 15 min, three lines gone up.
@@ -410,42 +396,59 @@ fn summary(c: &Config, k: f32, sample: bool) -> Option<paint::Canvas> {
         for (key, n) in [("animals", 9), ("doubloons", 6), ("playlists", 4)] {
             s.lines.insert(key.to_owned(), n);
         }
-        s
+        Some(s)
     } else {
-        checklist::last_session()?
+        checklist::last_session()
     };
     let lang = c.lang;
     let pal = super::pal();
     let accent = super::accent_of(c);
     let word = |key| checklist::word(lang, key);
     let (width, pad) = ((560.0 * k).round(), 22.0 * k);
-    let most = s.most();
+    let most = s.as_ref().map_or_else(Vec::new, |s| s.most());
     let rows = most.len().min(3);
-    let height = (270.0 * k + rows as f32 * 30.0 * k).round();
+    let whole = checklist::whole();
+    let unlocked = super::unlocked_so_far();
+    // (Not even a save was loaded with the mod yet.)
+    let nothing = s.is_none() && whole.things.0 == 0 && unlocked == 0;
+    let under = if rows > 0 || nothing { 270.0 } else { 246.0 };
+    let height = (under * k + rows as f32 * 30.0 * k).round();
     let mut cv = super::notice_card(width, height, 16.0 * k, k, pal.pill_edge, pal.pill)?;
     let title_f = paint::font(22.0 * k, 700);
     let big_f = paint::font(28.0 * k, 800);
     let small_f = paint::font(14.0 * k, 400);
     let row_f = paint::font(16.0 * k, 400);
     let row_b = paint::font(16.0 * k, 700);
-    let title = word("@s_last").replacen("{}", &length(s.end.saturating_sub(s.start)), 1);
+    let title = match &s {
+        Some(s) => word("@s_last").replacen("{}", &length(s.end.saturating_sub(s.start)), 1),
+        None if nothing => word("@read_fail").to_owned(),
+        None => word("@set").to_owned(),
+    };
+    let title = cv.fitted(&title, title_f, width - 2.0 * pad);
     cv.text(pad, pad, &title, title_f, pal.white);
     // The tiles.
     let y = pad + 44.0 * k;
     let gap = 10.0 * k;
     let tw = (width - 2.0 * pad - 2.0 * gap) / 3.0;
-    let tiles = [
-        (format!("+{}", s.things), word("@s_things"), accent),
-        (
+    let [things, achievements, of_all] = match &s {
+        Some(s) => [
+            format!("+{}", s.things),
             format!("+{}", s.unlocked),
-            word("@s_unlocked"),
-            [0x6f, 0xe4, 0xcf],
-        ),
-        (
             percent(lang, s.to - s.from),
-            word("@s_whole"),
-            [0xe6, 0xcb, 0x72],
-        ),
+        ],
+        None => [
+            whole.things.0.to_string(),
+            match c.total {
+                0 => unlocked.to_string(),
+                all => format!("{unlocked}/{all}"),
+            },
+            percent(lang, whole.percent).replacen('+', "", 1),
+        ],
+    };
+    let tiles = [
+        (things, word("@s_things"), accent),
+        (achievements, word("@s_unlocked"), [0x6f, 0xe4, 0xcf]),
+        (of_all, word("@s_whole"), [0xe6, 0xcb, 0x72]),
     ];
     for (i, (big, what, rgb)) in tiles.iter().enumerate() {
         let x = pad + i as f32 * (tw + gap);
@@ -466,6 +469,11 @@ fn summary(c: &Config, k: f32, sample: bool) -> Option<paint::Canvas> {
             cv.text_right(width - pad, y, &t, row_b, accent);
             y += 30.0 * k;
         }
+    }
+    if nothing {
+        let how = checklist::text(lang, "@read_fail").1;
+        let how = cv.fitted(how, small_f, width - 2.0 * pad);
+        cv.text(pad, y, &how, small_f, pal.white);
     }
     let gone = word("@s_gone");
     cv.text(pad, height - pad - 38.0 * k, gone, small_f, pal.muted);
@@ -601,6 +609,28 @@ fn nearby(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// At each start there is a card, whether the last session did anything
+    /// or not; it goes as the game is played, and does not come back.
+    #[test]
+    fn the_start_has_its_card_each_time() {
+        let summary_shows = |here, page_open| {
+            card_now(here, false, page_open).is_some_and(|c| c.what == What::Summary)
+        };
+        // (Not while the screen is still black.)
+        assert!(!summary_shows(None, false));
+        STATE.lock().unwrap().first = Instant::now().checked_sub(COMES);
+        assert!(!summary_shows(None, true) && summary_shows(None, false));
+        let c = Config::default();
+        assert!(summary(&c, 1.0, false).is_some() && summary(&c, 1.0, true).is_some());
+        let me = Here {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            ahead: (0.0, 1.0),
+        };
+        assert!(!summary_shows(Some(me), false) && !summary_shows(None, false));
+    }
 
     /// The nearest places, nearest first, none past the range: as going
     /// through all of them with their bearings gave.

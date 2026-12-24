@@ -1768,12 +1768,13 @@ fn ticks_text(ticks: &BTreeMap<String, u32>) -> String {
 
 fn ticks(state: &mut State) -> &mut BTreeMap<String, u32> {
     if state.ticks.is_none() {
-        let (read, frozen) = ticks_from(store::read(FILE));
+        let file = store::read(FILE);
+        state.bases = (file.as_ref())
+            .map(|b| bases_of(&super::decode(b)))
+            .unwrap_or_default();
+        let (read, frozen) = ticks_from(file);
         state.ticks = Some(read);
         state.ticks_frozen = frozen;
-        state.bases = store::read(FILE)
-            .map(|b| bases_of(&super::decode(&b)))
-            .unwrap_or_default();
     }
     state.ticks.get_or_insert_default()
 }
@@ -3062,6 +3063,8 @@ mod tests {
                             | "@simple_view"
                             | "@nearby"
                             | "@nearby_range"
+                            | "@maps"
+                            | "@minimap"
                             | "@window_size"
                             | "@window_side"
                             | "@w_lines"

@@ -53,6 +53,8 @@ mod map;
 mod map_page;
 mod pack;
 mod paint;
+mod round_button;
+mod sizes;
 mod stats_page;
 mod store;
 mod welcome;
@@ -63,7 +65,12 @@ pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding, on_game_m
 use host::host;
 pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, Screen, set_host};
 pub use map::{map_focused, map_moves};
+pub use map_page::{
+    Close, GameMap, MiniMap, OverMap, Shown, Sign, Signs, minimap_place, over_filter_input,
+    over_filter_open, over_filter_pointer, over_filter_wheel, over_map_shown,
+};
 pub use pack::{PACK_FILE, open_pack};
+pub use sizes::{Sizes, game_sizes};
 pub use store::{kept_file, move_file_in, move_in};
 
 /// A program with the achievements built in (VODKA) creates a named event
@@ -619,7 +626,7 @@ fn ticks_copied(name: &str) -> Option<String> {
 fn backup_time(name: &str) -> Option<u64> {
     let stamp = name.strip_prefix(BACKUP_PREFIX)?.strip_suffix(".txt")?;
     let (date, time) = stamp.split_once('-')?;
-    if date.len() != 8 || time.len() != 6 {
+    if date.len() != 8 || time.len() != 6 || !stamp.is_ascii() {
         return None;
     }
     let n = |s: &str| s.parse::<i64>().ok();
@@ -759,6 +766,11 @@ fn as_listed(title: u32, id: u32) -> u32 {
     } else {
         id
     }
+}
+
+/// How many achievements are unlocked.
+fn unlocked_so_far() -> usize {
+    progress().values().filter(|g| g.unlocked()).count()
 }
 
 /// Progress kept under an id the list does not have, put under its own.
@@ -1231,6 +1243,13 @@ pub(crate) struct Config {
     /// The screen the page shows on, by its number (`Screen`), where the game
     /// is on another; 0: over the game.
     pub(crate) second: u8,
+    /// Which map the places are on.
+    pub(crate) maps: map::MapOn,
+    /// The places on the game's minimap (`minimap_places`); None: as on its
+    /// map ([`Config::on_minimap`]).
+    pub(crate) minimap: Option<bool>,
+    /// The game draws them itself, where it can (`places_drawn_by`).
+    pub(crate) by_the_game: bool,
     /// The achievements are ticked by hand on the page.
     pub(crate) edit: bool,
     /// The play recorder (`rejestrator`); None: on in a test version.
@@ -1259,6 +1278,7 @@ pub(crate) struct Config {
     /// the settings above put them.
     pub(crate) notice_at: Option<(u16, u16)>,
     pub(crate) nearby_at: Option<(u16, u16)>,
+    pub(crate) filter_at: Option<(u16, u16)>,
     pub(crate) summary_at: Option<(u16, u16)>,
     pub(crate) guide_at: Option<(u16, u16)>,
     pub(crate) list_at: Option<(u16, u16)>,
@@ -1271,6 +1291,26 @@ const SIZES: [u16; 8] = [80, 90, 100, 110, 120, 140, 160, SIZE_FULL];
 
 /// How far the "nearby" mark may look, in metres.
 const NEARBY_RANGES: [u32; 6] = [100, 200, 300, 500, 800, 1000];
+
+impl Config {
+    /// Whether our places show on the game's own map.
+    fn on_games_map(&self) -> bool {
+        self.maps != map::MapOn::Page
+    }
+
+    /// Whether they show on its minimap: where they do on its map, unless
+    /// set otherwise.
+    fn on_minimap(&self) -> bool {
+        self.minimap.unwrap_or(self.on_games_map())
+    }
+
+    /// Its switch the other way; back to what it is by itself: it goes with
+    /// the map again.
+    fn minimap_switched(&self) -> Option<bool> {
+        let next = !self.on_minimap();
+        (next != self.on_games_map()).then_some(next)
+    }
+}
 
 impl Default for Config {
     fn default() -> Self {
@@ -1306,6 +1346,9 @@ impl Default for Config {
             veil: true,
             mark: true,
             second: 0,
+            maps: map::MapOn::Both,
+            minimap: None,
+            by_the_game: true,
             edit: false,
             recorder: None,
             tutorial: true,
@@ -1318,6 +1361,7 @@ impl Default for Config {
             near: true,
             notice_at: None,
             nearby_at: None,
+            filter_at: None,
             summary_at: None,
             guide_at: None,
             list_at: None,
@@ -1408,6 +1452,16 @@ game_map = on
 ; its keys and pad; the page's key takes them for the page again, and pressed once more
 ; closes it.
 second_monitor = off
+; Where the map's places show: on the mod's own map (mod), on the game's map while you have
+; it open (game; those the game marks itself are left to it), or on both.
+places_on = both
+; The nearest of those places on the game's minimap too, while it shows (the kinds switched
+; on in the map's filter, without the ones done): on, off, or auto (on where places_on is
+; game or both).
+minimap_places = auto
+; Who draws them on the game's map as it is open: the game itself, as icons like its own
+; (game: the map's cross goes to them; where it cannot, the mod does), or the mod (mod).
+places_drawn_by = game
 ; Whether you can tick the achievements yourself on their list (only in the mod: nothing
 ; is sent anywhere): on or off.
 edit_achievements = off
@@ -1434,6 +1488,8 @@ tutorial = on
 notice_place = auto
 ; The \"nearby\" mark (auto: at the right, a third down):
 nearby_place = auto
+; The filter on the game's own map (auto: beside the game's, at the left):
+filter_place = auto
 ; The last session's summary (auto: in the middle of the screen):
 summary_place = auto
 ; The arrow to a place chosen on the map (auto: at the top, in the middle):
@@ -1489,7 +1545,6 @@ fn switch(value: &str) -> Option<bool> {
     }
 }
 
-/// A key setting: a key's name, or `off`.
 /// The modifiers a page's key can be held with.
 pub const MOD_CTRL: u8 = 1;
 pub const MOD_SHIFT: u8 = 2;
@@ -1652,6 +1707,17 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
                 .or_else(|| value.parse::<u8>().ok())
                 .map(|v| c.second = v)
                 .is_some(),
+            "places_on" => map::MapOn::parse(value).map(|v| c.maps = v).is_some(),
+            "minimap_places" => {
+                let v = switch(value);
+                c.minimap = v;
+                v.is_some() || value.eq_ignore_ascii_case("auto")
+            }
+            "places_drawn_by" => {
+                let game = value.eq_ignore_ascii_case("game");
+                c.by_the_game = game;
+                game || value.eq_ignore_ascii_case("mod")
+            }
             "edit_achievements" => switch(value).map(|v| c.edit = v).is_some(),
             "tutorial" => switch(value).map(|v| c.tutorial = v).is_some(),
             "popup_lines" => switch(value).map(|v| c.line_popup = v).is_some(),
@@ -1676,7 +1742,8 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             .is_some(),
             "checklist_closest" => switch(value).map(|v| c.aims = v).is_some(),
             "checklist_nearby" => switch(value).map(|v| c.near = v).is_some(),
-            "notice_place" | "nearby_place" | "summary_place" | "guide_place" | "list_place" => {
+            "filter_place" | "notice_place" | "nearby_place" | "summary_place" | "guide_place"
+            | "list_place" => {
                 let element = Element::ALL.into_iter().find(|e| e.key() == key);
                 match (place_setting(value), element) {
                     (Some(at), Some(e)) => {
@@ -1851,8 +1918,6 @@ fn with_setting(text: &str, name: &str, value: &str) -> String {
     out.join(ends) + ends
 }
 
-/// The settings, read once (the file and the names' file are written with
-/// their defaults when missing).
 /// The themes' folder with its example, when there is no folder yet.
 fn write_theme_example() {
     let Some(dir) = path_of(THEMES_DIR) else {
@@ -1864,6 +1929,8 @@ fn write_theme_example() {
     let _ = write_whole(&dir.join("example-dusk.ini"), THEME_EXAMPLE);
 }
 
+/// The settings, read once (the file and the names' file are written with
+/// their defaults when missing).
 fn read_config() -> &'static Config {
     static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(|| {
@@ -4274,6 +4341,16 @@ fn scale(h: u32) -> f32 {
     (h as f32 / 1080.0).max(0.6)
 }
 
+/// The same of what shows over the game: as large as its own texts are.
+fn over_scale(h: u32) -> f32 {
+    scale(h) * sizes::sizes().over()
+}
+
+/// The same of the page, which the player has a size of its own for.
+fn page_scale(h: u32, own: u8) -> f32 {
+    scale(h) * sizes::of_the_page(own, sizes::sizes().over())
+}
+
 /// The mask of a rectangle with corners rounded by `r`, `w` x `h`.
 fn rounded_mask(w: u32, h: u32, r: f32) -> Vec<bool> {
     let (fw, fh) = (w as f32, h as f32);
@@ -4585,7 +4662,7 @@ fn arc(c: &mut paint::Canvas, (cx, cy): (f32, f32), r: f32, t: f32, part: f32, r
 }
 
 fn paint_notice(n: &NoticeData, _w: u32, h: u32) -> Option<Image> {
-    let (c, radius) = notice_canvas(n, scale(h))?;
+    let (c, radius) = notice_canvas(n, over_scale(h))?;
     let (cw, ch) = (c.w, c.h);
     Some(Image {
         width: cw,
@@ -6719,6 +6796,8 @@ enum Glyph {
     Shoulder(&'static str),
     /// The d-pad (PlayStation's with `true`).
     Dpad(bool),
+    /// The round button in a pad's middle (PlayStation's with `true`).
+    Guide(bool),
     /// A key.
     Key(String),
     /// The mouse.
@@ -6872,6 +6951,10 @@ fn glyph(c: &mut paint::Canvas, g: &Glyph, x: f32, cy: f32, k: f32) -> f32 {
                 1.5 * k,
                 light,
             );
+            2.0 * r
+        }
+        Glyph::Guide(playstation) => {
+            round_button::draw(c, *playstation, (x + r, cy), r, pal().white, [0; 3]);
             2.0 * r
         }
         Glyph::Key(name) => {
@@ -7688,7 +7771,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         return welcome::paint(d, shown, w, h);
     }
     use_list_look(&d.config);
-    let k = scale(h) * f32::from(d.config.list_scale) / 100.0;
+    let k = page_scale(h, d.config.list_scale);
     let size = (w as f32 / k, h as f32 / k);
     board().size = size;
     let l = layout(&d.items, size, d.place());
@@ -7818,7 +7901,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     let search_w = (search_end - x - 10.0 * k - opener_w).min(420.0 * k);
     // (No room for it: no click finds it where it last was.)
     *SEARCH_SPOT.lock().unwrap_or_else(PoisonError::into_inner) = (0.0, 0.0);
-    if search_w > 160.0 * k {
+    if search_w > 120.0 * k {
         let sx = search_end - search_w;
         *SEARCH_SPOT.lock().unwrap_or_else(PoisonError::into_inner) = (sx / k, search_end / k);
         if let Some(g) = opener.first() {
@@ -8748,6 +8831,26 @@ fn show_board() {
 /// What the page showed last, for the map to move on it.
 static LAST: Mutex<Option<Arc<BoardData>>> = Mutex::new(None);
 
+/// Whether our places show on the game's own map too.
+pub fn over_games_map() -> bool {
+    config().on_games_map()
+}
+
+/// Whether they show on its minimap.
+pub fn on_the_minimap() -> bool {
+    config().on_minimap()
+}
+
+/// Whether the game is to draw them itself, where it can.
+pub fn signs_by_the_game() -> bool {
+    config().by_the_game
+}
+
+/// What shows there is to be put there anew when this is another.
+pub fn over_map_for() -> impl PartialEq + use<> {
+    (map::over_for(), map_page::over_filter_for())
+}
+
 /// The page without its map, as last painted: what it shows, the output's
 /// size, and the picture.
 type Painted = (Arc<BoardData>, (u32, u32), Image);
@@ -8782,7 +8885,7 @@ fn show(data: Arc<BoardData>) {
 /// The page, with its map if it has one: the page itself is painted once
 /// for all the moves of the map.
 fn paint_page(d: &Arc<BoardData>, scene: Option<&map::Scene>, w: u32, h: u32) -> Option<Image> {
-    let k = scale(h) * f32::from(d.config.list_scale) / 100.0;
+    let k = page_scale(h, d.config.list_scale);
     let rect = d.map_rect((w as f32 / k, h as f32 / k));
     let rect = rect.filter(|_| d.arrange.is_none());
     let (Some(rect), Some(scene)) = (rect, scene) else {
@@ -9120,6 +9223,23 @@ pub fn page_key_pressed() {
             b.close();
             return;
         }
+        if map_page::filter_key() {
+            return;
+        }
+        open_page(&mut b);
+    }
+    ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    show_board();
+}
+
+/// The page opens on the map's tab, from the filter over the game's map.
+pub(crate) fn page_in_place() {
+    {
+        let mut b = board();
+        if b.open {
+            return;
+        }
+        b.filter = Filter::Map;
         open_page(&mut b);
     }
     ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -10389,16 +10509,19 @@ pub enum Element {
     Nearby,
     Summary,
     Guide,
+    /// What is chosen to show on the game's own map.
+    Filter,
     List,
 }
 
 impl Element {
     /// In the order LB and RB go through them.
-    pub const ALL: [Element; 5] = [
+    pub const ALL: [Element; 6] = [
         Element::Notice,
         Element::Nearby,
         Element::Summary,
         Element::Guide,
+        Element::Filter,
         Element::List,
     ];
 
@@ -10409,6 +10532,7 @@ impl Element {
             Element::Nearby => "nearby_place",
             Element::Summary => "summary_place",
             Element::Guide => "guide_place",
+            Element::Filter => "filter_place",
             Element::List => "list_place",
         }
     }
@@ -10422,6 +10546,7 @@ impl Element {
                 Element::Nearby => "@el_nearby",
                 Element::Summary => "@el_summary",
                 Element::Guide => "@el_guide",
+                Element::Filter => "@el_filter",
                 Element::List => "@el_list",
             },
         )
@@ -10434,6 +10559,7 @@ impl Element {
             Element::Nearby => c.nearby_at,
             Element::Summary => c.summary_at,
             Element::Guide => c.guide_at,
+            Element::Filter => c.filter_at,
             Element::List => c.list_at,
         }
     }
@@ -10444,6 +10570,7 @@ impl Element {
             Element::Nearby => &mut c.nearby_at,
             Element::Summary => &mut c.summary_at,
             Element::Guide => &mut c.guide_at,
+            Element::Filter => &mut c.filter_at,
             Element::List => &mut c.list_at,
         } = at;
     }
@@ -10455,6 +10582,7 @@ impl Element {
             Element::Notice => c.popup,
             Element::Nearby => c.nearby,
             Element::Summary => c.summary,
+            Element::Filter => c.maps != map::MapOn::Page,
             Element::Guide | Element::List => true,
         }
     }
@@ -10512,7 +10640,7 @@ const GUIDE_TOP: u32 = 84;
 
 /// Where the arrow's top goes by itself in a game `h` high (`GUIDE_TOP`).
 pub fn guide_top_inset(h: u32) -> u32 {
-    (GUIDE_TOP * h).div_ceil(1080)
+    ((GUIDE_TOP * h) as f32 * sizes::sizes().interface / 1080.0).ceil() as u32
 }
 
 /// Where `e` shows by the settings, without the player's own spot: `size`
@@ -10541,6 +10669,11 @@ fn auto_place(e: Element, c: &Config, (iw, ih): (u32, u32), (w, h): (u32, u32)) 
         Element::Guide => (
             w.saturating_sub(iw) / 2,
             guide_top_inset(h).min(h.saturating_sub(ih)),
+        ),
+        // (Beside the game's own, and as far down.)
+        Element::Filter => (
+            ((106.0 * sizes::unit((w, h))).ceil() as u32).min(w.saturating_sub(iw)),
+            ((110.0 * sizes::unit((w, h))).ceil() as u32).min(h.saturating_sub(ih)),
         ),
         Element::List => (
             side_offset(w as f32, iw as f32, c.list_side).round() as u32,
@@ -11010,15 +11143,16 @@ fn arrange_char(b: &mut Board, ch: char) -> bool {
 /// `e`'s picture as it shows over the game (made up), for an output `area`
 /// big, and how round its corners are.
 fn sample_of(e: Element, c: &Config, (w, h): (u32, u32)) -> Option<(paint::Canvas, f32)> {
-    let k = scale(h);
+    let k = over_scale(h);
     match e {
         Element::Notice => notice_canvas(&sample_data(c.clone()), k),
         Element::Summary | Element::Nearby => {
             Some((corner::sample_card(c, e == Element::Summary, k)?, 16.0 * k))
         }
         Element::Guide => guide::sample(c, h),
+        Element::Filter => map_page::filter_sample(c, k),
         Element::List => {
-            let kl = k * f32::from(c.list_scale) / 100.0;
+            let kl = page_scale(h, c.list_scale);
             let (bw, bh) = page_size((w as f32 / kl, h as f32 / kl));
             let (pw, ph) = ((bw * kl).round() as u32, (bh * kl).round() as u32);
             Some((welcome::list_sketch(c, (pw, ph), kl)?, 18.0 * kl))
@@ -11149,6 +11283,7 @@ fn paint_arrange(d: &BoardData, a: &Arrange, w: u32, h: u32) -> Option<Image> {
             let (mut placed, mut faded) = (Vec::new(), Vec::new());
             for e in [
                 Element::List,
+                Element::Filter,
                 Element::Summary,
                 Element::Nearby,
                 Element::Guide,
@@ -11532,6 +11667,10 @@ enum Row {
     Mark,
     /// The page on another screen.
     Second,
+    /// Which map the places are on.
+    Maps,
+    /// The places on the game's minimap too.
+    Minimap,
     /// The achievements ticked by hand.
     Edit,
     Backup,
@@ -11572,7 +11711,7 @@ fn theme_row() -> usize {
     ROWS.iter().position(|&r| r == Row::Theme).unwrap_or(0)
 }
 
-const ROWS: [Row; 31] = [
+const ROWS: [Row; 33] = [
     Row::HeadControls,
     Row::Key,
     Row::Pad,
@@ -11599,6 +11738,8 @@ const ROWS: [Row; 31] = [
     Row::SimpleView,
     Row::Nearby,
     Row::NearbyRange,
+    Row::Maps,
+    Row::Minimap,
     Row::Mark,
     Row::HeadData,
     Row::Backup,
@@ -12207,6 +12348,15 @@ fn settings_step(row: Row, forward: bool) {
             // (It goes there, or back, at once.)
             put_aside();
         }
+        Row::Maps => {
+            let next = c.maps.step(forward);
+            change_config(|c| c.maps = next, "places_on", next.name());
+        }
+        Row::Minimap => {
+            let next = c.minimap_switched();
+            let value = next.map_or("auto", on_off);
+            change_config(|c| c.minimap = next, "minimap_places", value);
+        }
         Row::Edit => {
             let next = !c.edit;
             change_config(|c| c.edit = next, "edit_achievements", on_off(next));
@@ -12486,6 +12636,8 @@ fn stepped_row(row: Row) -> bool {
             | Row::Veil
             | Row::Mark
             | Row::Second
+            | Row::Maps
+            | Row::Minimap
             | Row::Edit
             | Row::LinePopup
             | Row::Summary
@@ -12512,6 +12664,7 @@ fn is_switch(row: Row) -> bool {
             | Row::Nearby
             | Row::Veil
             | Row::Mark
+            | Row::Minimap
             | Row::Edit
             | Row::ListLook
     )
@@ -12527,6 +12680,7 @@ fn gear_switch(c: &Config, row: Row) -> (bool, &'static str, &'static str) {
         Row::Nearby => c.nearby,
         Row::Veil => c.veil,
         Row::Mark => c.mark,
+        Row::Minimap => c.on_minimap(),
         Row::Edit => c.edit,
         _ => c.custom_list,
     };
@@ -13066,6 +13220,8 @@ fn paint_settings(
                     (name, about)
                 }
             }
+            Row::Maps => checklist::text(d.config.lang, "@maps"),
+            Row::Minimap => checklist::text(d.config.lang, "@minimap"),
             Row::Edit => checklist::text(d.config.lang, "@edit"),
             Row::Backup => (words.set_backup, words.set_backup_detail),
             Row::Restore => (words.set_restore, words.set_restore_detail),
@@ -13110,6 +13266,7 @@ fn paint_settings(
                 | Row::Nearby
                 | Row::Veil
                 | Row::Mark
+                | Row::Minimap
                 | Row::Edit
                 | Row::ListLook,
                 _,
@@ -13134,12 +13291,14 @@ fn paint_settings(
                 | Row::NearbyRange
                 | Row::WindowSize
                 | Row::WindowSide
-                | Row::Second,
+                | Row::Second
+                | Row::Maps,
                 _,
             ) => {
                 let lang = d.config.lang;
                 let t = match row {
                     Row::Second => chosen_screen(&d.config, false),
+                    Row::Maps => d.config.maps.label(lang).to_owned(),
                     Row::SimpleView => checklist::word(
                         lang,
                         if d.config.simple {
@@ -14149,6 +14308,37 @@ mod tests {
     }
 
     #[test]
+    fn the_minimap_goes_with_the_map_unless_set() {
+        let of = |text: &str| {
+            let (c, bad) = parse_config(text);
+            assert!(bad.is_empty(), "{bad:?}");
+            c
+        };
+        // By itself, of a file without it too: with the game's map.
+        for (maps, on) in [("both", true), ("game", true), ("mod", false)] {
+            let set = format!("places_on = {maps}\n");
+            assert_eq!(of(&set).on_minimap(), on, "{maps}");
+            assert_eq!(
+                of(&format!("{set}minimap_places = auto\n")).on_minimap(),
+                on
+            );
+            // As the player set it: whatever the map.
+            for (word, on) in [("on", true), ("off", false)] {
+                let c = of(&format!("{set}minimap_places = {word}\n"));
+                assert_eq!(c.on_minimap(), on, "{maps} {word}");
+            }
+            // The switch: the other way, then with the map again.
+            let mut c = of(&set);
+            c.minimap = c.minimap_switched();
+            assert_eq!((c.minimap, c.on_minimap()), (Some(!on), !on));
+            c.minimap = c.minimap_switched();
+            assert_eq!((c.minimap, c.on_minimap()), (None, on));
+        }
+        assert!(of("").on_minimap() && of(&config_text()).on_minimap());
+        assert_eq!(parse_config("minimap_places = x").1.len(), 1);
+    }
+
+    #[test]
     fn the_places_are_kept_in_the_settings() {
         let (c, bad) = parse_config(
             "notice_place = 812, 40\nlist_place = 0,1000\nguide_place = auto\n\
@@ -14332,7 +14522,7 @@ mod tests {
         let (got, names, mut config) = sample();
         config.lang = Lang::Pl;
         let welcome = Welcome {
-            spot: Spot::Arrange(3),
+            spot: Spot::Arrange,
             again: false,
         };
         let fresh = Arrange {
@@ -14378,7 +14568,7 @@ mod tests {
             let spots = ARRANGE_SPOTS.lock().unwrap();
             (spots.at.clone(), spots.bar.unwrap(), spots.buttons.clone())
         };
-        // All five, wholly on the screen, the chosen one painted last.
+        // All of them, wholly on the screen, the chosen one painted last.
         assert_eq!(at.len(), Element::ALL.len());
         assert_eq!(at.last().unwrap().0, Element::Notice);
         for &(e, [x0, y0, x1, y1]) in &at {
@@ -16301,6 +16491,24 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         map_moves((1.0, 0.0), still, still);
         assert!(map::scene().view.x > at);
+        // What the stick lets go is no longer in the hints, once it rests.
+        let shown = || LAST.lock().unwrap().clone().unwrap();
+        map_moves(still, still, still);
+        assert!(map::scene().chosen.is_some());
+        let before = shown();
+        map_moves(still, still, still);
+        assert!(Arc::ptr_eq(&before, &shown()));
+        for _ in 0..400 {
+            std::thread::sleep(Duration::from_millis(2));
+            map_moves((1.0, 0.0), still, still);
+            if map::scene().chosen.is_none() {
+                break;
+            }
+        }
+        assert!(map::scene().chosen.is_none());
+        assert!(Arc::ptr_eq(&before, &shown()));
+        map_moves(still, still, still);
+        assert!(!Arc::ptr_eq(&before, &shown()));
         // R1 leaves it for the next tab.
         tap(NAV_FILTER);
         assert!(!map_focused() && board().settings.is_some());

@@ -63,7 +63,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 }
 
 /// A number made of some bytes, another for others (FNV-1a).
-fn sum(bytes: &[u8]) -> u64 {
+pub fn sum(bytes: &[u8]) -> u64 {
     (bytes.iter()).fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     })
@@ -133,6 +133,42 @@ unsafe fn ask(at: usize, arguments: &[u64]) -> [u64; 4] {
     returns
 }
 
+/// Where the destination is, if there is one. On the game's thread.
+pub fn destination() -> Option<At> {
+    if !can() {
+        return None;
+    }
+    // SAFETY: known (`can`), and this is the game's thread.
+    let got = unsafe { ask(GET, &[]) }[0];
+    let one = |bits: u64| f32::from_bits(bits as u32);
+    let at = (one(got), one(got >> 32));
+    (got != 0 && at.0.is_finite() && at.1.is_finite()).then_some(at)
+}
+
+/// Sets it. On the game's thread, its code known (`can`).
+fn set(to: At) {
+    let z = crate::here::here().map_or(0.0, |here| here.z);
+    let word = |v: f32| u64::from(v.to_bits());
+    // SAFETY: as it is called.
+    unsafe { ask(SET, &[word(to.0), word(to.1), word(z), 0]) };
+}
+
+/// On the game's thread: the destination was an icon's at `to` that is gone;
+/// it is set there again if there is none now. Whether nothing is left to do
+/// (one is chosen elsewhere, or this one was set).
+pub fn stays(to: At) -> bool {
+    if !can() {
+        return true;
+    }
+    match destination() {
+        Some(at) => (at.0 - to.0).hypot(at.1 - to.1) >= NEAR,
+        None => {
+            set(to);
+            true
+        }
+    }
+}
+
 /// On the game's thread, where it asks for its pad or keys: the one that
 /// waits is set, and looked for.
 pub fn on_the_games_thread() {
@@ -142,10 +178,7 @@ pub fn on_the_games_thread() {
     let mut s = state();
     if let Some(to) = s.wanted.take() {
         s.asked = Some((to, Instant::now(), false));
-        let z = crate::here::here().map_or(0.0, |here| here.z);
-        let word = |v: f32| u64::from(v.to_bits());
-        // SAFETY: known (`can`), and this is the game's thread.
-        unsafe { ask(SET, &[word(to.0), word(to.1), word(z), 0]) };
+        set(to);
     }
     if let Some((to, _, there)) = &mut s.asked {
         // SAFETY: as above.
@@ -159,7 +192,8 @@ pub fn on_the_games_thread() {
 }
 
 /// Each tick of the page's thread: whether the one asked for is there. One
-/// that did not come is handed back, and the game is not asked again.
+/// that did not come is handed back (or the one asked for since), and the
+/// game is not asked again.
 pub fn tick() -> Option<At> {
     let mut s = state();
     let (to, at, there) = s.asked?;
@@ -169,18 +203,20 @@ pub fn tick() -> Option<At> {
     s.asked = None;
     // (Another one may wait by now.)
     let last = s.wanted.is_none();
-    drop(s);
     if there {
+        drop(s);
         tracing::info!(x = to.0, y = to.1, "the game set the destination");
         if last {
             larp_achievements::on_game_map(true);
         }
         return None;
     }
+    let to = s.wanted.take().unwrap_or(to);
+    drop(s);
     CAN.store(2, Ordering::Release);
     WAITS.store(false, Ordering::Release);
     tracing::warn!("the game did not set the destination it was asked for");
-    last.then_some(to)
+    Some(to)
 }
 
 #[cfg(test)]
@@ -200,6 +236,14 @@ mod tests {
         want(Some((1.0, 2.0)));
         assert!(waits());
         want(None);
+        assert!(!waits() && tick().is_none());
+        // One that did not come: the one asked for since is handed back.
+        let long_ago = Instant::now().checked_sub(WITHIN * 2).unwrap();
+        state().asked = Some(((1.0, 2.0), long_ago, false));
+        assert_eq!(tick(), Some((1.0, 2.0)));
+        state().asked = Some(((1.0, 2.0), long_ago, false));
+        want(Some((3.0, 4.0)));
+        assert_eq!(tick(), Some((3.0, 4.0)));
         assert!(!waits() && tick().is_none());
         assert_eq!(std::mem::offset_of!(Call, count), 0x10);
     }

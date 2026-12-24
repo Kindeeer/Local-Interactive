@@ -13,8 +13,8 @@ use super::checklist_page::{
 use super::map::{self, CodeKind, EDGE, Row, Scene, View, cooldown};
 use super::paint::{self, Canvas, Rgb, mix};
 use super::{
-    BoardData, Device, Glyph, Item, PAD, accent_of, chevron, glyphs, guide, pal, pressed_glyph,
-    small_top,
+    BoardData, Device, Glyph, Item, Lang, PAD, accent_of, chevron, glyphs, guide, pal,
+    pressed_glyph, small_top,
 };
 
 /// A part of the page, in units: left, top, right, bottom.
@@ -124,6 +124,18 @@ fn tile_file(z: u32, x: usize, y: usize) -> Result<&'static [u8], u32> {
     }
     Err(WATER)
 }
+
+mod beside;
+mod mini;
+mod over;
+mod signs;
+pub(crate) use beside::{filter_key, filter_sample, over_filter_for};
+pub use beside::{
+    over_filter_input, over_filter_open, over_filter_pointer, over_filter_wheel, over_map_shown,
+};
+pub use mini::{MiniMap, Shown, minimap_place};
+pub use over::{Close, GameMap, OverMap};
+pub use signs::{Sign, Signs};
 
 /// The tiles and pictures looked at last, let go as the page closes.
 #[derive(Default)]
@@ -1444,8 +1456,7 @@ fn opens(ch: char) -> bool {
 }
 
 /// What a place is and where: "Flamingos · Key Lento".
-fn of_what(d: &BoardData, place: usize) -> String {
-    let lang = d.config.lang;
+fn of_what(lang: Lang, place: usize) -> String {
     let p = &map::data().places[place];
     let name = map::place_name(lang, place);
     let layer = map::layer_name(lang, &map::data().layers[p.layer]);
@@ -1608,7 +1619,6 @@ pub(crate) fn no_pack(c: &mut Canvas, d: &BoardData, (x0, x1): (f32, f32), k: f3
     }
 }
 
-/// A card's ground over the map.
 /// How a vehicle or a weapon does, in a card of its own above the one of
 /// what it is, its right end at `right` and its foot at `bottom`: a bar of
 /// each, and the magazine and price as they are.
@@ -1710,19 +1720,29 @@ fn what_about(d: &BoardData, place: usize) -> &'static str {
     if over {
         return "";
     }
-    let layer = &map::data().layers[p.layer];
-    let of_layer = || checklist::about(lang, &format!("l.{}", layer.key)).0;
     // (Beside the checklist its line's own sentence is over the map.)
-    let of_line = || match d.filter {
-        super::Filter::Map if !layer.line.is_empty() => checklist::text(lang, layer.line).1,
-        _ => "",
+    let of_line = matches!(d.filter, super::Filter::Map);
+    what_is(lang, place, of_line)
+}
+
+/// What is said of a place without a word of its own: of its step, its kind,
+/// its layer, or (`of_line`) its line of the checklist.
+fn what_is(lang: Lang, place: usize, of_line: bool) -> &'static str {
+    if map::secret(place) {
+        return "";
+    }
+    let p = &map::data().places[place];
+    let layer = &map::data().layers[p.layer];
+    let line = if of_line && !layer.line.is_empty() {
+        checklist::text(lang, layer.line).1
+    } else {
+        ""
     };
-    let of_kind = map::sub_hint(lang, p);
     [
         checklist::about(lang, p.step).0,
-        of_kind,
-        of_layer(),
-        of_line(),
+        map::sub_hint(lang, p),
+        checklist::about(lang, &format!("l.{}", layer.key)).0,
+        line,
     ]
     .into_iter()
     .find(|t| !t.is_empty())
@@ -1923,7 +1943,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     }
     let name = c.fitted(&name, name_f, room);
     c.text(left, small_top(cy, name_f), &name, name_f, pal().white);
-    let what = of_what(d, place);
+    let what = of_what(lang, place);
     let y = top + 56.0 * k;
     let mut end = right;
     if spots[1].is_some() {
@@ -2257,7 +2277,7 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
                 c.text(x, small_top(cy + 10.0 * k, f), &told, f, accent);
                 x += c.width(&told, f);
             }
-            let what = cut(c, &of_what(d, *place), f, end - x);
+            let what = cut(c, &of_what(lang, *place), f, end - x);
             c.text(x, small_top(cy + 10.0 * k, f), &what, f, pal().subtle);
         }
         Row::Under { layer, done, open } => {
@@ -2446,7 +2466,7 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
                 c.text(x, small_top(cy + 10.0 * k, f), &told, f, accent);
                 x += c.width(&told, f);
             }
-            let what = cut(c, &of_what(d, *place), f, right - x);
+            let what = cut(c, &of_what(lang, *place), f, right - x);
             c.text(x, small_top(cy + 10.0 * k, f), &what, f, pal().muted);
         }
     }

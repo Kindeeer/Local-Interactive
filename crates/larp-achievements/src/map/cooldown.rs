@@ -82,7 +82,7 @@ impl Rule {
         let (mut game, mut real) = (None, None);
         let mut rest = code;
         while !rest.is_empty() {
-            let (what, more) = rest.split_at(1);
+            let (what, more) = rest.split_at_checked(1)?;
             let digits = more
                 .find(|c: char| !c.is_ascii_digit())
                 .unwrap_or(more.len());

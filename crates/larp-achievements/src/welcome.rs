@@ -37,8 +37,8 @@ pub(crate) enum Spot {
     Back(usize),
     /// A page's tab: the mouse's (the shoulder buttons turn the pages).
     Tab(usize),
-    /// The button to the editor of the places, by the page it is on.
-    Arrange(usize),
+    /// The last page's button to the editor of the places.
+    Arrange,
     Go,
 }
 
@@ -52,8 +52,9 @@ const TABS: [&str; PAGES] = ["@wp_start", "@wp_look", "@wp_game", "@wp_list"];
 const START: [Row; 2] = [Row::Language, Row::Checklist];
 const LOOK: [Row; 3] = [Row::Position, Row::Seconds, Row::Sound];
 const GAME: [Row; 3] = [Row::LinePopup, Row::Summary, Row::Nearby];
-const LIST: [Row; 5] = [
+const LIST: [Row; 6] = [
     Row::Second,
+    Row::Maps,
     Row::WindowSize,
     Row::WindowSide,
     Row::SimpleView,
@@ -75,7 +76,6 @@ const DOWNS: [&[Spot]; 4] = [
         Spot::Set(Row::Position),
         Spot::Set(Row::Seconds),
         Spot::Set(Row::Sound),
-        Spot::Arrange(1),
         Spot::Next(1),
     ],
     &[
@@ -85,11 +85,12 @@ const DOWNS: [&[Spot]; 4] = [
     ],
     &[
         Spot::Set(Row::Second),
+        Spot::Set(Row::Maps),
         Spot::Set(Row::WindowSize),
         Spot::Set(Row::WindowSide),
         Spot::Set(Row::SimpleView),
         Spot::Set(Row::Veil),
-        Spot::Arrange(3),
+        Spot::Arrange,
         Spot::Go,
     ],
 ];
@@ -99,11 +100,10 @@ fn page_of(spot: Spot) -> usize {
     match spot {
         Spot::Key | Spot::Pad => 0,
         Spot::Theme(_) | Spot::Accent(_) | Spot::Sound => 1,
-        Spot::Arrange(p) => p.min(PAGES - 1),
         Spot::Set(row) if START.contains(&row) => 0,
         Spot::Set(row) if LOOK.contains(&row) => 1,
         Spot::Set(row) if GAME.contains(&row) || row == Row::NearbyRange => 2,
-        Spot::Set(_) | Spot::Go => PAGES - 1,
+        Spot::Set(_) | Spot::Arrange | Spot::Go => PAGES - 1,
         Spot::Next(p) | Spot::Back(p) | Spot::Tab(p) => p.min(PAGES - 1),
     }
 }
@@ -165,6 +165,7 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
             let half = about.split([';', '；', '。', '.']).next();
             (name, half.unwrap_or(about).trim_end())
         }
+        Row::Maps => checklist::text(lang, "@maps"),
         Row::WindowSize => checklist::text(lang, "@w_size"),
         Row::WindowSide => checklist::text(lang, "@w_side"),
         Row::SimpleView => (word(lang, "@simple_view"), about(lang, "@w_simple")),
@@ -209,6 +210,7 @@ fn value_word(c: &Config, row: Row) -> String {
         Row::SimpleView => word(c.lang, "@view_full").to_owned(),
         Row::NearbyRange => format!("{} m", c.nearby_range),
         Row::Second => super::chosen_screen(c, true),
+        Row::Maps => c.maps.label(c.lang).to_owned(),
         Row::WindowSize => size_word(c),
         _ => side_word(c).to_owned(),
     }
@@ -451,7 +453,7 @@ fn choose(b: &mut Board, spot: Spot) {
         Spot::Next(p) => forward_button(p + 1),
         Spot::Back(p) => back_button(p.saturating_sub(1)),
         Spot::Tab(p) => first(p, theme_now(config()).unwrap_or(0)),
-        Spot::Arrange(_) => return super::open_arrange(b),
+        Spot::Arrange => return super::open_arrange(b),
         Spot::Go => return leave(b),
     };
     if let Some(w) = &mut b.welcome {
@@ -667,7 +669,7 @@ const PADS: [&[(Ink, Part)]; 2] = [
 ];
 
 /// The points of a body's edge, each put where it is drawn by `at`.
-fn edge(
+pub(crate) fn edge(
     from: (f32, f32),
     curves: &[[f32; 6]],
     at: impl Fn(f32, f32) -> (f32, f32),
@@ -1081,8 +1083,7 @@ fn look_page(
     };
     let room = (r - a, e - b);
     picture(s, c, f, room, |k| notice_canvas(&data, k), place)?;
-    preview(s, d, [x, e + 7.0 + 16.0, x1, y1 - ROW - GAP])?;
-    arrange_row(s, d, 1, [x, y1 - ROW, x1, y1], spot, spots)
+    preview(s, d, [x, e + 7.0 + 16.0, x1, y1])
 }
 
 /// The third page: what shows over the game, each switched over a picture
@@ -1151,7 +1152,7 @@ fn list_page(
         setting(s, d, row, [x0, y, mid, y + high], spot, spots);
     }
     let y = y0 + 32.0 + LIST.len() as f32 * (high + 14.0);
-    arrange_row(s, d, PAGES - 1, [x0, y, mid, y + high], spot, spots)?;
+    arrange_row(s, d, [x0, y, mid, y + high], spot, spots)?;
     let x = mid + 32.0;
     s.heading(x, y0, word(c.lang, "@w_preview"));
     // (Paused, the game is blurred behind the list.)
@@ -1187,21 +1188,19 @@ fn list_page(
     Some(())
 }
 
-/// The row with the button to the editor of the places (on `page`): its
-/// name, what it does, and the button (filled with the accent, the move
+/// The row with the button to the editor of the places: its name, what it does, and the button (filled with the accent, the move
 /// mark in it), the confirm button before it when chosen. It stands out:
 /// tinted with the accent, its mark at the left.
 fn arrange_row(
     s: &mut Sheet,
     d: &BoardData,
-    page: usize,
     at: Area,
     spot: Spot,
     spots: &mut Vec<Hit>,
 ) -> Option<()> {
     let lang = d.config.lang;
     let accent = accent_of(&d.config);
-    let me = Spot::Arrange(page);
+    let me = Spot::Arrange;
     let on = spot == me;
     s.frame(at, on, accent);
     let [x0, y, x1, y1] = at;
@@ -1823,7 +1822,7 @@ fn footer(
         Spot::Key | Spot::Pad | Spot::Sound | Spot::Set(_) => words.change,
         Spot::Next(_) => &next,
         Spot::Back(_) => words.back,
-        Spot::Arrange(_) => word(lang, "@enter"),
+        Spot::Arrange => word(lang, "@enter"),
         _ => word(lang, "@w_pick"),
     };
     let sides = [Press::FilterBack, Press::Filter];
@@ -1893,10 +1892,9 @@ mod tests {
     fn every_spot_is_reached() {
         let seen = reached();
         // The openers, two settings and the button; the themes, accents,
-        // the sound, three settings, the places' editor and two buttons;
-        // four settings and two buttons; five settings, the places' editor
+        // the sound, three settings and two buttons; four settings and two buttons; six settings, the places' editor
         // and two buttons.
-        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 1 + 2) + 6 + 8);
+        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 2) + 6 + 9);
         for page in 0..PAGES {
             assert!(seen.contains(&first(page, 4)));
             assert!(seen.contains(&forward_button(page)));
@@ -1927,17 +1925,13 @@ mod tests {
         // The buttons: back beside forward, both up to the last setting.
         assert_eq!(moved(Spot::Go, NAV_LEFT, 4, 2), Spot::Back(3));
         assert_eq!(moved(Spot::Back(3), NAV_RIGHT, 4, 2), Spot::Go);
-        assert_eq!(moved(Spot::Back(3), NAV_UP, 4, 2), Spot::Arrange(3));
-        assert_eq!(
-            moved(Spot::Set(Row::Veil), NAV_DOWN, 4, 2),
-            Spot::Arrange(3)
-        );
-        assert_eq!(
-            moved(Spot::Set(Row::Sound), NAV_DOWN, 4, 2),
-            Spot::Arrange(1)
-        );
-        assert_eq!(moved(Spot::Arrange(1), NAV_DOWN, 4, 2), Spot::Next(1));
-        assert_eq!(page_of(Spot::Arrange(1)), 1);
+        assert_eq!(moved(Spot::Back(3), NAV_UP, 4, 2), Spot::Arrange);
+        let veil = Spot::Set(Row::Veil);
+        assert_eq!(moved(veil, NAV_DOWN, 4, 2), Spot::Arrange);
+        assert_eq!(moved(Spot::Arrange, NAV_DOWN, 4, 2), Spot::Go);
+        assert_eq!(page_of(Spot::Arrange), PAGES - 1);
+        let sound = Spot::Set(Row::Sound);
+        assert_eq!(moved(sound, NAV_DOWN, 4, 2), Spot::Next(1));
         assert_eq!(moved(Spot::Next(0), NAV_LEFT, 4, 2), Spot::Next(0));
         // The pages turn round.
         assert_eq!(turned(PAGES - 1, true), 0);
@@ -2123,21 +2117,19 @@ mod tests {
             );
         }
         // The button to the editor of the places chosen, on a pad.
-        for page in [1, PAGES - 1] {
-            let spot = Spot::Arrange(page);
-            let config = Config {
-                lang: Lang::Pl,
-                ..Config::default()
-            };
-            let d = data(config, Device::Xbox, spot);
-            let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
-            png(
-                &dir.join(format!("page{}-arrange.png", page + 1)),
-                image.width,
-                image.height,
-                &image.pixels,
-            );
-        }
+        let spot = Spot::Arrange;
+        let config = Config {
+            lang: Lang::Pl,
+            ..Config::default()
+        };
+        let d = data(config, Device::Xbox, spot);
+        let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
+        png(
+            &dir.join("page4-arrange.png"),
+            image.width,
+            image.height,
+            &image.pixels,
+        );
     }
 
     /// The editor of the places in Polish at 1920x1080 as PNG files, over a

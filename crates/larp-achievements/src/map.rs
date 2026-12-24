@@ -1000,7 +1000,7 @@ const CHECKLIST: usize = 0;
 const TAB: usize = 1;
 
 /// What the map lists, made anew when a tick or a layer changes.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Lists {
     /// The places it shows, and whether each is done.
     pub(crate) pins: Vec<(usize, bool)>,
@@ -1380,6 +1380,208 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
         s.large = None;
     }
     s.lists = Some(Arc::new(lists));
+}
+
+/// Which map the places are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MapOn {
+    /// The page's own.
+    Page,
+    /// The game's own, as the player has it open.
+    Game,
+    Both,
+}
+
+impl MapOn {
+    pub(crate) const ALL: [MapOn; 3] = [MapOn::Both, MapOn::Page, MapOn::Game];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            MapOn::Page => "mod",
+            MapOn::Game => "game",
+            MapOn::Both => "both",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<MapOn> {
+        let value = value.to_ascii_lowercase();
+        MapOn::ALL.into_iter().find(|m| m.name() == value)
+    }
+
+    pub(crate) fn label(self, lang: Lang) -> &'static str {
+        checklist::word(
+            lang,
+            match self {
+                MapOn::Page => "@maps_mod",
+                MapOn::Game => "@maps_game",
+                MapOn::Both => "@maps_both",
+            },
+        )
+    }
+
+    /// The next one, or the one before.
+    pub(crate) fn step(self, forward: bool) -> MapOn {
+        let all = MapOn::ALL;
+        let at = all.iter().position(|&m| m == self).unwrap_or(0);
+        all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()]
+    }
+}
+
+/// The kinds of places the game marks on its own map by itself: none of
+/// ours is put over its signs there.
+const THE_GAMES: [&str; 28] = [
+    "story",
+    "tasks",
+    "strangers",
+    "contacts",
+    "guns",
+    "clothes",
+    "hair",
+    "tattoos",
+    "mods",
+    "spray",
+    "garages",
+    "smash",
+    "banks",
+    "payday",
+    "stickups",
+    "food",
+    "bars",
+    "gyms",
+    "safehouses",
+    "golfing",
+    "golf",
+    "range",
+    "races",
+    "medals",
+    "fuel",
+    "transit",
+    "emergency",
+    "helipads",
+];
+
+/// The kinds it marks itself once they are done: until then ours show.
+const THE_GAMES_ONCE_DONE: [&str; 2] = ["gangs", "meditation"];
+
+/// Whether the game's own map has the places of this layer.
+pub(crate) fn games_own(layer: usize) -> bool {
+    THE_GAMES.contains(&data().layers[layer].key)
+}
+
+/// How many kinds the game marks itself.
+#[cfg(test)]
+pub(crate) fn games_kinds() -> usize {
+    let known = |k: &str| data().layers.iter().any(|l| l.key == k);
+    assert!(THE_GAMES_ONCE_DONE.iter().all(|k| known(k)));
+    THE_GAMES.len()
+}
+
+/// The places the game marks itself.
+pub(crate) fn games_places() -> &'static [usize] {
+    static ALL: OnceLock<Vec<usize>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let own = (0..data().layers.len()).filter(|&l| games_own(l));
+        own.flat_map(|l| data().layers[l].places.clone()).collect()
+    })
+}
+
+/// What the places over the game's map are found for: the layers, whether
+/// those done are hidden, and the checklist's changes.
+pub(crate) fn over_for() -> (Vec<usize>, bool, u64) {
+    let (layers, hide) = {
+        let mut s = state();
+        let layers = s.on().0.iter().copied().filter(|&l| !games_own(l));
+        (layers.collect(), s.hide_done)
+    };
+    (layers, hide, checklist::changes())
+}
+
+/// Whether what shows is locked, as the map's tab has it.
+pub(crate) fn over_locked() -> bool {
+    let mut s = state();
+    s.on();
+    s.locked
+}
+
+/// The filter over the game's map: it is locked there, or let go.
+pub(crate) fn over_lock() {
+    let mut s = state();
+    s.on();
+    s.locked = !s.locked;
+    s.visit = None;
+    s.keep();
+}
+
+/// The filter over the game's map: the ones done are hidden, or shown again.
+pub(crate) fn over_hide() {
+    let mut s = state();
+    s.on();
+    if s.locked {
+        return;
+    }
+    s.hide_done = !s.hide_done;
+    s.keep();
+}
+
+/// A layer there is switched on, or off.
+pub(crate) fn over_layer(layer: usize) {
+    let mut s = state();
+    s.on();
+    if s.locked {
+        return;
+    }
+    let layers = &mut s.on().0;
+    if !layers.remove(&layer) {
+        layers.insert(layer);
+    }
+    s.keep();
+}
+
+/// All the layers the game's map has not itself are switched on; if they
+/// all are, off.
+pub(crate) fn over_whole() {
+    let ours: Vec<usize> = (0..data().layers.len())
+        .filter(|&l| !games_own(l))
+        .collect();
+    let mut s = state();
+    s.on();
+    if s.locked {
+        return;
+    }
+    let layers = &mut s.on().0;
+    if ours.iter().all(|l| layers.contains(l)) {
+        layers.retain(|l| !ours.contains(l));
+    } else {
+        layers.extend(ours);
+    }
+    s.keep();
+}
+
+/// The places of these layers, for the game's own map.
+pub(crate) fn over(layers: &[usize], hide_done: bool) -> Lists {
+    let had = checklist::places_had();
+    let d = data();
+    let mut lists = Lists::default();
+    let of = layers.iter().flat_map(|&l| d.layers[l].places.clone());
+    lists.pins = of
+        .map(|p| (p, had[p].done()))
+        .filter(|&(p, done)| {
+            let its = THE_GAMES_ONCE_DONE.contains(&d.layers[d.places[p].layer].key);
+            !(done && (hide_done || its))
+        })
+        .collect();
+    let mut told = |p: usize| {
+        if had[p] == Had::Tried {
+            lists.robbed.insert(p);
+        }
+    };
+    lists.pins.iter().for_each(|p| told(p.0));
+    let grey = cooldown::grey();
+    lists.cooling = (lists.pins.iter())
+        .map(|p| p.0)
+        .filter(|p| grey.contains(p))
+        .collect();
+    lists
 }
 
 /// Forgets what it was doing, as the page closes or goes elsewhere.
@@ -2064,10 +2266,35 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
             s.views[at] = next;
         } else {
             SLIDES.store(false, Ordering::Relaxed);
+            let chosen = s.chosen[at];
+            drop(s);
+            if focused {
+                hints_follow(chosen);
+            }
             return;
         }
     }
     super::show_map();
+}
+
+/// The place the page's hints were last looked at for, and what they said.
+type Hints = (Option<&'static str>, bool);
+static HINTED: Mutex<Option<(Option<usize>, Hints)>> = Mutex::new(None);
+
+/// The stick chose another place, or let it go: the hints under the map say
+/// what can be done with it. (Once the map rests: the page is painted whole.)
+fn hints_follow(chosen: Option<usize>) {
+    let mut last = HINTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if last.is_some_and(|l| l.0 == chosen) {
+        return;
+    }
+    let now = (tick_word(), chosen.is_some_and(super::guide::can));
+    let same = last.is_some_and(|l| l.1 == now);
+    *last = Some((chosen, now));
+    drop(last);
+    if !same {
+        super::show_board();
+    }
 }
 
 // ------------------------------------------------------------ the rows

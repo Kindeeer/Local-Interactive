@@ -1,0 +1,774 @@
+//! The places on the game's own map: the same pins as on the page's, put
+//! where the game's map has their places as it is moved, turned and tilted.
+//! Those of the kinds the game marks itself are left to it (`map::over`).
+
+use std::time::{Duration, Instant};
+
+use super::beside::{
+    FilterFor, Slab, card_about, card_place, filter_for, filter_picture, filter_place, filter_put,
+};
+use super::*;
+use crate::config;
+
+/// How the game's open map shows, for one of its frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GameMap {
+    /// From a place of the world (x, y, height, 1) to the map's pixels.
+    to: [f32; 16],
+    /// What is in its middle, and how large it is in those pixels.
+    middle: [f32; 3],
+    size: (f32, f32),
+    /// Where it is pointed at (its cross, or the mouse), 0 to 1.
+    pointer: (f32, f32),
+    /// The game points at a sign of its own: its card about that shows.
+    pub on_its_sign: bool,
+}
+
+/// `a`, then `b` (rows by columns, as the game keeps them).
+fn then(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+    std::array::from_fn(|i| (0..4).map(|j| a[i / 4 * 4 + j] * b[j * 4 + i % 4]).sum())
+}
+
+impl GameMap {
+    /// Of the four steps the game draws it by, one after the other, and how
+    /// large it says it is; None where these are not a map's: what is in its
+    /// middle has to be there.
+    ///
+    /// On a screen wider than 16:9 (or less wide) the last step is of
+    /// another size than the one told: it is drawn by that step and then
+    /// stretched to the size told, and so is what is had of it here.
+    pub fn new(
+        steps: &[[f32; 16]; 4],
+        middle: [f32; 3],
+        size: (f32, f32),
+        pointer: (f32, f32),
+    ) -> Option<GameMap> {
+        let mut to = then(&then(&then(&steps[0], &steps[1]), &steps[2]), &steps[3]);
+        let drawn = (steps[3][0] * 2.0, steps[3][5] * -2.0);
+        let sane = |v: f32| (100.0..=16_384.0).contains(&v);
+        if ![size.0, size.1, drawn.0, drawn.1].into_iter().all(sane) {
+            return None;
+        }
+        for row in to.as_chunks_mut::<4>().0 {
+            row[0] *= size.0 / drawn.0;
+            row[1] *= size.1 / drawn.1;
+        }
+        if !to.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let on = |v: f32, of: f32| if v.is_finite() { v / of } else { 0.5 };
+        let map = GameMap {
+            to,
+            middle,
+            size,
+            pointer: (on(pointer.0, drawn.0), on(pointer.1, drawn.1)),
+            on_its_sign: false,
+        };
+        let (x, y) = map.at(middle)?;
+        ((x - 0.5).abs() < 0.01 && (y - 0.5).abs() < 0.01).then_some(map)
+    }
+
+    /// As [`Self::new`], of the minimap: the player is in it, not in its
+    /// middle.
+    pub fn radar(steps: &[[f32; 16]; 4], player: [f32; 3], size: (f32, f32)) -> Option<GameMap> {
+        let map = GameMap {
+            to: then(&then(&then(&steps[0], &steps[1]), &steps[2]), &steps[3]),
+            middle: player,
+            size,
+            pointer: (0.5, 0.5),
+            on_its_sign: false,
+        };
+        let sane = |v: f32| (100.0..=16_384.0).contains(&v);
+        if !map.to.iter().all(|v| v.is_finite()) || !sane(size.0) || !sane(size.1) {
+            return None;
+        }
+        let (x, y) = map.at(player)?;
+        ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y)).then_some(map)
+    }
+
+    pub(super) fn middle(&self) -> [f32; 3] {
+        self.middle
+    }
+
+    pub(super) fn size(&self) -> (f32, f32) {
+        self.size
+    }
+
+    /// Where a place is on it, in its pixels.
+    pub(super) fn pixel(&self, place: [f32; 3]) -> Option<(f32, f32)> {
+        let (x, y) = self.at(place)?;
+        Some((x * self.size.0, y * self.size.1))
+    }
+
+    /// Where a place is on it, 0 to 1 of its width and height (beyond that
+    /// it does not show); None: behind who looks.
+    fn at(&self, [x, y, z]: [f32; 3]) -> Option<(f32, f32)> {
+        let t = &self.to;
+        let on = |i: usize| x * t[i] + y * t[4 + i] + z * t[8 + i] + t[12 + i];
+        let w = on(3);
+        (w > 1e-3).then(|| (on(0) / w / self.size.0, on(1) / w / self.size.1))
+    }
+
+    /// Between this one and `next`, `t` of the way.
+    #[must_use]
+    pub fn between(&self, next: &GameMap, t: f32) -> GameMap {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        GameMap {
+            to: std::array::from_fn(|i| mix(self.to[i], next.to[i])),
+            middle: std::array::from_fn(|i| mix(self.middle[i], next.middle[i])),
+            size: next.size,
+            pointer: next.pointer,
+            on_its_sign: next.on_its_sign,
+        }
+    }
+
+    /// Whether it is pointed at by its cross, which stays in its middle (the
+    /// mouse goes about).
+    pub fn by_cross(&self) -> bool {
+        (self.pointer.0 - 0.5).abs() < 0.004 && (self.pointer.1 - 0.5).abs() < 0.004
+    }
+
+    /// It shows as `was` did, to less than a unit: it stands (once moved it
+    /// creeps on by next to nothing for a second).
+    pub fn stands_as(&self, was: &GameMap) -> bool {
+        let [x, y, z] = was.middle;
+        [[x, y, z], [x + 100.0, y, z], [x, y + 100.0, z]]
+            .into_iter()
+            .all(|p| {
+                (self.at(p).zip(was.at(p)))
+                    .is_some_and(|(a, b)| (a.0 - b.0).abs().max((a.1 - b.1).abs()) < 0.0007)
+            })
+    }
+
+    /// Where in the world its middle has to go for what shows at `at` (0 to
+    /// 1) to be in the middle.
+    fn centred(&self, at: (f32, f32)) -> Option<(f32, f32)> {
+        let [x, y, z] = self.middle;
+        let far = 10.0;
+        let (o, e, n) = (
+            self.at([x, y, z])?,
+            self.at([x + far, y, z])?,
+            self.at([x, y + far, z])?,
+        );
+        let (ax, ay) = ((e.0 - o.0) / far, (e.1 - o.1) / far);
+        let (bx, by) = ((n.0 - o.0) / far, (n.1 - o.1) / far);
+        let (dx, dy) = (at.0 - o.0, at.1 - o.1);
+        let area = ax * by - ay * bx;
+        let to = (
+            x + (dx * by - dy * bx) / area,
+            y + (dy * ax - dx * ay) / area,
+        );
+        (to.0.is_finite() && to.1.is_finite()).then_some(to)
+    }
+
+    /// Metres a unit (1080 of them its height, on a screen less wide than
+    /// 16:9 1920 its width) across its middle.
+    pub(super) fn metres(&self) -> f32 {
+        let [x, y, z] = self.middle;
+        let far = 50.0;
+        let across = (self.at([x - far, y, z]).zip(self.at([x + far, y, z])))
+            .map_or(0.0, |(a, b)| {
+                (b.0 - a.0).hypot((b.1 - a.1) * self.size.1 / self.size.0)
+            });
+        let units = across * (self.size.0 * 1080.0 / self.size.1).max(1920.0)
+            / crate::sizes::sizes().interface;
+        (2.0 * far / units.max(1e-3)).clamp(0.02, 200.0)
+    }
+}
+
+/// The pins' size, in units: as large as the game's own signs, which stay so
+/// however near its map is.
+pub(super) const RADIUS: f32 = 14.2;
+
+/// How much farther apart than on the page's map pins are to be for each to
+/// show, at so many metres a unit and the pins so large: from afar the
+/// game's map is to be seen between them.
+fn apart(m: f32, large: f32) -> f32 {
+    (1.0 + 0.7 * (m / 0.8).max(1.0).log2()).min(3.1) * large
+}
+
+/// Farther than this, in metres a unit, the services do not show.
+const SERVICES: f32 = 2.6;
+
+/// The game's own sign of a place stands on it: so far to each side and up,
+/// in units (at its usual size).
+const SIGN: (f32, f32) = (15.0, 40.0);
+
+/// Where a pin of radius `r` goes, for none of the game's signs (each
+/// standing on one of `signs`) to be under it: below the sign.
+fn clear_of((x, y): (f32, f32), r: f32, signs: &[(f32, f32)], k: f32) -> (f32, f32) {
+    let covers = |s: &&(f32, f32)| {
+        (x - s.0).abs() < r + SIGN.0 * k && y > s.1 - SIGN.1 * k - r && y < s.1 + r + 2.0 * k
+    };
+    // (Of several, the lowest.)
+    (signs.iter().filter(covers))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or((x, y), |s| (x, s.1 + r + 2.0 * k))
+}
+
+/// The game's card about the sign pointed at: beside the pointer, from so
+/// far to so far at its right, and as far up as down (the tallest), in units.
+/// Too near the right edge it is at the left.
+const ITS_CARD: (f32, f32, f32) = (58.0, 622.0, 330.0);
+
+/// Whether a pin at `(x, y)` would be over that card, the pointer at `p` and
+/// the game's texts `text` large.
+fn over_its_card((x, y): (f32, f32), p: (f32, f32), wide: f32, text: f32) -> bool {
+    let (from, to, high) = (ITS_CARD.0, ITS_CARD.1 * text, ITS_CARD.2 * text);
+    let right = p.0 + to <= wide;
+    let beside = if right { x - p.0 } else { p.0 - x };
+    (from..to).contains(&beside) && (y - p.1).abs() < high
+}
+
+/// A pin near the pointer: its place, how far from it in units, and where in
+/// the world the map's middle has to go for the pin to be there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Close {
+    pub place: usize,
+    pub far: f32,
+    pub to: (f32, f32),
+}
+
+/// So near the cross is drawn to a pin, in units, at so many metres a unit:
+/// farther where the map is close, and its pins far from each other.
+fn drawn_from(m: f32) -> f32 {
+    70.0 * (0.55 / m).sqrt().clamp(1.0, 1.7)
+}
+
+/// The places, and which of them stand for others.
+#[derive(Default)]
+pub(super) struct Found {
+    /// The places, and what they were found for: the layers and the
+    /// checklist's changes.
+    pub(super) lists: map::Lists,
+    of: Option<(Vec<usize>, bool, u64)>,
+    /// Which stand for which, at so many metres a unit.
+    pub(super) bunches: (f32, Vec<map::Bunch>),
+}
+
+impl Found {
+    /// Finds them, the pins `apart` as far as on the page's map at `m`
+    /// metres a unit; those done are hidden where chosen so, or `only`
+    /// those not done are asked for. The checklist's changes they are of.
+    pub(super) fn look(&mut self, m: f32, apart: f32, only: bool) -> u64 {
+        let mut now = map::over_for();
+        let changes = now.2;
+        now.1 |= only;
+        if self.of.as_ref() != Some(&now) {
+            self.lists = map::over(&now.0, now.1);
+            self.of = Some(now);
+            self.bunches = (0.0, Vec::new());
+        }
+        if self.bunches.0 != m {
+            let mut lists = self.lists.clone();
+            lists
+                .pins
+                .retain(|p| m <= SERVICES || !Style::of(p.0).service);
+            self.bunches = (m, map::bunches(&lists, m * apart));
+        }
+        changes
+    }
+
+    /// The same for the open map; also how many metres a unit it was for.
+    pub(super) fn look_on(&mut self, map: &GameMap) -> (f32, u64) {
+        // (In steps, for the same ones to stay together as it is zoomed.)
+        let m = 2f32.powf((map.metres().log2() * 3.0).round() / 3.0);
+        let large = crate::sizes::sizes().on_the_map();
+        (m, self.look(m, apart(m, large), false))
+    }
+
+    pub(super) fn looks_of(&self, g: &map::Bunch) -> Looks {
+        let style = Style::of(g.place);
+        let cooling = self.lists.cooling.contains(&g.place);
+        let done = g.done && !style.service && !cooling;
+        Looks::Sign {
+            icon: map::data().places[g.place].icon,
+            style,
+            done,
+            robbed: !done && !cooling && self.lists.robbed.contains(&g.place),
+            cooling,
+            chosen: true,
+        }
+    }
+}
+
+/// The pins as last put on it.
+#[derive(Default)]
+pub struct OverMap {
+    /// Those the cross may be drawn to, the nearest first.
+    close: Vec<Close>,
+    found: Found,
+    /// The place under the pointer, and since when.
+    under: Option<(usize, Instant)>,
+    /// The card about one, and what it was painted of (its size, the
+    /// checklist's changes).
+    card: Option<((usize, u32, u64), Slab)>,
+    /// The filter (or how to open it), and what it was painted of.
+    filter: Option<(FilterFor, Slab)>,
+    /// What was painted, to be cleared: left, top, right, bottom.
+    painted: Vec<(i32, i32, i32, i32)>,
+}
+
+/// Where the game's own things are over its map, its texts `text` large, in
+/// units from the left and from the top of a screen `wide` by `high`: no pin
+/// goes there.
+fn taken((x, y): (f32, f32), (wide, high): (f32, f32), text: f32) -> bool {
+    let right = wide - x;
+    // (Its buttons grow by nearly as much.)
+    let grown = 1.0 + (text - 1.0) * 0.85;
+    y < 104.0
+        || x < 108.0 && y < 636.0
+        || right < 330.0 * grown && y > high - 280.0 * grown
+        || right < 280.0 * grown && y < 215.0
+        // (The street's name, from afar.)
+        || x < 345.0 && y > high - 80.0 * text
+}
+
+/// So long the pointer is to be on a pin for its card to show: none flashes
+/// as the map is moved over them.
+const LOOKED_AT: Duration = Duration::from_millis(110);
+
+impl OverMap {
+    /// Whether it is to be drawn again soon though nothing moved: a card is
+    /// about to show.
+    pub fn waits(&self) -> bool {
+        let shows = self.card.as_ref().map(|c| c.0.0);
+        self.under.is_some_and(|u| shows != Some(u.0))
+    }
+
+    /// The pins near the cross as last put there, the nearest first.
+    pub fn close(&self) -> &[Close] {
+        &self.close
+    }
+
+    /// Puts the pins on `px` (`w` by `h`, premultiplied, clear where nothing
+    /// is), as `map` shows; those of the last time go. How many there are.
+    /// `by_the_game`: it draws the signs itself, and only what stands beside
+    /// them is put there.
+    pub fn draw(
+        &mut self,
+        map: &GameMap,
+        px: &mut [u32],
+        (w, h): (u32, u32),
+        by_the_game: bool,
+    ) -> usize {
+        self.clear(px, (w, h));
+        let sizes = crate::sizes::sizes();
+        let large = sizes.on_the_map();
+        let (m, now_changes) = self.found.look_on(map);
+        let data = map::data();
+        let accent = accent_of(config());
+        let k = crate::sizes::unit((w, h));
+        let r = (RADIUS * large * k * 4.0).round() / 4.0;
+        // (Its texts, and ours beside them.)
+        let kt = k * sizes.text;
+        let (wf, hf) = (w as f32, h as f32);
+        let whole = (wf / k, hf / k);
+        let mut shown: Vec<(&map::Bunch, (f32, f32))> = (self.found.bunches.1.iter())
+            .filter_map(|g| {
+                let p = &data.places[g.place];
+                let z = p.z.map_or(map.middle[2], |z| z as f32);
+                let (x, y) = map.at([p.x, p.y, z])?;
+                let at = (x * wf, y * hf);
+                let inside = (0.0..wf).contains(&at.0) && (0.0..hf).contains(&at.1);
+                (inside && !taken((at.0 / k, at.1 / k), whole, sizes.text)).then_some((g, at))
+            })
+            .collect();
+        // (From afar the game shows few of its own.)
+        if m <= SERVICES && !by_the_game {
+            let signs: Vec<(f32, f32)> = (map::games_places().iter())
+                .filter_map(|&p| {
+                    let p = &data.places[p];
+                    let (x, y) = map.at([p.x, p.y, p.z.map_or(map.middle[2], |z| z as f32)])?;
+                    let inside = (-0.02..1.02).contains(&x) && (-0.02..1.06).contains(&y);
+                    inside.then_some((x * wf, y * hf))
+                })
+                .collect();
+            for (_, at) in &mut shown {
+                *at = clear_of(*at, r, &signs, k * large);
+            }
+            // (Moved so, one may be where another of the game's things is.)
+            shown.retain(|(_, at)| !taken((at.0 / k, at.1 / k), whole, sizes.text));
+        }
+        let c = config();
+        let (px0, py0) = (map.pointer.0 * wf, map.pointer.1 * hf);
+        let far = |at: &(f32, f32)| (at.0 - px0).hypot(at.1 - py0);
+        if map.on_its_sign && !by_the_game {
+            let units = |at: (f32, f32)| (at.0 / k, at.1 / k);
+            shown.retain(|(_, at)| {
+                !over_its_card(units(*at), units((px0, py0)), wf / k, sizes.text)
+            });
+        }
+        self.close = (shown.iter())
+            .filter(|(_, at)| far(at) < drawn_from(m) * k)
+            .filter_map(|(g, at)| {
+                let to = map.centred((at.0 / wf, at.1 / hf))?;
+                let (place, far) = (g.place, far(at) / k);
+                Some(Close { place, far, to })
+            })
+            .collect();
+        self.close.sort_by(|a, b| a.far.total_cmp(&b.far));
+        let found = &self.found;
+        let under = |g: &map::Bunch| g.done || found.lists.cooling.contains(&g.place);
+        shown.sort_by(|(a, p), (b, q)| under(b).cmp(&under(a)).then(p.1.total_cmp(&q.1)));
+        let mut had: HashMap<Looks, Option<Arc<Pin>>> = HashMap::new();
+        let area = (w as i32, h as i32);
+        let mut lay = |looks: Looks, r: f32, at: (f32, f32)| {
+            if let Some(p) = had.entry(looks).or_insert_with(|| pin(looks, r, k, accent)) {
+                self.painted.push(put_clear(px, area, at, p));
+            }
+        };
+        let looks_of = |g: &map::Bunch| found.looks_of(g);
+        for (g, (x, y)) in shown.iter().filter(|_| !by_the_game) {
+            lay(looks_of(g), r, (*x, *y));
+            if g.count > 1 {
+                let n = Looks::Count(g.count.min(MOST));
+                lay(n, r * 0.5, (x + r * 0.8, y + r * 0.8));
+            }
+        }
+        // The one pointed at, the nearest: its card.
+        let under = (shown.iter().map(|(g, at)| (g.place, *at, far(at))))
+            // (Beside a sign of the game's, whose card shows too, only the
+            // one right under it.)
+            .filter(|u| {
+                u.2 < if map.on_its_sign {
+                    8.0 * k
+                } else {
+                    r + 7.0 * k
+                }
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let count = shown.len();
+        self.under = under.map(|u| {
+            let was = self.under.filter(|w| w.0 == u.0);
+            was.unwrap_or_else(|| (u.0, Instant::now()))
+        });
+        let of = filter_for(kt);
+        if self.filter.as_ref().is_none_or(|f| f.0 != of) {
+            self.filter = filter_picture(c, &of).map(|s| {
+                filter_put(filter_place((s.w, s.h), (w, h)));
+                (of, s)
+            });
+        }
+        let filter = (self.filter.as_ref()).map(|(_, s)| (s, filter_place((s.w, s.h), (w, h))));
+        let looked_at = self.under.filter(|u| u.1.elapsed() >= LOOKED_AT);
+        if let (Some(u), Some(_)) = (under, looked_at) {
+            // (Larger, as the game's own is.)
+            let it = shown.iter().find(|s| s.0.place == u.0);
+            if let Some((g, at)) = it.filter(|_| !by_the_game) {
+                let r = (r * 5.2).round() / 4.0;
+                let mut lay = |looks: Looks, r: f32, at: (f32, f32)| {
+                    if let Some(p) = pin(looks, r, k, accent) {
+                        self.painted.push(put_clear(px, area, at, &p));
+                    }
+                };
+                lay(looks_of(g), r, *at);
+                if g.count > 1 {
+                    let n = Looks::Count(g.count.min(MOST));
+                    lay(n, r * 0.4, (at.0 + r * 0.8, at.1 + r * 0.8));
+                }
+            }
+            let of = (u.0, kt.to_bits(), now_changes);
+            if self.card.as_ref().is_none_or(|c| c.0 != of) {
+                self.card = card_about(c, u.0, kt).map(|s| (of, s));
+            }
+            if let Some((_, s)) = &self.card {
+                let from = filter.map_or(0.0, |(s, at)| (at.0 + s.w) as f32);
+                let from = if from < wf / 2.0 { from } else { 0.0 };
+                let at = card_place(u.1, (s.w as f32, s.h as f32), (wf, hf), from, k);
+                self.painted.push(s.lay(px, area, at));
+            }
+        } else if self.under.is_none() {
+            self.card = None;
+        }
+        if let Some((s, at)) = filter {
+            self.painted.push(s.lay(px, area, at));
+        }
+        count
+    }
+
+    /// Clears what was put there last; false: nothing was.
+    pub fn clear(&mut self, px: &mut [u32], (w, h): (u32, u32)) -> bool {
+        let had = !self.painted.is_empty();
+        for (x0, y0, x1, y1) in self.painted.drain(..) {
+            for y in y0.max(0)..y1.min(h as i32) {
+                let row = y as usize * w as usize;
+                px[row + x0.max(0) as usize..row + x1.clamp(0, w as i32) as usize].fill(0);
+            }
+        }
+        had
+    }
+}
+
+/// As [`put`], on what is clear: how opaque it is goes along. Where it is.
+fn put_clear(px: &mut [u32], area: (i32, i32), at: (f32, f32), pin: &Pin) -> (i32, i32, i32, i32) {
+    put_part(px, area, at, pin, 256)
+}
+
+/// `much` of 256 of a premultiplied pixel.
+pub(super) fn part(px: u32, much: u32) -> u32 {
+    let rb = (((px & 0x00ff_00ff) * much) >> 8) & 0x00ff_00ff;
+    let ag = ((px >> 8 & 0x00ff_00ff) * much) & 0xff00_ff00;
+    rb | ag
+}
+
+/// The same with only `much` of 256 of it.
+pub(super) fn put_part(
+    px: &mut [u32],
+    (w, h): (i32, i32),
+    (x, y): (f32, f32),
+    pin: &Pin,
+    much: u32,
+) -> (i32, i32, i32, i32) {
+    let side = pin.side as i32;
+    let (x0, y0) = (x.floor() as i32 - side / 2, y.floor() as i32 - side / 2);
+    let (from, to) = ((-x0).clamp(0, side), (w - x0).clamp(0, side));
+    for row in (-y0).max(0)..side.min(h - y0) {
+        if from >= to {
+            break;
+        }
+        let line = &pin.px[(row * side + from) as usize..(row * side + to) as usize];
+        let at = ((y0 + row) * w + x0 + from) as usize;
+        for (under, &(over, through)) in px[at..].iter_mut().zip(line) {
+            if through == 256 {
+                continue;
+            }
+            let mut over = over | (256 - through).min(255) << 24;
+            let mut through = through;
+            if much < 256 {
+                over = part(over, much);
+                through = 256 - (((256 - through) * much) >> 8);
+            }
+            *under = over.wrapping_add(part(*under, through));
+        }
+    }
+    (x0 + from, y0, x0 + to, y0 + side)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As read of the game's open map, tilted (23 December 2026).
+    pub(super) fn seen() -> GameMap {
+        let one = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let look = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 0.70496, -0.70924, 0.0, 0.0, 0.70924, 0.70496, 0.0, 582.46063,
+            -728.425, -2570.169, 1.0,
+        ];
+        let lens = [
+            4.58119, 0.0, 0.0, 0.0, 0.0, 8.14435, 0.0, 0.0, 0.0, 0.0, 3e-05, -1.0, 0.0, 0.0,
+            1.00003, 0.0,
+        ];
+        let screen = [
+            1920.0, 0.0, 0.0, 0.0, 0.0, -1080.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1920.0, 1080.0, 0.0,
+            1.0,
+        ];
+        let middle = [-582.46063, 1033.674, -0.39216];
+        GameMap::new(
+            &[one, look, lens, screen],
+            middle,
+            (3840.0, 2160.0),
+            (1920.0, 1080.0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_place_is_where_the_game_has_it() {
+        let map = seen();
+        let at = |x: f32, y: f32, z: f32| {
+            let (x, y) = map.at([x, y, z]).unwrap();
+            (x * 1920.0, y * 1080.0)
+        };
+        // A tattooist's, whose sign's tip the game had at (371, 219).
+        let (x, y) = at(-1058.8658, 1395.2306, 5.488);
+        assert!(
+            (x - 371.0).abs() < 2.0 && (y - 219.0).abs() < 4.0,
+            "{x} {y}"
+        );
+        // North is up, east is right; higher is higher.
+        assert!(at(-582.0, 1100.0, 0.0).1 < 530.0 && at(-500.0, 1033.0, 0.0).0 > 970.0);
+        assert!(at(-582.0, 1033.0, 50.0).1 < at(-582.0, 1033.0, 0.0).1);
+        // (About half a metre a unit.)
+        assert!(
+            (0.3..1.0).contains(&map.metres()),
+            "{} metres",
+            map.metres()
+        );
+        // Behind who looks there is nothing.
+        assert!(map.at([-582.0, -9000.0, 9000.0]).is_none());
+    }
+
+    /// As read of it at 2560x1080 (23 December 2026): it is told to be
+    /// 5120 wide and drawn by a step for 3840.
+    #[test]
+    fn a_wide_screen_has_its_places_too() {
+        let usual = seen();
+        let one: [f32; 16] = std::array::from_fn(|i| f32::from(u8::from(i % 5 == 0)));
+        let mut screen = one;
+        (screen[0], screen[5], screen[12], screen[13]) = (1920.0, -1080.0, 1920.0, 1080.0);
+        // (To the same height, and a third more to the sides.)
+        let mut lens = one;
+        (lens[0], lens[5], lens[10]) = (3.436, 8.144, 0.0);
+        (lens[11], lens[14], lens[15]) = (-1.0, 1.0, 0.0);
+        let mut look = one;
+        (look[12], look[13], look[14]) = (-500.0, -1000.0, -2570.0);
+        let steps = [one, look, lens, screen];
+        let middle = [500.0, 1000.0, 0.0];
+        let wide = |size| GameMap::new(&steps, middle, size, (1920.0, 1080.0));
+        let map = wide((5120.0, 2160.0)).unwrap();
+        assert!(map.by_cross());
+        assert!(wide((f32::NAN, 2160.0)).is_none() && wide((5120.0, 0.0)).is_none());
+        // As far to the right and up in pixels that are square.
+        let (x, y) = map.pixel([600.0, 1000.0, 0.0]).unwrap();
+        let (u, v) = map.pixel([500.0, 1100.0, 0.0]).unwrap();
+        assert!((y - 1080.0).abs() < 0.1 && (u - 2560.0).abs() < 0.1);
+        assert!(((x - 2560.0) / (1080.0 - v) - 1.0).abs() < 0.01, "{x} {v}");
+        assert!((usual.size.1 - map.size.1).abs() < 0.1);
+    }
+
+    /// What shows somewhere is in the middle once the map's middle is where
+    /// `centred` has it (nearly: it is tilted).
+    #[test]
+    fn a_pin_can_be_put_under_the_cross() {
+        let map = seen();
+        assert!(map.by_cross());
+        let [x, y, z] = map.middle;
+        for (dx, dy) in [(12.0, 0.0), (-9.0, 14.0), (0.0, -20.0)] {
+            let at = map.at([x + dx, y + dy, z]).unwrap();
+            let to = map.centred(at).unwrap();
+            let off = (to.0 - x - dx).hypot(to.1 - y - dy);
+            assert!(off < 0.6, "{off} m");
+        }
+        let mouse = GameMap {
+            pointer: (0.3, 0.5),
+            ..map
+        };
+        assert!(!mouse.by_cross());
+        // Hardly moved it stands; by some metres it does not.
+        let moved = |by: f32| {
+            let mut m = map;
+            m.to[12] += by;
+            m
+        };
+        assert!(map.stands_as(&map) && moved(100.0).stands_as(&map));
+        assert!(!moved(100_000.0).stands_as(&map));
+    }
+
+    #[test]
+    fn it_is_drawn_from_farther_where_the_map_is_close() {
+        assert!((drawn_from(3.0) - 70.0).abs() < 0.1);
+        assert!(drawn_from(0.3) > 90.0 && drawn_from(0.05) < 120.0);
+    }
+
+    #[test]
+    fn no_pin_is_over_the_games_card() {
+        let p = (960.0, 540.0);
+        assert!(over_its_card((1100.0, 560.0), p, 1920.0, 1.0));
+        assert!(!over_its_card((980.0, 560.0), p, 1920.0, 1.0));
+        assert!(!over_its_card((1100.0, 100.0), p, 1920.0, 1.0));
+        assert!(over_its_card((1100.0, 100.0), p, 1920.0, 1.5));
+        assert!(!over_its_card((800.0, 540.0), p, 1920.0, 1.0));
+        // At the right edge it is at the other side.
+        let p = (1700.0, 540.0);
+        assert!(over_its_card((1500.0, 540.0), p, 1920.0, 1.0));
+        assert!(!over_its_card((1800.0, 540.0), p, 1920.0, 1.0));
+    }
+
+    #[test]
+    fn what_is_no_map_is_none() {
+        let zero = [[0.0; 16]; 4];
+        assert!(GameMap::new(&zero, [0.0; 3], (3840.0, 2160.0), (0.0, 0.0)).is_none());
+        let nan = [[f32::NAN; 16]; 4];
+        assert!(GameMap::new(&nan, [0.0; 3], (3840.0, 2160.0), (0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn what_was_painted_goes_again() {
+        let (w, h) = (1920u32, 1080u32);
+        let mut px = vec![0u32; (w * h) as usize];
+        let layer = |key: &str| {
+            let d = map::data();
+            d.layers.iter().find(|l| l.key == key).unwrap()
+        };
+        let there = |px: &[u32]| px.iter().filter(|&&p| p >> 24 == 0xff).count();
+        let (mut over, n, beside) = loop {
+            let of = Some(map::over_for());
+            let mut over = OverMap {
+                found: Found {
+                    of: of.clone(),
+                    ..Found::default()
+                },
+                ..OverMap::default()
+            };
+            over.found.lists.pins = layer("flamingos")
+                .places
+                .clone()
+                .map(|p| (p, false))
+                .collect();
+            // Those the game draws itself are not put there.
+            let n = over.draw(&seen(), &mut px, (w, h), true);
+            let beside = there(&px);
+            let all = over.draw(&seen(), &mut px, (w, h), false);
+            // (Another test may have changed what shows meanwhile.)
+            if over.found.of == of {
+                assert_eq!(all, n);
+                break (over, n, beside);
+            }
+            px.fill(0);
+        };
+        assert!(n > 2 && there(&px) > beside, "{n} pins");
+        assert!(px.iter().any(|p| p >> 24 == 0xff));
+        // Premultiplied: no colour is over its alpha.
+        for p in &px {
+            let [b, g, r, a] = p.to_le_bytes();
+            assert!(a >= b.max(g).max(r).saturating_sub(1), "{p:#x}");
+        }
+        assert!(over.clear(&mut px, (w, h)));
+        assert!(px.iter().all(|&p| p == 0));
+        assert!(!over.clear(&mut px, (w, h)));
+    }
+
+    #[test]
+    fn a_pin_goes_below_the_games_sign() {
+        let signs = [(500.0, 500.0), (900.0, 300.0)];
+        let at = |x: f32, y: f32| clear_of((x, y), 13.0, &signs, 1.0);
+        assert_eq!(at(500.0, 500.0), (500.0, 515.0));
+        assert_eq!(at(505.0, 470.0), (505.0, 515.0));
+        // Beside it, above it or already below it stays.
+        for free in [(540.0, 490.0), (500.0, 440.0), (500.0, 516.0)] {
+            assert_eq!(at(free.0, free.1), free);
+        }
+    }
+
+    /// Each kind left to the game is one there is.
+    #[test]
+    fn the_games_kinds_are_known() {
+        let layers = &map::data().layers;
+        let own = (0..layers.len()).filter(|&l| map::games_own(l)).count();
+        assert_eq!(own, map::games_kinds());
+    }
+
+    #[test]
+    fn fewer_from_afar_and_when_large() {
+        assert!(apart(0.4, 1.0) == 1.0 && apart(6.0, 1.0) > 2.5 && apart(100.0, 1.0) <= 3.1);
+        assert!(apart(0.4, 1.8) == 1.8);
+    }
+
+    #[test]
+    fn the_games_own_things_stay_free() {
+        let is = |x: f32, y: f32, text: f32| taken((x, y), (1920.0, 1080.0), text);
+        assert!(is(900.0, 50.0, 1.0) && is(50.0, 300.0, 1.0));
+        assert!(is(1800.0, 1000.0, 1.0) && is(1800.0, 150.0, 1.0));
+        assert!(!is(960.0, 540.0, 1.0) && !is(50.0, 800.0, 1.0));
+        // Its buttons at its largest texts.
+        assert!(!is(1500.0, 850.0, 1.0) && is(1500.0, 850.0, 1.5));
+        assert!(!is(220.0, 985.0, 1.0) && is(220.0, 985.0, 1.5));
+        // Its buttons are at the bottom on a 16:10 as well.
+        let is = |x: f32, y: f32| taken((x, y), (1920.0, 1200.0), 1.0);
+        assert!(!is(1800.0, 850.0) && is(1800.0, 1150.0));
+    }
+}

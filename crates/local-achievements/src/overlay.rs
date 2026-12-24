@@ -143,6 +143,7 @@ fn game_waited_for() -> bool {
 /// held for it.
 fn board_busy() -> bool {
     page::game_held()
+        || page::over_filter_open()
         || COVERS.load(Ordering::Relaxed)
         || page::arranging()
         || crate::pause::going()
@@ -362,7 +363,16 @@ fn ours(hwnd: HWND) -> bool {
         .any(|w| h == w.load(Ordering::Relaxed))
 }
 
-/// The game's window: this process's largest visible top-level window.
+/// Whether a window of this extended style can be the game's: one that
+/// never comes in front is not. (Where the game's picture is of another
+/// shape than the screen, VODKA has such a one behind it, as large as the
+/// screen, for the black beside the picture.)
+fn may_be_the_games(style: u32) -> bool {
+    style & wm::WS_EX_NOACTIVATE == 0
+}
+
+/// The game's window: this process's largest visible top-level window (that
+/// can come in front).
 fn game_window() -> Option<HWND> {
     unsafe extern "system" fn each(hwnd: HWND, best: LPARAM) -> i32 {
         // SAFETY: `best` is the `(HWND, i64)` handed to `EnumWindows` below.
@@ -370,6 +380,9 @@ fn game_window() -> Option<HWND> {
         // SAFETY: plain queries of a window handle EnumWindows gave.
         unsafe {
             if !own_process(hwnd) || ours(hwnd) || wm::IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            if !may_be_the_games(wm::GetWindowLongPtrW(hwnd, wm::GWL_EXSTYLE) as u32) {
                 return 1;
             }
             let mut r: RECT = std::mem::zeroed();
@@ -1678,13 +1691,13 @@ fn repaint_corner(hwnd: HWND) {
         }
         let (area, front) = (*PLACED.lock().unwrap_or_else(PoisonError::into_inner))?;
         // (On the title screen the game's clocks stand but it draws: the
-        // last session shows there; what is nearby only as it goes on.)
+        // last session shows there alone; what is nearby as it goes on.)
         let running = crate::pause::running();
         if !front || !(running || crate::pause::draws() == Some(true)) {
             return None;
         }
         let card = page::corner_now(crate::here::here(), pressed, page::game_held())?;
-        if !card.left && !running {
+        if card.left == running {
             return None;
         }
         Some((card, area))
@@ -2302,7 +2315,8 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         if down && !was && matches!(vk, 0x0D | 0x20 | 0x1B) {
             TAPPED.store(true, Ordering::Relaxed);
         }
-        let open = page::game_held();
+        let filter = page::over_filter_open();
+        let open = page::game_held() || filter;
         // The gear waits for a key: every key is its (its own key too).
         let mods = held_mods();
         if open && page::capturing_key() {
@@ -2357,7 +2371,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 } else {
                     typed(k.vkCode, k.scanCode)
                 };
-                if let Some(ch) = ch {
+                if let Some(ch) = ch.filter(|_| !filter) {
                     post_with(&BOARD_WINDOW, TYPED, ch as WPARAM);
                 }
             }
@@ -2598,14 +2612,15 @@ fn tick() {
     if WAS_DOWN.swap(down, Ordering::Relaxed) != down && down && game_shown() {
         page::page_key_pressed();
     }
-    if !page::board_open() {
+    let filter = page::over_filter_open();
+    if !page::board_open() && !filter {
         return;
     }
     // (Only shown on another screen: the map goes on, the pad is the game's.)
-    if !page::game_held() {
+    if !page::game_held() && !filter {
         return page::map_moves((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
     }
-    let searching = page::board_searching();
+    let searching = !filter && page::board_searching();
     let keys = [
         (0x26u16, page::NAV_UP),
         (0x28, page::NAV_DOWN),
@@ -2659,11 +2674,11 @@ fn tick() {
         );
         // (The map has the sticks and the triggers as they are, and the
         // editor of the places the left stick.)
-        let on_map = page::map_focused() || page::arranging();
+        let on_map = !filter && (page::map_focused() || page::arranging());
         let triggers = [&LEFT_TRIGGER, &RIGHT_TRIGGER].map(|t| t.pulse());
         // (A large photo of several has the stick to the sides, also on
         // the map.)
-        let turning = page::photo_turns();
+        let turning = !filter && page::photo_turns();
         let side = page::photo_stick(stick(g.sThumbLX));
         let (left, right) = if turning {
             (side == page::NAV_LEFT, side == page::NAV_RIGHT)
@@ -2683,6 +2698,9 @@ fn tick() {
                 bits |= nav;
             }
         }
+    }
+    if filter {
+        return page::over_filter_input(bits);
     }
     page::board_input(bits);
     let (left, right, triggers) = moves;
@@ -3042,6 +3060,296 @@ fn window(class: &str, proc: wm::WNDPROC, click_through: bool) -> HWND {
     }
 }
 
+/// So long after it is read the game's map is on the screen as it was.
+const MAP_BEHIND: std::time::Duration = std::time::Duration::from_millis(40);
+/// How often it is looked whether the game's map is open.
+const MAP_ASKED: std::time::Duration = std::time::Duration::from_millis(60);
+
+/// So long after it is read the minimap is on the screen as it was.
+const RADAR_BEHIND: std::time::Duration = std::time::Duration::from_millis(45);
+
+/// The same window over the game's minimap, while that shows.
+#[derive(Default)]
+struct OverTheMinimap {
+    watch: crate::game_map::RadarWatch,
+    mini: page::MiniMap,
+    sheet: Option<Sheet>,
+    /// What it shows, as last painted.
+    last: Option<((i32, i32, u32, u32), page::GameMap, page::Shown)>,
+    /// How many places are on the window as it is on the screen.
+    pins: usize,
+    /// (For the log: how many were painted and how many of them shown, and
+    /// how long that took.)
+    took: (u32, u32, std::time::Duration),
+}
+
+/// Whether a picture of `now` places is to be shown over one of `was`: an
+/// empty one only takes the last places off.
+fn is_seen(now: usize, was: usize) -> bool {
+    now > 0 || was > 0
+}
+
+impl OverTheMinimap {
+    /// Puts our places on it as it shows now; false: it does not.
+    fn put(&mut self, hwnd: HWND) -> bool {
+        let area = (*PLACED.lock().unwrap_or_else(PoisonError::into_inner))
+            .filter(|p| p.1 && page::on_the_minimap() && !page::game_held())
+            .map(|p| p.0);
+        let now = area.and_then(|(left, top, w, h)| {
+            let shows = self.watch.shows()?;
+            let (x, y, w, h) = page::minimap_place((w, h), shows);
+            Some((
+                (left + x, top + y, w, h),
+                self.watch.look(RADAR_BEHIND)?,
+                shows,
+            ))
+        });
+        let Some((at, map, shows)) = now else {
+            self.hide(hwnd);
+            return false;
+        };
+        if self.last != Some((at, map, shows)) {
+            let (x, y, w, h) = at;
+            if self.sheet.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
+                self.mini = page::MiniMap::default();
+                self.sheet = Sheet::new(w, h);
+            }
+            if let Some(s) = &mut self.sheet {
+                let t = std::time::Instant::now();
+                let pins = self.mini.draw(&map, shows, s.pixels(), (w, h));
+                if is_seen(pins, self.pins) {
+                    s.show(hwnd, x, y);
+                    self.pins = pins;
+                    self.took.1 += 1;
+                }
+                self.took.0 += 1;
+                self.took.2 += t.elapsed();
+            }
+            self.last = Some((at, map, shows));
+        }
+        true
+    }
+
+    fn hide(&mut self, hwnd: HWND) {
+        if let Some(mut s) = self.sheet.take() {
+            s.hide(hwnd);
+            tracing::debug!(
+                painted = self.took.0,
+                shown = self.took.1,
+                each_ms = self.took.2.as_secs_f32() * 1000.0 / self.took.0.max(1) as f32,
+                pins = self.pins,
+                "the minimap is gone"
+            );
+            self.took = Default::default();
+            self.pins = 0;
+            self.watch.shut();
+            self.last = None;
+            behind_the_game_again();
+        }
+    }
+}
+
+/// Which places the game is asked to draw itself (`icons`).
+#[derive(Default)]
+struct ByTheGame {
+    signs: page::Signs,
+    asks: crate::icons::Asks,
+    looked: Option<std::time::Instant>,
+    /// The destination, and whether it was done as it was chosen.
+    chosen: Option<(usize, bool)>,
+}
+
+impl ByTheGame {
+    /// How often those on the open map are found, as it is moved.
+    const ON: std::time::Duration = std::time::Duration::from_millis(120);
+
+    /// The game's map is open and shows this, or is shut: then there are
+    /// none (see `icons`).
+    fn look(&mut self, map: Option<&page::GameMap>) {
+        let Some(map) = map else {
+            self.asks.want(&[], 0, 0.0);
+            self.chosen = None;
+            return;
+        };
+        if self.looked.is_some_and(|t| t.elapsed() < Self::ON) {
+            return;
+        }
+        let placed = *PLACED.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((area, true)) = placed else {
+            return;
+        };
+        if page::game_held() || !crate::icons::can() {
+            return;
+        }
+        self.looked = Some(std::time::Instant::now());
+        let Some(here) = crate::here::here() else {
+            return;
+        };
+        let drawn = crate::icons::drawn_by_the_game();
+        let mut signs = if drawn {
+            self.signs.on(map)
+        } else {
+            Vec::new()
+        };
+        // (The one that is the destination stays, wherever, till it is done.)
+        let chosen =
+            (crate::icons::chosen().filter(|_| drawn)).and_then(|p| Some((p, self.signs.of(p)?)));
+        self.chosen = chosen.map(|(p, (sign, done))| {
+            let was = self.chosen.filter(|c| c.0 == p).is_none_or(|c| c.1);
+            if (!done || was) && signs.iter().all(|s| s.place != p) {
+                signs.push(sign);
+            }
+            (p, done && was)
+        });
+        self.asks.want(&signs, area.3 as i32, here.z);
+    }
+}
+
+/// The window over the game's own map, and its thread: our places on it
+/// while the player has it open. Nothing is painted while it stands still,
+/// and nothing is kept while it is shut.
+fn over_the_games_map(hwnd: HWND) {
+    let mut watch = crate::game_map::Watch::default();
+    let mut over = page::OverMap::default();
+    let mut sheet: Option<Sheet> = None;
+    let mut last = None;
+    let mut filtered = false;
+    let mut minimap = OverTheMinimap::default();
+    let mut icons = ByTheGame::default();
+    let mut sizes = crate::game_map::Follow::NEW;
+    // Since when the map stands, and how it shows since then.
+    let mut stood: Option<(std::time::Instant, page::GameMap)> = None;
+    // (For the log: how many were painted, and how long that and showing
+    // them took.)
+    let mut took = (
+        0u32,
+        std::time::Duration::ZERO,
+        std::time::Duration::ZERO,
+        0usize,
+    );
+    loop {
+        // SAFETY: this thread's own messages.
+        unsafe {
+            let mut msg: wm::MSG = std::mem::zeroed();
+            while wm::PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, wm::PM_REMOVE) != 0 {
+                wm::DispatchMessageW(&msg);
+            }
+        }
+        sizes.look();
+        let area = (*PLACED.lock().unwrap_or_else(PoisonError::into_inner))
+            .filter(|p| p.1 && page::over_games_map() && !page::game_held())
+            .map(|p| p.0)
+            .filter(|_| crate::game_map::Watch::open());
+        let now = area.and_then(|area| Some((area, watch.look(MAP_BEHIND)?)));
+        icons.look(now.as_ref().map(|n| &n.1));
+        let Some((area, map)) = now else {
+            if let Some(mut s) = sheet.take() {
+                s.hide(hwnd);
+                page::over_map_shown(false);
+                crate::drawn::shows(false);
+                let each = |d: std::time::Duration| d.as_secs_f32() * 1000.0 / took.0.max(1) as f32;
+                tracing::debug!(
+                    painted = took.0,
+                    paint_ms = each(took.1),
+                    show_ms = each(took.2),
+                    pins = took.3,
+                    "the game's map is shut"
+                );
+                took = Default::default();
+                over = page::OverMap::default();
+                behind_the_game_again();
+            }
+            if area.is_none() {
+                watch.shut();
+            }
+            last = None;
+            if area.is_none() && minimap.put(hwnd) {
+                wait_frame();
+            } else {
+                minimap.hide(hwnd);
+                std::thread::sleep(MAP_ASKED);
+            }
+            continue;
+        };
+        minimap.hide(hwnd);
+        let (left, top, w, h) = area;
+        let filter = page::over_filter_open();
+        if filter != filtered {
+            // (Its rows take the mouse; without it all goes through.)
+            let_clicks_through(hwnd, !filter);
+            filtered = filter;
+        }
+        let by_the_game = crate::icons::drawn_by_the_game();
+        let same = last.as_ref() == Some(&(area, map, page::over_map_for(), by_the_game));
+        if !same || over.waits() {
+            if sheet.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
+                over = page::OverMap::default();
+                sheet = Sheet::new(w, h);
+            }
+            if let Some(s) = &mut sheet {
+                let t = std::time::Instant::now();
+                took.3 = over.draw(&map, s.pixels(), (w, h), by_the_game);
+                let painted = std::time::Instant::now();
+                s.show(hwnd, left, top);
+                page::over_map_shown(true);
+                crate::drawn::shows(true);
+                took.0 += 1;
+                took.1 += painted - t;
+                took.2 += painted.elapsed();
+            }
+            last = Some((area, map, page::over_map_for(), by_the_game));
+        }
+        if !map.by_cross() || filter {
+            crate::drawn::let_go();
+        }
+        if stood.as_ref().is_none_or(|s| !map.stands_as(&s.1)) {
+            stood = Some((std::time::Instant::now(), map));
+        }
+        if let Some((since, _)) = stood {
+            // (It stands: the cross goes to a pin it was left near.)
+            // (To the game's own icons it goes by itself.)
+            let on = if !map.by_cross() || filter || by_the_game {
+                crate::drawn::On::NotOurs
+            } else if map.on_its_sign {
+                crate::drawn::On::TheirSign
+            } else {
+                crate::drawn::On::Pins(over.close())
+            };
+            crate::drawn::stands(since, &on);
+        }
+        wait_frame();
+    }
+}
+
+unsafe extern "system" fn over_map_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        wm::WM_MOUSEACTIVATE => wm::MA_NOACTIVATE as LRESULT,
+        wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN => {
+            // (Windows sends moves as the window is painted, too.)
+            static WAS: AtomicI64 = AtomicI64::new(i64::MIN);
+            let same = WAS.swap(lparam as i64, Ordering::Relaxed) == lparam as i64;
+            if same && message == wm::WM_MOUSEMOVE {
+                return 0;
+            }
+            LAST_INPUT.store(1, Ordering::Relaxed);
+            let at = |by: u32| f32::from((lparam >> by) as u16 as i16);
+            page::over_filter_pointer((at(0), at(16)), message == wm::WM_LBUTTONDOWN);
+            0
+        }
+        wm::WM_MOUSEWHEEL => {
+            page::over_filter_wheel(i32::from((wparam >> 16) as u16 as i16) / 120);
+            0
+        }
+        // SAFETY: the default handling of a window of ours.
+        _ => unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
 /// Makes the windows and runs their thread: the keyboard hook, a tick
 /// every 16 ms (50 ms while the page is shut), and the repaints the
 /// achievements ask for.
@@ -3104,6 +3412,15 @@ pub fn run() {
                     wm::DispatchMessageW(&msg);
                 }
             }
+        });
+        // Our places on the game's own map, on a thread of its own.
+        std::thread::spawn(|| {
+            let hwnd = window("LocalAchievementsGameMap", Some(over_map_proc), true);
+            if hwnd.is_null() {
+                tracing::warn!("the window over the game's map could not be made");
+                return;
+            }
+            over_the_games_map(hwnd);
         });
         let board = window("LocalAchievementsPage", Some(board_proc), false);
         if board.is_null() {
@@ -3171,6 +3488,20 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As VODKA 0.9.1 has them (23 December 2026): the game's own, and the
+    /// black behind it.
+    #[test]
+    fn the_black_beside_the_picture_is_not_the_game() {
+        assert!(may_be_the_games(0) && may_be_the_games(wm::WS_EX_TOPMOST));
+        assert!(!may_be_the_games(0x0800_0080));
+    }
+
+    #[test]
+    fn an_empty_minimap_is_shown_only_to_clear_it() {
+        assert!(!is_seen(0, 0));
+        assert!(is_seen(0, 3) && is_seen(3, 0) && is_seen(3, 3));
+    }
 
     /// The game's picture is left over a shut page only while the game is
     /// waited for, whether or not a change was told.

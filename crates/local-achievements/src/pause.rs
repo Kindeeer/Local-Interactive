@@ -241,6 +241,7 @@ fn breathes(from: u64, last: u64, now: u64) -> Option<bool> {
 pub fn wait_here() {
     stand();
     crate::straight::on_the_games_thread();
+    crate::icons::on_the_games_thread();
 }
 
 /// Comes back once the game may go on.

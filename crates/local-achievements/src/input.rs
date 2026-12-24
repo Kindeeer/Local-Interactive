@@ -36,7 +36,6 @@ const KIND_KEYBOARD: u32 = 0x10;
 const KIND_GAMEPAD: u32 = 0x4_0000;
 /// A pad's state: its buttons, then two triggers and four stick axes.
 const PAD_BYTES: usize = 4 + 6 * 4;
-/// Its Menu button.
 /// The longest the input stays held after the list closes, while something
 /// is still pressed.
 const DRAIN: Duration = Duration::from_millis(5000);
@@ -107,7 +106,10 @@ fn still_held(open: bool, held: bool, at_rest: bool, since: Duration) -> bool {
 fn holding(held: &AtomicBool, at_rest: bool) -> bool {
     let now = epoch().elapsed().as_millis() as u64;
     // (While the destination is set on the game's map the pad is ours too.)
-    let open = larp_achievements::game_held() || crate::mark::runs();
+    // (And over the game's own map, while our filter is open there.)
+    let open = larp_achievements::game_held()
+        || larp_achievements::over_filter_open()
+        || crate::mark::runs();
     if open {
         OPEN_AT.store(now, Ordering::Relaxed);
         PAD_HELD.store(true, Ordering::Relaxed);
@@ -175,6 +177,13 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
             let by_pad = BY_PAD.load(Ordering::Relaxed);
             if let Some(x) = crate::pause::nudge().filter(|_| by_pad) {
                 state[20..24].copy_from_slice(&x.to_le_bytes());
+            }
+        } else {
+            let axis =
+                |i: usize| f32::from_le_bytes(state[i..i + 4].try_into().unwrap_or_default());
+            if let Some((x, y)) = crate::drawn::stick((axis(12), axis(16))) {
+                state[12..16].copy_from_slice(&x.to_le_bytes());
+                state[16..20].copy_from_slice(&y.to_le_bytes());
             }
         }
     }
@@ -345,7 +354,8 @@ fn import_slot(base: usize, dll: &str) -> Option<usize> {
 }
 
 /// Puts `ours` in `table`'s slot `slot`, keeping what was there in
-/// `original`.
+/// `original` (a slot that has it already stays as it is: `original` is not
+/// to be ours).
 ///
 /// # Safety
 /// `table` must be a table of methods, with at least `slot + 1` slots.
@@ -354,6 +364,9 @@ pub(crate) unsafe fn put(table: usize, slot: usize, ours: usize, original: &Atom
     let Some(was) = read_u64(at) else {
         return false;
     };
+    if was as usize == ours {
+        return true;
+    }
     original.store(was as usize, Ordering::Release);
     let mut old = 0;
     // SAFETY: the slot is the table's; made writable just for the store.
@@ -468,6 +481,18 @@ fn try_hold(stub: usize) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tried again after a part of it was done, what was there is kept.
+    #[test]
+    fn what_was_there_is_not_ours() {
+        let table = [7usize, 8];
+        let was = AtomicUsize::new(0);
+        for _ in 0..2 {
+            // SAFETY: a table of two.
+            assert!(unsafe { put(table.as_ptr() as usize, 1, 9, &was) });
+            assert_eq!(was.load(Ordering::Relaxed), 8);
+        }
+    }
 
     /// The brake is told from aiming by how fast the player goes: not as
     /// the camera goes round them, nor put elsewhere at once.

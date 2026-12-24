@@ -134,6 +134,9 @@ fn line(l: &str) -> Option<()> {
         ),
         "w" => std::thread::sleep(Duration::from_millis(n(1)? as u64)),
         "key" => crate::overlay::press_the_pages_key(),
+        "icons" => {
+            crate::icons::OFF.store(w.get(1) == Some(&"0"), std::sync::atomic::Ordering::Release)
+        }
         "forget" => crate::pause::forget(),
         // Meanwhile: the lines after it are done as it lasts.
         "&" => {

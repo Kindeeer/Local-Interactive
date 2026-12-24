@@ -13,8 +13,11 @@
 //! the temporary folder. Where the build has the achievements built in
 //! (VODKA with them), the mod stands aside.
 
+mod drawn;
+mod game_map;
 mod here;
 mod hook;
+mod icons;
 mod input;
 mod leap;
 mod mark;

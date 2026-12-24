@@ -455,7 +455,7 @@ fn pill(
 ) -> Option<(paint::Canvas, f32, Mark)> {
     super::use_look(config);
     let pal = super::pal();
-    let k = super::scale(h) * 0.9;
+    let k = super::over_scale(h) * 0.9;
     let text = far_text(config.lang, arrow.metres);
     let f = paint::font(19.0 * k, 600);
     let height = (40.0 * k).round();
