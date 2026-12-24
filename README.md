@@ -5,17 +5,19 @@
 **Everything there is to do in Leonida, one button away.**
 A 100% checklist that ticks itself, a full map with thousands of photos and GPS, and achievements with pop-ups and sounds, right inside **GTA VI on PC** (VODKA, LarpCity and other builds).
 
-*Formerly Local Achievements: [why the new name](#a-new-name).*
+*Formerly Local Achievements.*
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-[What's new](#whats-new-in-420) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
+[What's new](#whats-new-in-500) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
 
 Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
 
 ✅ **100% without a guide on your phone.** The checklist ticks itself as you play and shows what is still missing. There is a **True 100%** too, for those who want really everything.
 
 🗺️ **All of Leonida on one map.** Over 6,200 places: collectibles, secrets, shops, robberies, animals, vehicles and unique weapons. Over 5,900 of them have a photo, so you know what to look for.
+
+🧭 **On the game's own map too.** Open the map in the game and the places are right there, with photos and names, and the nearest ones on the minimap while you drive.
 
 📍 **Pick a place and drive.** Choose anything on the map and the game sets the route, on the minimap too. No more guessing where that last flamingo is.
 
@@ -31,13 +33,47 @@ Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while 
 
 No account, no internet, no ads. Your saves are never touched.
 
-## What's new in 4.2.0
+## What's new in 5.0.0
 
-### A new name
+### The places are on the game's own map
+
+- **Icons on the map you open in the game**: collectibles, secrets, shops, animals, vehicles, weapons and more. What the game marks itself is not doubled.
+- **Point at an icon** and its card shows the photo, the name and the description.
+- **The cursor finds them**: it is drawn to an icon, and one button sets the route there.
+- **On the minimap too**: the nearest places you still need, while you drive or walk.
+- **A filter on the game's map**: choose there which kinds of places show. **F7** or the pad's button opens it, and Arrange on screen moves it.
+- **You choose the map**: the mod's map, the game's map or both (**Places on the map** in the settings). It starts on both.
+- **It fits your game**: the icons, cards and texts follow the sizes set in the game, and wide screens (21:9, 32:9) are supported.
+- **Your game files stay as they are.** Nothing is written into them.
+
+### And more
+
+- **Background patterns**: 17 drawings under the list, from a sunset to retro neon, and some for the holidays. Snow falls on the Christmas one. They start switched off.
+- **The list on another monitor no longer stops the game**: no pause and no blur. F7 or the pad's button shows it there and you keep playing; press it again to use the list, and once more to close it.
+- **A new welcome tour** with every setting in it, and pictures of what each one changes. Settings → Tutorial opens it.
+- **What's new**: after an update a window shows once what came with it.
+- The mod's version is written, small, at the bottom of the page.
+
+### Fixed
+
+- **The mouse stuck in the middle of the list** on builds that hold the cursor there, LarpMoreBetter among them. Does it still stick for you? Please tell me in the [issues](../../issues).
+- After a save was loaded, some places found before went missing for a moment or were told as new, and the counts could drop to 0.
+- Another save, or a new game, is noticed much sooner, and nothing is told as done just because a later save was loaded.
+- A key held while the list opened stayed pressed in the game.
+- A pad moved the list while another program was in front of it.
+- On an upright monitor with large texts the list did not show at all.
+- The mod's files are written more safely, so a power cut should not cost you your progress.
+
+**Works best on the newest VODKA version.** The places on the game's map and minimap need GTA VI 1.0.2.1; on other versions the mod's own map has them as before.
+
+**Updating from 4.2.0:** replace only `mods\local_achievements.dll`. The photo pack is the same, so there is no need to download it again. Coming from 4.1.0 or older, replace `mods\local_achievements.pak` too. Your progress, settings and ticks stay.
+
+<details>
+<summary><b>What came in earlier versions</b> (4.2.0, 4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
+
+### 4.2.0
 
 **Local Achievements is now Local-Interactive.** It started as a small mod with achievements. Today it is also a 100% checklist, a map of over 6,200 places with photos, timers, Nearby, statistics, and now GPS inside the game, so the old name told only a small part of it. It is the same mod by the same author, and the file names stay, so updating is still just replacing them.
-
-### GPS and more
 
 - **GPS to any place**: choose a place on the mod's map, press **Guide here**, and it is set on the game's own map at once, near or far. In a vehicle the route shows on the minimap.
 - **Second monitor**: have the list and the live map on your other screen while you play. The map follows you. Choose the monitor by its name in the welcome tour or in the settings; **Arrange on screen** opens there too.
@@ -48,21 +84,13 @@ No account, no internet, no ads. Your saves are never touched.
 - **Better backup**: Back up and Restore also keep what you ticked by hand and the map's layers.
 - **54 more photos** on the map.
 
-### Fixed
-
 - The criminal profiles of Jason and Lucia could be missing from the statistics.
 - A few photos showed the wrong thing: they are gone.
 - The words in the small tags were not in the middle.
-- **Works best on the newest VODKA version** (tested with 0.9.1).
 
 **The story behind the GPS.** You asked for it, and it was the hardest thing in this mod so far. It took me a whole day and a good part of the night: first the map's cursor crawled to the place, then the game froze for a moment after closing the list, then the car drove on by itself behind the menu... Several versions went to the bin. Now the game sets the route itself the moment you press the button, with nothing opened and nothing frozen. I finally got it ^^
 
-**What's next:** 5.0.0 will bring a giga map update. I'm not saying more yet ^^
-
-**Updating:** replace both files, `mods\local_achievements.dll` and `mods\local_achievements.pak`. The photo pack is new, and the one from 4.1.0 does not work with 4.2.0. Your progress, settings and ticks stay.
-
-<details>
-<summary><b>What came in earlier versions</b> (4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
+**Coming from 4.1.0:** replace both files, `mods\local_achievements.dll` and `mods\local_achievements.pak`. The photo pack is new, and the one from 4.1.0 does not work with 4.2.0. Your progress, settings and ticks stay.
 
 ### 4.1.0
 
@@ -206,10 +234,12 @@ The log `mods\Local-interactives\local_achievements.log` says where the mod look
 | Settings | the gear | X | Square |
 | Back | Esc | B | Circle |
 
-On the map the sticks move and the triggers zoom; the prompts at the bottom of the page show every key and button.
+**On the game's own map**: point at an icon for its card, and the game's own button for a destination sets the route there. F7 or the pad's button opens the filter.
+
+On the mod's map the sticks move and the triggers zoom; the prompts at the bottom of the page show every key and button.
 In the search box letters type; elsewhere they are the page's keys. A click anywhere outside the box leaves it.
 
-**On another monitor** (chosen under Monitor in the settings): F7 or the pad's button opens the list there and you use it as usual, the game waiting. Esc / B / Circle gives the game back, and the list stays on the other screen with the map going along. F7 or the pad's button takes the list again, and once more closes it. The mouse works on it too (while you play, only where the game does not hold the mouse), and a right click closes it.
+**On another monitor** (chosen under Monitor in the settings): F7 or the pad's button shows the list there while you keep playing; the game does not stop. Pressed again, the keys and the pad steer the list (the game goes on, your character stands still), and once more closes it. Esc / B / Circle gives the controls back to the game, and the list stays on the other screen with the map going along. The mouse works on it too (while you play, only where the game does not hold the mouse), and a right click closes it.
 
 **Arrange on screen** (in the settings): drag with the mouse, or Tab to pick and the arrows to move; Del puts the chosen one back, Esc is done. On a pad: the shoulder buttons pick, the d-pad or the left stick moves.
 
@@ -235,6 +265,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key
 - Hints for places in all 14 languages.
 - Choose a line in the checklist and the map shows where it is.
 - **Guide here** on a place sets it as the destination on the game's own map, and the game shows the way. In a vehicle the route is on the minimap too.
+- **On the game's map and minimap** the same places show, by the same layers. The nearest ones not done yet are on the minimap.
 - **Lock selections**: the layers cannot be changed by accident while it is on. Moving the map, a place's card and guiding work as before.
 - Everything is inside the DLL: nothing is loaded from the internet.
 
@@ -244,8 +275,8 @@ Open the page and choose the gear. The settings are in groups: Controls, Window,
 
 - **Open with a key**: a key alone, or with Ctrl, Shift or Alt.
 - **Open with the pad**: the Xbox / PS button, or 2-3 buttons held together. A Default button puts either back.
-- **Window size and position**, and **Arrange on screen**: the notices, Nearby, the summary, the guide arrow and the list window, where you put them.
-- **Monitor**: which of your screens the list is on, by its name. On another than the game's it stays while you play, and Arrange on screen is there too.
+- **Window size and position**, and **Arrange on screen**: the notices, Nearby, the summary, the guide arrow, the map filter and the list window, where you put them.
+- **Monitor**: which of your screens the list is on, by its name. On another than the game's it stays while you play and never stops the game, and Arrange on screen is there too.
 - **Where notices show**: the four corners, or the middle at the top or the bottom.
 - **Notice style**, with a sample. On Custom, Y / Triangle or the Edit button opens its editor.
 - **How long notices stay.**
@@ -254,6 +285,8 @@ Open the page and choose the gear. The settings are in groups: Controls, Window,
 - **Checklist**: read by itself, on a button, or by hand; hide mission names.
 - **Checklist notices**, the **summary at start**, the **Nearby** card and how far it looks, and the **checklist view** (simple or full).
 - **Edit achievements**: tick achievements yourself on their list, or take a tick back. Off by default; it changes only what the mod keeps.
+- **Places on the map**: on the mod's map, on the game's, or on both; and **Places on the minimap**.
+- **Background pattern**: a drawing under the list. Off by default.
 - **Mark it on the game's map**: a place you are guided to is set as the destination in the game. Off: the mod's arrow shows the way instead.
 - **Back up** your progress, what you ticked by hand and the map's layers, and **restore** the last copy.
 
@@ -314,13 +347,17 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `checklist` | `auto`, `button`, `manual` |
 | `hide_missions` | `on`, `off` |
 | `game_map` | `on`, `off`: a place you are guided to is set on the game's own map |
+| `places_on` | `both`, `mod`, `game`: which map the places are on |
+| `minimap_places` | `auto` (as on the game's map), `on`, `off` |
+| `places_drawn_by` | `game`, or `mod` if the icons on the game's map look wrong on your build |
+| `pattern` | `none`, or the name of a pattern (the settings set it) |
 | `second_monitor` | `off` (over the game), or the screen's number, such as `2`: the page is there, also while you play |
 | `edit_achievements` | `on`, `off`: achievements can be ticked by hand |
 | `popup_lines`, `session_summary`, `nearby` | `on`, `off` |
 | `nearby_range` | metres, such as `300` |
 | `checklist_view` | `simple`, `full` |
 | `checklist_closest`, `checklist_nearby` | `on`, `off` |
-| `notice_place`, `nearby_place`, `summary_place`, `guide_place`, `list_place` | `auto`, or `x, y` in thousandths of the game's width and height (Arrange on screen sets them) |
+| `filter_place`, `notice_place`, `nearby_place`, `summary_place`, `guide_place`, `list_place` | `auto`, or `x, y` in thousandths of the game's width and height (Arrange on screen sets them) |
 
 </details>
 
@@ -331,7 +368,7 @@ No. The mod draws only while something of it is on the screen, reads your progre
 ## Good to know
 
 - **Works best on the newest VODKA version.** Tested on **VODKA 0.7.0, 0.7.1, 0.8.1 and 0.9.1, Kelvaroq and Jax, with GTA VI 1.0.2.1**. Earlier versions were also reported working on LarpCity, larp-amd, victory-bogdy, MiniXS and Gimmzy. On other builds the checklist may not read, and can be ticked by hand.
-- Where you are (the arrow on the map, the guide arrow, Nearby), the pause and setting a destination on the game's map work only on GTA VI 1.0.2.1; on other versions they are left out.
+- Where you are (the arrow on the map, the guide arrow, Nearby), the pause, the places on the game's map and minimap, and setting a destination work only on GTA VI 1.0.2.1; on other versions they are left out.
 - On foot the game shows the destination and how far it is, but draws no route; in a vehicle it does. Stop guiding does not take the destination off the game's map: do that on the game's map.
 - The timers do not read the game's clock: its time is worked out from how long the game ran (about a game minute every 6 seconds), so it is an estimate.
 - Some things the game does not record (Scoop containers, safes, yellow loot boxes...) say **Mark it yourself** and are ticked by hand.
