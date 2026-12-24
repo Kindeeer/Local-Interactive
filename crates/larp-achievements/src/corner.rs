@@ -334,16 +334,17 @@ pub(crate) fn sample_card(c: &Config, summary_of: bool, k: f32) -> Option<paint:
     if summary_of {
         return summary(c, k, true);
     }
-    // The first places of three kinds of things to find, near and far, and
-    // which way (in degrees).
+    // The first places of three kinds of things to find, near and far (only
+    // those within the range set), and which way (in degrees).
     let d = map::data();
     let kinds: [(&str, u32, u32); 3] = [
-        ("flamingos", 40, 0),
-        ("doubloons", 90, 30),
-        ("jumps", 130, 90),
+        ("flamingos", 60, 0),
+        ("doubloons", 170, 30),
+        ("jumps", 280, 90),
     ];
     let near: Vec<Near> = kinds
         .into_iter()
+        .filter(|&(_, far, _)| far <= c.nearby_range.max(100))
         .filter_map(|(key, far, degrees)| {
             let places = &d.layers.iter().find(|l| l.key == key)?.places;
             let turn = degrees * u32::from(STEPS) / 360;

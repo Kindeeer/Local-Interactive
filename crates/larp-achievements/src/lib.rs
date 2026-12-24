@@ -53,6 +53,7 @@ mod map;
 mod map_page;
 mod pack;
 mod paint;
+mod pattern;
 mod round_button;
 mod sizes;
 mod stats_page;
@@ -1211,6 +1212,8 @@ pub(crate) struct Config {
     pub(crate) custom_accent: paint::Rgb,
     /// By `BACKGROUNDS`.
     pub(crate) custom_background: u8,
+    /// On the page's ground.
+    pub(crate) pattern: pattern::Pattern,
     /// 0 none, 1 see-through, 2 a glow around the notice.
     pub(crate) custom_effect: u8,
     /// The list in the style's colours too.
@@ -1256,6 +1259,8 @@ pub(crate) struct Config {
     pub(crate) recorder: Option<bool>,
     /// Whether the welcome window shows at the next start.
     pub(crate) tutorial: bool,
+    /// The newest version whose "what's new" was shown (zeros: none).
+    pub(crate) news_seen: [u16; 3],
     /// A notice when a line of the checklist goes up (`popup_lines`).
     pub(crate) line_popup: bool,
     /// What the last session did, as the game starts (`session_summary`).
@@ -1331,6 +1336,7 @@ impl Default for Config {
             custom_layout: NoticeTheme::Own,
             custom_accent: DEFAULT_ACCENT,
             custom_background: 0,
+            pattern: pattern::Pattern::NONE,
             custom_effect: 0,
             custom_list: true,
             list_scale: 100,
@@ -1352,6 +1358,7 @@ impl Default for Config {
             edit: false,
             recorder: None,
             tutorial: true,
+            news_seen: [0; 3],
             line_popup: true,
             summary: true,
             nearby: true,
@@ -1418,6 +1425,11 @@ custom_accent = #6BBF3A
 custom_background = graphite
 custom_effect = none
 custom_list = on
+; The pattern on the list's ground, under its cards: none, pink-coast, dusk-leaves, bay-sunset,
+; retro-neon, palm-avenue, green-blocks, steel-bridge, grey-towers, sunny-hills, contours,
+; golden-fans, calm-waves, christmas (with snow that falls), new-year, valentines, easter
+; or halloween.
+pattern = none
 ; The list: its size in percent (70 to 130), where it shows (middle, left or
 ; right) and how opaque it is (50 to 100 percent).
 list_scale = 100
@@ -1482,6 +1494,9 @@ checklist_nearby = on
 ; Whether the welcome window (the tutorial) shows at the next start; it turns itself
 ; off once closed, and the last row of the page's gear shows it again: on or off.
 tutorial = on
+; The newest version whose \"what's new\" you have seen (shown once after an update that has
+; something to tell; not to new players, who have the tutorial): a version, or none.
+news_seen = none
 ; Places of your own (the gear's \"Arrange on screen\" sets them by dragging): auto, or
 ; \"x, y\", the top left corner in thousandths of the game's width and height (0 to 1000).
 ; The notices (auto: popup_position):
@@ -1656,6 +1671,9 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
                 .position(|(name, _)| name.eq_ignore_ascii_case(value))
                 .map(|i| c.custom_background = i as u8)
                 .is_some(),
+            "pattern" => pattern::Pattern::parse(value)
+                .map(|p| c.pattern = p)
+                .is_some(),
             "custom_effect" => EFFECT_NAMES
                 .iter()
                 .position(|name| name.eq_ignore_ascii_case(value))
@@ -1720,6 +1738,9 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             }
             "edit_achievements" => switch(value).map(|v| c.edit = v).is_some(),
             "tutorial" => switch(value).map(|v| c.tutorial = v).is_some(),
+            "news_seen" => (welcome::news::parse(value))
+                .map(|v| c.news_seen = v)
+                .is_some(),
             "popup_lines" => switch(value).map(|v| c.line_popup = v).is_some(),
             "session_summary" => switch(value).map(|v| c.summary = v).is_some(),
             "nearby" => switch(value).map(|v| c.nearby = v).is_some(),
@@ -4132,7 +4153,13 @@ fn list_look_of(config: &Config) -> Palette {
 
 /// Paints the list in `config`'s look from now on (on this thread).
 fn use_list_look(config: &Config) {
-    LOOK.with(|l| l.set(list_look_of(config)));
+    let mut look = list_look_of(config);
+    if config.pattern != pattern::Pattern::NONE {
+        // (The faintest words are read on a pattern too.)
+        look.subtle = paint::mix(look.subtle, look.white, 0.3);
+    }
+    LOOK.with(|l| l.set(look));
+    pattern::use_pattern(config.pattern);
 }
 
 /// The custom style's backgrounds, by name in `achievements.ini`.
@@ -6683,6 +6710,7 @@ impl Board {
         *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *PAGE.lock().unwrap_or_else(PoisonError::into_inner) = None;
         map_page::let_go();
+        pattern::let_go();
         host().hide_board();
     }
 }
@@ -7782,7 +7810,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         return None;
     }
     let mut c = paint::Canvas::new(bw as u32, bh as u32)?;
-    c.fill(pal().page);
+    pattern::ground(&mut c, (0.0, 0.0), (bw, bh), k);
     let pad = PAD * k;
 
     // The header.
@@ -7998,7 +8026,8 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     // gear's page in its place).
     let (lw, lh) = ((bw - 2.0 * pad).round(), (l.view * k).round());
     let mut list = paint::Canvas::new(lw as u32, lh as u32)?;
-    list.fill(pal().page);
+    let list_at = (pad.round(), (l.top * k).round());
+    pattern::ground(&mut list, list_at, (bw, bh), k);
     let scroll = d.scroll.clamp(0.0, l.max_scroll());
     if let Some(s) = &d.settings {
         let list_top = (l.top * k).round();
@@ -8062,7 +8091,8 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         // The game is played: what gives the page the keys and the pad.
         let key = [Glyph::Key(self::opener(&d.config))];
         let word = checklist::word(lang, "@second_take");
-        prompt(&mut c, &key, word, x, foot_y, k, pal().muted);
+        let end = prompt(&mut c, &key, word, x, foot_y, k, pal().muted);
+        paint_credit(&mut c, (end, bw - pad), foot_y, k);
         paint_grip(&mut c, d, bw, bh, k);
         let (iw, ih) = (bw as u32, bh as u32);
         return Some(Image {
@@ -8099,6 +8129,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
                     + 30.0 * k;
             }
         }
+        paint_credit(&mut c, (x - 30.0 * k, bw - pad), foot_y, k);
         let (iw, ih) = (bw as u32, bh as u32);
         return Some(Image {
             width: iw,
@@ -8148,6 +8179,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
                     + 30.0 * k;
             }
         }
+        paint_credit(&mut c, (x - 30.0 * k, bw - pad), foot_y, k);
         let (iw, ih) = (bw as u32, bh as u32);
         return Some(Image {
             width: iw,
@@ -8273,13 +8305,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         let x = end + 34.0 * k;
         end = prompt(&mut c, &key, words.close, x, foot_y, k, pal().muted);
     }
-    // Who made it, at the right where there is room.
-    if let Some(credit) = host().credit() {
-        let f = paint::font(15.0 * k, 400);
-        if bw - pad - c.width(&credit, f) > end + 24.0 * k {
-            c.text_right(bw - pad, foot_y - 11.8 * k, &credit, f, pal().subtle);
-        }
-    }
+    paint_credit(&mut c, (end, bw - pad), foot_y, k);
     paint_grip(&mut c, d, bw, bh, k);
     let (iw, ih) = (bw as u32, bh as u32);
     Some(Image {
@@ -8289,6 +8315,23 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         mask: Some(rounded_mask(iw, ih, 18.0 * k)),
         alpha: None,
     })
+}
+
+/// The mod's name, its version and who made it, small, ending at `x1`:
+/// as much of it as there is room for after `x0`.
+fn paint_credit(c: &mut paint::Canvas, (x0, x1): (f32, f32), cy: f32, k: f32) {
+    let Some(credit) = host().credit() else {
+        return;
+    };
+    let f = paint::font(15.0 * k, 400);
+    let named = credit.split(" · ").next().unwrap_or_default();
+    let version = named.rsplit(' ').next().unwrap_or_default();
+    for t in [&credit[..], named, version] {
+        if x1 - c.width(t, f) > x0 + 24.0 * k {
+            c.text_right(x1, cy - 11.8 * k, t, f, pal().subtle);
+            return;
+        }
+    }
 }
 
 /// The corner that sizes the page with the mouse (at the left when the
@@ -8877,9 +8920,35 @@ fn show_map() {
 
 fn show(data: Arc<BoardData>) {
     let scene = matches!(data.filter, Filter::Checklist | Filter::Map).then(map::scene);
+    let still = pattern::Still::default();
     host().show_board(Arc::new(move |w, h| {
-        paint_page(&data, scene.as_ref(), w, h)
+        let paint = || paint_page(&data, scene.as_ref(), w, h);
+        if snows_on(&data) {
+            pattern::snowed(&still, (w, h), welcome::ground_at, paint)
+        } else {
+            paint()
+        }
     }));
+}
+
+/// Whether snow falls on the page.
+fn snows_on(d: &BoardData) -> bool {
+    // (In the tutorial on the list's window it shows.)
+    let there = d.welcome.is_none_or(|w| w.shows_list());
+    d.config.pattern.snows() && d.arrange.is_none() && there
+}
+
+/// How often the page is to be painted again for the snow that falls on it;
+/// None while none does. (Not where the page only shows beside a game that is
+/// played: that has the computer to itself.)
+pub fn snowing() -> Option<std::time::Duration> {
+    if !board_open_now() || !game_held() || !config().pattern.snows() {
+        return None;
+    }
+    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    last.as_ref()
+        .is_some_and(|d| snows_on(d))
+        .then_some(pattern::SNOWS_EVERY)
 }
 
 /// The page, with its map if it has one: the page itself is painted once
@@ -8910,12 +8979,22 @@ fn paint_page(d: &Arc<BoardData>, scene: Option<&map::Scene>, w: u32, h: u32) ->
     use_list_look(&d.config);
     let mut map = map_page::picture(d, scene, rect, k)?;
     let (x0, y0) = ((rect.0 * k).round() as usize, (rect.1 * k).round() as usize);
-    let (mw, width) = (map.w as usize, image.width as usize);
+    let (mw, mh, width) = (map.w as usize, map.h as usize, image.width as usize);
+    // (Its corners are rounded into the page's colour: on a pattern, what is
+    // under them stays.)
+    let [r, g, b] = pal().page.map(u32::from);
+    let page = r << 16 | g << 8 | b;
+    let corner = |i: usize, n: usize| i.min(n - 1 - i) < (map_page::ROUND * k) as usize;
+    let patterned = d.config.pattern != pattern::Pattern::NONE;
     for (y, row) in map.words().chunks_exact(mw).enumerate() {
         let Some(line) = image.pixels.get_mut((y0 + y) * width..(y0 + y + 1) * width) else {
             break;
         };
-        for (to, from) in line[x0.min(width)..].iter_mut().zip(row) {
+        let cut = patterned && corner(y, mh);
+        for (x, (to, from)) in line[x0.min(width)..].iter_mut().zip(row).enumerate() {
+            if cut && from & 0x00ff_ffff == page && corner(x, mw) {
+                continue;
+            }
             let [b, g, r, _] = from.to_le_bytes();
             *to = [r, g, b];
         }
@@ -9041,12 +9120,17 @@ fn only_shows() -> bool {
 /// The page is put on the screen chosen, where that is there and not the
 /// game's; it has the keys and the pad.
 fn put_aside() {
-    let (to, screens) = (config().second, host().screens());
     ONLY_SHOWS.store(false, Ordering::Release);
-    ASIDE.store(
-        screens.iter().any(|s| s.number == to && !s.game),
-        Ordering::Release,
-    );
+    ASIDE.store(elsewhere(config()), Ordering::Release);
+}
+
+/// Whether the screen chosen for the page is there and not the game's.
+fn elsewhere(c: &Config) -> bool {
+    // (A test's host has no screens: there, number 99 is another one.)
+    if cfg!(test) && c.second == 99 {
+        return true;
+    }
+    (host().screens().iter()).any(|s| s.number == c.second && !s.game)
 }
 
 /// The number of the screen chosen for the page; 0: none.
@@ -9246,18 +9330,24 @@ pub(crate) fn page_in_place() {
     show_board();
 }
 
-/// The welcome window, if it has not been closed yet: the host asks for it
+/// The welcome window, if it has not been closed yet, or after an update
+/// what is new, once: the host asks for it
 /// once the game shows something to be pressed. Whether it shows now.
 pub fn greet() -> bool {
     {
         let mut b = board();
-        if b.open || !config().tutorial {
+        let news = welcome::news::due(config());
+        if b.open || !config().tutorial && !news {
             return false;
         }
         open_page(&mut b);
         // (Over the game, where the player looks.)
         ASIDE.store(false, Ordering::Release);
-        welcome::open(&mut b, false);
+        if news {
+            welcome::news::open(&mut b);
+        } else {
+            welcome::open(&mut b, false);
+        }
     }
     show_board();
     true
@@ -11658,6 +11748,8 @@ enum Row {
     Pad,
     Position,
     Theme,
+    /// What is on the page's ground.
+    Pattern,
     Seconds,
     SoundStyle,
     Sound,
@@ -11711,7 +11803,7 @@ fn theme_row() -> usize {
     ROWS.iter().position(|&r| r == Row::Theme).unwrap_or(0)
 }
 
-const ROWS: [Row; 33] = [
+const ROWS: [Row; 34] = [
     Row::HeadControls,
     Row::Key,
     Row::Pad,
@@ -11722,6 +11814,7 @@ const ROWS: [Row; 33] = [
     Row::Arrange,
     Row::HeadLook,
     Row::Theme,
+    Row::Pattern,
     Row::Position,
     Row::Seconds,
     Row::HeadSound,
@@ -12352,6 +12445,10 @@ fn settings_step(row: Row, forward: bool) {
             let next = c.maps.step(forward);
             change_config(|c| c.maps = next, "places_on", next.name());
         }
+        Row::Pattern => {
+            let next = c.pattern.step(forward);
+            change_config(|c| c.pattern = next, "pattern", next.name());
+        }
         Row::Minimap => {
             let next = c.minimap_switched();
             let value = next.map_or("auto", on_off);
@@ -12536,8 +12633,12 @@ fn set_page_size(w: u16, h: u16) {
 /// The page's width and height for an output of `(wk, hk)` (at 1080 rows):
 /// its own times the size chosen, as large as the screen lets it, and on a
 /// very wide screen not wider than about twice its height.
-fn page_size((wk, hk): (f32, f32)) -> (f32, f32) {
-    let c = config();
+fn page_size(out: (f32, f32)) -> (f32, f32) {
+    page_size_of(config(), out)
+}
+
+/// The same as `c` has it.
+fn page_size_of(c: &Config, (wk, hk): (f32, f32)) -> (f32, f32) {
     let dragged = *RESIZING.lock().unwrap_or_else(PoisonError::into_inner);
     let (w, h) = dragged.unwrap_or((c.list_w, c.list_h));
     let part = |p: u16| f32::from(p) / 100.0;
@@ -12637,6 +12738,7 @@ fn stepped_row(row: Row) -> bool {
             | Row::Mark
             | Row::Second
             | Row::Maps
+            | Row::Pattern
             | Row::Minimap
             | Row::Edit
             | Row::LinePopup
@@ -12939,7 +13041,7 @@ fn settings_footer(
         search,
         ..
     } = glyphs(d.device, &d.config);
-    match s.capture {
+    let end = match s.capture {
         Some(_) => {
             // Escape stops a wait (and on the pad: one button alone).
             let esc = if d.device == Device::Keys || matches!(s.capture, Some(Capture::Pad { .. }))
@@ -12948,7 +13050,7 @@ fn settings_footer(
             } else {
                 back[..1].to_vec()
             };
-            prompt(&mut c, &esc, words.cancel, pad, foot_y, k, pal().muted);
+            prompt(&mut c, &esc, words.cancel, pad, foot_y, k, pal().muted)
         }
         None => {
             let all = |what: Press, glyphs: &[Glyph]| -> Vec<usize> {
@@ -13010,9 +13112,10 @@ fn settings_footer(
                 k,
                 pal().muted,
                 &all(Press::Back, &back[..1]),
-            );
+            )
         }
-    }
+    };
+    paint_credit(&mut c, (end, bw - pad), foot_y, k);
     paint_grip(&mut c, d, bw, bh, k);
     let (iw, ih) = (bw as u32, bh as u32);
     Some(Image {
@@ -13221,6 +13324,7 @@ fn paint_settings(
                 }
             }
             Row::Maps => checklist::text(d.config.lang, "@maps"),
+            Row::Pattern => checklist::text(d.config.lang, "@pattern"),
             Row::Minimap => checklist::text(d.config.lang, "@minimap"),
             Row::Edit => checklist::text(d.config.lang, "@edit"),
             Row::Backup => (words.set_backup, words.set_backup_detail),
@@ -13292,13 +13396,15 @@ fn paint_settings(
                 | Row::WindowSize
                 | Row::WindowSide
                 | Row::Second
-                | Row::Maps,
+                | Row::Maps
+                | Row::Pattern,
                 _,
             ) => {
                 let lang = d.config.lang;
                 let t = match row {
                     Row::Second => chosen_screen(&d.config, false),
                     Row::Maps => d.config.maps.label(lang).to_owned(),
+                    Row::Pattern => checklist::word(lang, d.config.pattern.word()).to_owned(),
                     Row::SimpleView => checklist::word(
                         lang,
                         if d.config.simple {
@@ -14518,6 +14624,10 @@ mod tests {
     /// and the mouse (one test: they share what was painted last).
     #[test]
     fn the_places_editor_is_painted_and_used() {
+        // (Its samples have what the map has chosen.)
+        let _page = crate::tests::PAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         use crate::welcome::Spot;
         let (got, names, mut config) = sample();
         config.lang = Lang::Pl;
@@ -15493,9 +15603,9 @@ mod tests {
     fn the_settings_rows_scroll_when_they_must() {
         let view = layout(&[], (1920.0, 1080.0), Place::List).view;
         let mut s = Settings::default();
-        // At 1080p the first four groups are in sight.
-        let general = ROWS.iter().position(|&r| r == Row::HeadSound).unwrap();
-        assert!(ROWS_TOP + row_top(&ROWS, general) + HEAD_STEP + ROW_STEP <= view);
+        // At 1080p the first three groups are in sight.
+        let sound = ROWS.iter().position(|&r| r == Row::HeadSound).unwrap();
+        assert!(ROWS_TOP + row_top(&ROWS, sound) <= view);
         let small = layout(&[], (1920.0 / 1.3, 1080.0 / 1.3), Place::List).view;
         for row in (0..ROWS.len()).chain((0..ROWS.len()).rev()) {
             if ROWS[row].is_head() {
@@ -16495,9 +16605,24 @@ mod tests {
         let shown = || LAST.lock().unwrap().clone().unwrap();
         map_moves(still, still, still);
         assert!(map::scene().chosen.is_some());
-        let before = shown();
-        map_moves(still, still, still);
-        assert!(Arc::ptr_eq(&before, &shown()));
+        // (A photo read beside it may paint it once more: until it has.)
+        let mut before = shown();
+        let mut quiet = 0;
+        for _ in 0..400 {
+            std::thread::sleep(Duration::from_millis(5));
+            map_moves(still, still, still);
+            let now = shown();
+            quiet = if Arc::ptr_eq(&before, &now) {
+                quiet + 1
+            } else {
+                0
+            };
+            before = now;
+            if quiet == 20 {
+                break;
+            }
+        }
+        assert_eq!(quiet, 20);
         for _ in 0..400 {
             std::thread::sleep(Duration::from_millis(2));
             map_moves((1.0, 0.0), still, still);
@@ -16520,6 +16645,85 @@ mod tests {
         }
         checklist::set_for_tests(None, &[], checklist::Reading::Never);
         map::set_for_tests(&[], &[], &[]);
+    }
+
+    /// The page on each pattern as PNG files (`-- --ignored`, in
+    /// `PATTERNS_PNG` or the scratch folder), and how long the ground and the
+    /// snow take.
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn the_patterns_as_pictures() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = std::env::var_os("PATTERNS_PNG").map_or_else(
+            || std::env::temp_dir().join("patterns"),
+            std::path::PathBuf::from,
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = parse_names(built_in_names(0x7952_987A, Lang::Pl).unwrap());
+        let got: Progress = (1..=12)
+            .map(|id| {
+                let percent = 100;
+                (id, Got { percent, when: 1 })
+            })
+            .collect();
+        for pattern in pattern::Pattern::all() {
+            let config = Config {
+                total: 55,
+                lang: Lang::Pl,
+                pattern,
+                ..Config::default()
+            };
+            for what in ["list", "checklist", "gear", "map"] {
+                let device = Device::PlayStation;
+                let hidden = Hidden::Folded;
+                let icons = BTreeMap::new();
+                let mut d = data_for(&got, &config, &names, hidden, 1, device, icons);
+                match what {
+                    "checklist" => show_checklist(&mut d, "story", false),
+                    "gear" => {
+                        let row = ROWS.iter().position(|&r| r == Row::Pattern).unwrap();
+                        d.settings = Some(Settings {
+                            row,
+                            ..Settings::default()
+                        });
+                    }
+                    "map" => {
+                        map::set_for_tests(&[], &["flamingos"], &[]);
+                        map::look_for_tests(-3_600.0, 1_100.0, 8.0);
+                        d.filter = Filter::Map;
+                        d.found = Some((0, 1));
+                        map::relist(Filter::Map, "");
+                        d.items = map::rows("", Lang::Pl);
+                    }
+                    _ => {}
+                }
+                let d = Arc::new(d);
+                let scene = (what == "map").then(map::scene);
+                let still = pattern::Still::default();
+                let paint = || {
+                    pattern::snowed(
+                        &still,
+                        (2560, 1440),
+                        || None,
+                        || paint_page(&d, scene.as_ref(), 2560, 1440),
+                    )
+                };
+                let since = std::time::Instant::now();
+                let image = paint().unwrap();
+                let first = since.elapsed().as_secs_f32() * 1000.0;
+                let since = std::time::Instant::now();
+                for _ in 0..20 {
+                    paint().unwrap();
+                }
+                let next = since.elapsed().as_secs_f32() * 50.0;
+                println!("{} {what}: {first:.1} ms, then {next:.1}", pattern.name());
+                let file = dir.join(format!("{}-{what}.png", pattern.name()));
+                png(&file, image.width, image.height, &image.pixels);
+            }
+        }
+        map::set_for_tests(&[], &[], &[]);
+        map_page::let_go();
+        pattern::let_go();
     }
 
     /// How long a repaint of the page takes, for the list, the checklist

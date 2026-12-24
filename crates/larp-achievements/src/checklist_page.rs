@@ -128,7 +128,8 @@ pub(crate) fn list(
     let l = layout(&column.items, size, place);
     let (w, h) = (((span.1 - span.0) * k).round(), (l.view * k).round());
     let mut list = paint::Canvas::new(w as u32, h as u32)?;
-    list.fill(pal().page);
+    let at = ((span.0 * k).round(), (l.top * k).round());
+    super::pattern::ground(&mut list, at, (c.w as f32, c.h as f32), k);
     let scroll = column.scroll.clamp(0.0, l.max_scroll());
     for (i, item) in column.items.iter().enumerate() {
         let y = (l.ys[i] - scroll) * k;
@@ -693,7 +694,8 @@ pub(crate) fn card(c: &mut paint::Canvas, at: &Row, x: f32, bg: paint::Rgb, acce
         c.rounded(x, y, w, y + ch, 8.0 * k, accent);
         let bg = paint::mix(bg, pal().white, 0.07);
         c.rounded(x + t, y + t, w - t, y + ch - t, 6.0 * k, bg);
-    } else {
+    } else if bg != pal().page {
+        // (One of the page's own colour is the page as it is.)
         c.rounded(x, y, w, y + ch, 8.0 * k, bg);
     }
 }
@@ -1271,6 +1273,110 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
         }
         _ => {}
     }
+}
+
+/// The checklist and the list as the general settings make them, for the
+/// tutorial, `w` wide: where the counts come from, a mission done and the
+/// next one (its name hidden or not), and an achievement (to be ticked or
+/// not).
+pub(crate) fn sample_rows(d: &BoardData, w: f32, k: f32) -> Option<paint::Canvas> {
+    let c = &d.config;
+    let (lang, accent) = (c.lang, accent_of(c));
+    let (high, gap) = (54.0 * k, 8.0 * k);
+    let size = (w.round() as u32, (4.0 * high + 3.0 * gap).round() as u32);
+    let mut cv = paint::Canvas::new(size.0, size.1)?;
+    cv.fill(pal().page);
+    let at = |i: u8| Row {
+        y: f32::from(i) * (high + gap),
+        w,
+        ch: high,
+        k,
+        x0: 0.0,
+        chosen: false,
+        shown: false,
+    };
+    let f = paint::font(17.0 * k, 600);
+    // Where the counts come from: read, to be read when asked, or ticked.
+    let first = at(0);
+    let reading = match c.checklist {
+        checklist::Source::Auto => Some(Reading::Done),
+        checklist::Source::Button => Some(Reading::Never),
+        checklist::Source::Hand => None,
+    };
+    if let Some(reading) = reading {
+        row(&mut cv, &Item::Reading(reading), &first, d);
+    } else {
+        card(&mut cv, &first, 0.0, pal().card, accent);
+        tick_box(&mut cv, (12.0 * k, first.cy()), 22.0 * k, k, false, accent);
+        let t = cv.fitted(checklist::word(lang, "@tick_group"), f, w - 60.0 * k);
+        cv.text(46.0 * k, small_top(first.cy(), f), &t, f, pal().white);
+    }
+    // The missions.
+    let name = checklist::word(lang, "@w_mission");
+    for (i, done) in [(1, true), (2, false)] {
+        let at = at(i);
+        let cy = at.cy();
+        let bg = if done { pal().card_done } else { pal().card };
+        card(&mut cv, &at, 0.0, bg, accent);
+        tick_box(&mut cv, (12.0 * k, cy), 22.0 * k, k, done, accent);
+        let small = paint::font(14.5 * k, 400);
+        let number = format!("0{i}");
+        cv.text(46.0 * k, small_top(cy, small), &number, small, pal().subtle);
+        let (x, mut right) = (80.0 * k, w - 12.0 * k);
+        if !done {
+            let dark = [0x10, 0x10, 0x12];
+            let next = checklist::word(lang, "@next");
+            right = pill(&mut cv, right, cy, k, next, (accent, dark)) - 8.0 * k;
+        }
+        let f = paint::font(17.0 * k, if done { 400 } else { 600 });
+        let hidden = !done && c.veil;
+        let shown = if hidden {
+            scrambled(name)
+        } else {
+            name.to_owned()
+        };
+        let shown = cv.fitted(&shown, f, right - x);
+        let rgb = if done || hidden {
+            pal().muted
+        } else {
+            pal().white
+        };
+        cv.text(x, small_top(cy, f), &shown, f, rgb);
+        if hidden {
+            let x1 = x + cv.width(&shown, f) + 10.0 * k;
+            let half = high / 2.0 - 4.0 * k;
+            cv.blur((x - 10.0 * k, cy - half, x1, cy + half), 4.5 * k);
+        }
+    }
+    // The achievement.
+    let at = at(3);
+    let cy = at.cy();
+    card(&mut cv, &at, 0.0, pal().card, accent);
+    cv.rounded(
+        9.0 * k,
+        cy - 18.0 * k,
+        45.0 * k,
+        cy + 18.0 * k,
+        7.0 * k,
+        pal().tile,
+    );
+    cv.trophy(27.0 * k, cy, 21.0 * k, accent, pal().tile);
+    let (x, mut right) = (58.0 * k, w - 12.0 * k);
+    if c.edit {
+        right -= 24.0 * k;
+        tick_box(&mut cv, (right, cy), 24.0 * k, k, true, accent);
+        let small = paint::font(15.0 * k, 600);
+        let word = super::welcome::large(checklist::word(lang, "@tick"));
+        right -= 10.0 * k + cv.width(&word, small);
+        cv.text(right, small_top(cy, small), &word, small, pal().white);
+        right -= 14.0 * k;
+    }
+    let sample = super::sample_data(c.clone());
+    let entry = d.names.get(&1).cloned().or(sample.entry);
+    let name = entry.map(|e| e.name).unwrap_or_default();
+    let name = cv.fitted(&name, f, right - x);
+    cv.text(x, small_top(cy, f), &name, f, pal().white);
+    Some(cv)
 }
 
 /// The mouse at `(x, y)` on the page moved or clicked: in the left column a

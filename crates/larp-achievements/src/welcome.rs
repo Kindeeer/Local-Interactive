@@ -1,19 +1,23 @@
-//! The window the mod greets with, once, in four pages: how the list opens
-//! (and the language), how the notices look, what shows over the game, and
-//! the list's window. The settings' last row opens it again.
+//! The window the mod greets with, once, in five pages: how the list opens
+//! (and what is general), how the notices look, what shows over the game,
+//! the places on the game's own map, and the list's window. Each setting is
+//! there once. The settings' last row opens it again.
+
+pub(crate) mod news;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::checklist::{self, word};
+use super::map::MapOn;
 use super::{
     ACCENT_CHOICES, Board, BoardData, Capture, Config, DEFAULT_ACCENT, Device, Glyph, Image, Lang,
     NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_MENU,
     NAV_PAGE_DOWN, NAV_PAGE_UP, NAV_RIGHT, NAV_UP, Notice, NoticeData, NoticeTheme, Press, Prompts,
     ROWS, Row, Settings, accent_of, change_config, choose_theme, config, end_capture, gear, glyph,
-    glyphs, hex_text, host, key_or_pad, notice_canvas, paint, pal, press, pressed_prompt,
-    rounded_mask, sample_data, scale, settings_choose, settings_step, small_top, use_list_look,
-    words,
+    glyphs, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal, pattern, press,
+    pressed_prompt, rounded_mask, sample_data, scale, settings_choose, settings_step, small_top,
+    use_list_look, words,
 };
 
 /// What is chosen in the window.
@@ -25,6 +29,8 @@ pub(crate) enum Spot {
     Theme(usize),
     /// The theme's own accent, then `ACCENT_CHOICES`.
     Accent(usize),
+    /// Which map the places are on, by `MAPS`.
+    Maps(usize),
     /// The notices' sound: left and right step through the styles.
     Sound,
     /// A setting of the gear, switched or stepped with left and right (on
@@ -40,35 +46,49 @@ pub(crate) enum Spot {
     /// The last page's button to the editor of the places.
     Arrange,
     Go,
+    /// What is new after an update: its button to the tutorial, or the one
+    /// that closes it.
+    News(bool),
 }
 
-const PAGES: usize = 4;
+const PAGES: usize = 5;
 /// The pages' names.
-const TABS: [&str; PAGES] = ["@wp_start", "@wp_look", "@wp_game", "@wp_list"];
+const TABS: [&str; PAGES] = ["@wp_start", "@wp_look", "@wp_game", "@map_tab", "@wp_list"];
+/// What each is about, under the title.
+const ABOUT: [&str; PAGES] = ["@w_about", "@wa_look", "@wa_game", "@wa_map", "@wa_list"];
+/// The page of what shows over the game, of the places on the game's map.
+const GAME_PAGE: usize = 2;
+const MAP_PAGE: usize = 3;
+/// What is new: not one of the tutorial's pages.
+const NEWS_PAGE: usize = PAGES;
 
 /// The settings of the first page (under the openers), of the second
 /// (under the themes, the accents and the sound), what shows over the game
-/// (side by side) and the list's window's.
-const START: [Row; 2] = [Row::Language, Row::Checklist];
+/// (side by side), the places on the game's map and the list's window's.
+const START: [Row; 4] = [Row::Language, Row::Checklist, Row::Veil, Row::Edit];
 const LOOK: [Row; 3] = [Row::Position, Row::Seconds, Row::Sound];
 const GAME: [Row; 3] = [Row::LinePopup, Row::Summary, Row::Nearby];
-const LIST: [Row; 6] = [
+const MAP: [Row; 2] = [Row::Minimap, Row::Mark];
+/// The maps the places can be on, side by side.
+const MAPS: [MapOn; 3] = [MapOn::Page, MapOn::Game, MapOn::Both];
+const LIST: [Row; 5] = [
     Row::Second,
-    Row::Maps,
     Row::WindowSize,
     Row::WindowSide,
+    Row::Pattern,
     Row::SimpleView,
-    Row::Veil,
 ];
 
 /// What up and down go through, each list on its page (down from the last
 /// setting is the page's button).
-const DOWNS: [&[Spot]; 4] = [
+const DOWNS: [&[Spot]; PAGES] = [
     &[
         Spot::Key,
         Spot::Pad,
         Spot::Set(Row::Language),
         Spot::Set(Row::Checklist),
+        Spot::Set(Row::Veil),
+        Spot::Set(Row::Edit),
         Spot::Next(0),
     ],
     &[
@@ -81,15 +101,20 @@ const DOWNS: [&[Spot]; 4] = [
     &[
         Spot::Set(Row::Nearby),
         Spot::Set(Row::NearbyRange),
-        Spot::Next(2),
+        Spot::Next(GAME_PAGE),
+    ],
+    &[
+        Spot::Maps(0),
+        Spot::Set(Row::Minimap),
+        Spot::Set(Row::Mark),
+        Spot::Next(MAP_PAGE),
     ],
     &[
         Spot::Set(Row::Second),
-        Spot::Set(Row::Maps),
         Spot::Set(Row::WindowSize),
         Spot::Set(Row::WindowSide),
+        Spot::Set(Row::Pattern),
         Spot::Set(Row::SimpleView),
-        Spot::Set(Row::Veil),
         Spot::Arrange,
         Spot::Go,
     ],
@@ -98,11 +123,14 @@ const DOWNS: [&[Spot]; 4] = [
 /// Which page a spot is on.
 fn page_of(spot: Spot) -> usize {
     match spot {
+        Spot::News(_) => NEWS_PAGE,
         Spot::Key | Spot::Pad => 0,
         Spot::Theme(_) | Spot::Accent(_) | Spot::Sound => 1,
         Spot::Set(row) if START.contains(&row) => 0,
         Spot::Set(row) if LOOK.contains(&row) => 1,
-        Spot::Set(row) if GAME.contains(&row) || row == Row::NearbyRange => 2,
+        Spot::Set(row) if GAME.contains(&row) || row == Row::NearbyRange => GAME_PAGE,
+        Spot::Maps(_) => MAP_PAGE,
+        Spot::Set(row) if MAP.contains(&row) => MAP_PAGE,
         Spot::Set(_) | Spot::Arrange | Spot::Go => PAGES - 1,
         Spot::Next(p) | Spot::Back(p) | Spot::Tab(p) => p.min(PAGES - 1),
     }
@@ -114,7 +142,8 @@ fn first(page: usize, theme: usize) -> Spot {
     match page {
         0 => Spot::Key,
         1 => Spot::Theme(theme),
-        2 => Spot::Set(GAME[0]),
+        GAME_PAGE => Spot::Set(GAME[0]),
+        MAP_PAGE => Spot::Maps(map_now(config())),
         _ => Spot::Set(LIST[0]),
     }
 }
@@ -165,7 +194,10 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
             let half = about.split([';', '；', '。', '.']).next();
             (name, half.unwrap_or(about).trim_end())
         }
-        Row::Maps => checklist::text(lang, "@maps"),
+        Row::Minimap => (word(lang, "@minimap"), word(lang, "@wm_mini")),
+        Row::Mark => checklist::text(lang, "@game_map"),
+        Row::Edit => checklist::text(lang, "@edit"),
+        Row::Pattern => checklist::text(lang, "@pattern"),
         Row::WindowSize => checklist::text(lang, "@w_size"),
         Row::WindowSide => checklist::text(lang, "@w_side"),
         Row::SimpleView => (word(lang, "@simple_view"), about(lang, "@w_simple")),
@@ -181,6 +213,9 @@ fn switch(c: &Config, row: Row) -> Option<bool> {
         Row::Summary => Some(c.summary),
         Row::Nearby => Some(c.nearby),
         Row::Veil => Some(c.veil),
+        Row::Edit => Some(c.edit),
+        Row::Minimap => Some(c.on_minimap()),
+        Row::Mark => Some(c.mark),
         _ => None,
     }
 }
@@ -210,7 +245,7 @@ fn value_word(c: &Config, row: Row) -> String {
         Row::SimpleView => word(c.lang, "@view_full").to_owned(),
         Row::NearbyRange => format!("{} m", c.nearby_range),
         Row::Second => super::chosen_screen(c, true),
-        Row::Maps => c.maps.label(c.lang).to_owned(),
+        Row::Pattern => word(c.lang, c.pattern.word()).to_owned(),
         Row::WindowSize => size_word(c),
         _ => side_word(c).to_owned(),
     }
@@ -267,6 +302,21 @@ pub(crate) struct Welcome {
     pub(crate) again: bool,
 }
 
+impl Welcome {
+    /// Whether it shows the list's window, with the pattern's ground.
+    pub(crate) fn shows_list(self) -> bool {
+        page_of(self.spot) == PAGES - 1
+    }
+}
+
+/// Where the ground of the list's window is in the picture as last painted,
+/// in pixels: the snow falls there.
+static GROUND: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+pub(crate) fn ground_at() -> Option<(u32, u32)> {
+    *GROUND.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 const THEMES: usize = NoticeTheme::ALL.len() + 1;
 const ACROSS: usize = 3;
 const ACCENTS: usize = ACCENT_CHOICES.len() + 1;
@@ -298,9 +348,13 @@ pub(crate) fn open(b: &mut Board, again: bool) {
 /// The window is closed: it does not greet again.
 pub(crate) fn closed(b: &mut Board) {
     SHOWS.store(false, Ordering::Release);
-    if b.welcome.take().is_some() && config().tutorial {
+    if b.welcome.take().is_none() {
+        return;
+    }
+    if config().tutorial {
         change_config(|c| c.tutorial = false, "tutorial", "off");
     }
+    news::seen();
 }
 
 fn leave(b: &mut Board) {
@@ -358,6 +412,11 @@ fn accent_now(c: &Config) -> Option<usize> {
     (0..ACCENTS).find(|&i| accent_at(i) == rgb)
 }
 
+/// Which of `MAPS` is in use.
+fn map_now(c: &Config) -> usize {
+    MAPS.iter().position(|&m| m == c.maps).unwrap_or(0)
+}
+
 fn set_accent(at: usize) {
     let rgb = accent_at(at);
     if !config().custom {
@@ -394,9 +453,15 @@ fn moved(spot: Spot, nav: u32, theme: usize, accent: usize) -> Spot {
         (Spot::Accent(_), NAV_UP) => Some(Spot::Theme(theme.max(ACROSS))),
         (Spot::Accent(_), NAV_DOWN) => Some(Spot::Sound),
         (Spot::Sound, NAV_UP) => Some(Spot::Accent(accent)),
+        (Spot::News(false), NAV_LEFT) => Some(Spot::News(true)),
+        (Spot::News(true), NAV_RIGHT) => Some(Spot::News(false)),
+        // The maps, side by side.
+        (Spot::Maps(i), NAV_LEFT) if i > 0 => Some(Spot::Maps(i - 1)),
+        (Spot::Maps(i), NAV_RIGHT) if i + 1 < MAPS.len() => Some(Spot::Maps(i + 1)),
+        (Spot::Maps(_), NAV_DOWN) => Some(Spot::Set(MAP[0])),
         // What shows over the game, side by side.
         (Spot::Set(row), NAV_LEFT | NAV_RIGHT) if GAME.contains(&row) => beside(row),
-        (Spot::Set(Row::LinePopup | Row::Summary), NAV_DOWN) => Some(Spot::Next(2)),
+        (Spot::Set(Row::LinePopup | Row::Summary), NAV_DOWN) => Some(Spot::Next(GAME_PAGE)),
         // The buttons at the bottom: back, then forward.
         (Spot::Back(p), NAV_RIGHT) => Some(forward_button(p)),
         (Spot::Next(p), NAV_LEFT) if p > 0 => Some(Spot::Back(p)),
@@ -442,6 +507,11 @@ fn choose(b: &mut Board, spot: Spot) {
         }
         Spot::Theme(i) => return set_theme(i),
         Spot::Accent(i) => return set_accent(i),
+        Spot::Maps(i) => {
+            let on = MAPS[i.min(MAPS.len() - 1)];
+            change_config(|c| c.maps = on, "places_on", on.name());
+            return super::row_changed(b, Row::Maps);
+        }
         Spot::Sound | Spot::Set(_) => {
             if let Some(row) = steps(spot) {
                 settings_step(row, true);
@@ -454,7 +524,11 @@ fn choose(b: &mut Board, spot: Spot) {
         Spot::Back(p) => back_button(p.saturating_sub(1)),
         Spot::Tab(p) => first(p, theme_now(config()).unwrap_or(0)),
         Spot::Arrange => return super::open_arrange(b),
-        Spot::Go => return leave(b),
+        Spot::Go | Spot::News(false) => return leave(b),
+        Spot::News(true) => {
+            news::seen();
+            Spot::Next(0)
+        }
     };
     if let Some(w) = &mut b.welcome {
         w.spot = to;
@@ -509,7 +583,7 @@ pub(crate) fn input(b: &mut Board, acts: u32, pressed: u32) {
         (NAV_FILTER | NAV_PAGE_DOWN, true),
         (NAV_FILTER_BACK | NAV_PAGE_UP, false),
     ] {
-        if pressed & bits != 0 {
+        if pressed & bits != 0 && page_of(w.spot) < PAGES {
             w.spot = first(turned(page_of(w.spot), forward), theme);
         }
     }
@@ -523,7 +597,11 @@ pub(crate) fn input(b: &mut Board, acts: u32, pressed: u32) {
             settings_step(row, nav == NAV_RIGHT);
             super::row_changed(b, row);
         } else {
-            w.spot = moved(w.spot, nav, theme, accent);
+            w.spot = match moved(w.spot, nav, theme, accent) {
+                // (Up to the maps: to the one in use.)
+                Spot::Maps(_) if nav == NAV_UP => Spot::Maps(map_now(config())),
+                to => to,
+            };
         }
     }
     b.welcome = Some(w);
@@ -885,20 +963,30 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
     s.area([left, 28.0, left + 72.0, 100.0], 14.0, pal().badge);
     let (x, y) = ((left + 36.0) * k, 64.0 * k);
     s.c.trophy(x, y, 43.0 * k, accent, pal().badge);
-    let title = word(lang, "@w_title").replace("{}", host().name());
+    let page = page_of(w.spot);
+    let (title, about) = if page == NEWS_PAGE {
+        news::title(lang)
+    } else {
+        let title = word(lang, "@w_title").replace("{}", host().name());
+        (title, word(lang, ABOUT[page]))
+    };
     s.text(left + 92.0, 20.0, &title, (38.0, 600), pal().white);
-    let about = word(lang, "@w_about");
     let room = right - left - 94.0;
     s.line((left + 94.0, 87.0), about, (18.0, 400), pal().muted, room);
 
-    let page = page_of(w.spot);
     let mut spots = Vec::new();
+    if page == NEWS_PAGE {
+        news::draw(s, d, w.spot, [left, 124.0, right, TALL - 86.0], &mut spots)?;
+        footer(&mut s.c, d, w, (left * k, (TALL - 43.0) * k), false, k);
+        return Some(spots);
+    }
     tabs(s, d, page, [left, 124.0, right, 172.0], &mut spots);
     let body = [left, 196.0, right, TALL - 86.0];
     match page {
         0 => start_page(s, d, w.spot, body, &mut spots)?,
         1 => look_page(s, d, w.spot, body, &mut spots)?,
-        2 => game_page(s, d, w.spot, body, &mut spots)?,
+        GAME_PAGE => game_page(s, d, w.spot, body, &mut spots)?,
+        MAP_PAGE => map_tab(s, d, w.spot, body, &mut spots)?,
         _ => list_page(s, d, w.spot, body, &mut spots)?,
     }
 
@@ -915,15 +1003,18 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
     };
     let at = button(s, d, (right, cy), label, g, (true, w.spot == ahead))?;
     spots.push((ahead, at, false));
+    let mut free = at[0];
     if page > 0 {
         let back = Spot::Back(page);
         let g = filter.first().filter(|_| filter.len() > 1);
         let label = large(words(lang).back);
         let at = button(s, d, (at[0] - 14.0, cy), &label, g, (false, w.spot == back))?;
         spots.push((back, at, false));
+        free = at[0];
     }
     let waits = d.settings.is_some_and(|s| s.capture.is_some());
-    footer(&mut s.c, d, w, (left * k, cy * k), waits, k);
+    let end = footer(&mut s.c, d, w, (left * k, cy * k), waits, k);
+    super::paint_credit(&mut s.c, (end, (free - 24.0) * k), cy * k, k);
     Some(spots)
 }
 
@@ -992,8 +1083,8 @@ fn button(
     Some(at)
 }
 
-/// The first page: how the list opens, the language and where the
-/// checklist counts from, and how to have the window again.
+/// The first page: how the list opens, what is general, and where the
+/// copies are and this window again.
 fn start_page(
     s: &mut Sheet,
     d: &BoardData,
@@ -1012,11 +1103,24 @@ fn start_page(
     }
     let y = y0 + 32.0 + 2.0 * (ROW + GAP) + 22.0;
     s.heading(x0, y, &word(lang, "@head_general").to_uppercase());
+    let mid = x0 + 1_010.0;
     for (i, &row) in START.iter().enumerate() {
         let y = y + 32.0 + i as f32 * (ROW + GAP);
-        setting(s, d, row, [x0, y, x1, y + ROW], spot, spots);
+        setting(s, d, row, [x0, y, mid, y + ROW], spot, spots);
     }
-    how_again(s, lang, [x0, y1 - 56.0, x1, y1]);
+    // What they make of the checklist and the list.
+    let x = mid + 24.0;
+    s.heading(x, y, word(lang, "@w_preview"));
+    let k = s.k;
+    let tall = START.len() as f32 * (ROW + GAP) - GAP;
+    let f = tall / 240.0;
+    let mut rows = super::checklist_page::sample_rows(d, (x1 - x) * k, f * k)?;
+    use_list_look(&d.config);
+    let size = (rows.w, rows.h);
+    s.c.lay(x * k, (y + 32.0) * k, size, rows.words(), 9.0 * k);
+    let at = |i: f32| [x0, y1 - 56.0 - i * (56.0 + GAP), x1, y1 - i * (56.0 + GAP)];
+    of_the_gear(s, lang, "@w_copy", words(lang).set_backup, at(1.0));
+    of_the_gear(s, lang, "@w_again", word(lang, "@tutorial"), at(0.0));
     Some(())
 }
 
@@ -1133,6 +1237,135 @@ fn game_page(
     Some(())
 }
 
+/// The fourth page: which map the places are on, each shown; the game's
+/// minimap, and what can be done on the game's map.
+fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<Hit>) -> Option<()> {
+    let c = &d.config;
+    let k = s.k;
+    let [x0, y0, x1, y1] = at;
+    s.heading(x0, y0, &word(c.lang, "@maps").to_uppercase());
+    let gap = 16.0;
+    let wide = (x1 - x0 - 2.0 * gap) / 3.0;
+    let scene = wide - 18.0;
+    let tall = scene * 9.0 / 16.0;
+    // The two maps.
+    let size = ((scene * k).round() as u32, (tall * k).round() as u32);
+    let y = y0 + 32.0;
+    let low = y + tall + 18.0 + 60.0;
+    // The minimap, larger than it is.
+    let (top, mid) = (low + 20.0, x0 + 1_010.0);
+    let room = [mid + 24.0, top, x1, y1];
+    let mini_h = y1 - top - 32.0;
+    let mini_w = (mini_h * 1.8).min(room[2] - room[0] - 32.0);
+    let mini = ((mini_w * k).round() as u32, (mini_h * k).round() as u32);
+    let tour = map_page::tour(c, size, mini)?;
+    use_list_look(c);
+    s.area(room, 9.0, SCENE);
+    let x = (room[0] + room[2] - mini_w) / 2.0;
+    s.c.lay(x * k, (top + 16.0) * k, mini, &tour.mini, 9.0 * k);
+    if !c.mark {
+        // Our arrow over the game, in place of the way on the minimap.
+        let (cx, cy) = ((x + mini_w + room[2]) / 2.0, (room[1] + room[3]) / 2.0);
+        super::guide::Mark {
+            at: (cx * k, (cy - 14.0) * k),
+            disc: 24.0 * k,
+            r: 16.0 * k,
+            turn: 0.6,
+            rise: 0,
+            accent: accent_of(c),
+        }
+        .draw(&mut s.c);
+        s.middle((cx, cy + 26.0), "120 m", (15.0, 600), pal().white, 70.0);
+    }
+    for (i, &on) in MAPS.iter().enumerate() {
+        let x = x0 + i as f32 * (wide + gap);
+        let at = [x, y, x + wide, low];
+        let accent = accent_of(c);
+        let chosen = spot == Spot::Maps(i);
+        s.frame(at, chosen, accent);
+        if c.maps == on && !chosen {
+            s.area(at, 9.0, paint::mix(pal().card, accent, 0.16));
+        }
+        let place = ((x + 9.0) * k, (y + 9.0) * k);
+        match on {
+            MapOn::Page => s.c.lay(place.0, place.1, size, &tour.page, 7.0 * k),
+            MapOn::Game => s.c.lay(place.0, place.1, size, &tour.game, 7.0 * k),
+            MapOn::Both => {
+                // The left of the one, the middle of the other.
+                let half = size.0 / 2 - (3.0 * k) as u32;
+                let part = |from: &[u32], x: u32| -> Vec<u32> {
+                    let rows = from.chunks_exact(size.0 as usize);
+                    rows.flat_map(|r| &r[x as usize..(x + half) as usize])
+                        .copied()
+                        .collect()
+                };
+                let (a, b) = (part(&tour.page, size.0 / 4), part(&tour.game, size.0 / 3));
+                s.c.lay(place.0, place.1, (half, size.1), &a, 7.0 * k);
+                let x = place.0 + (size.0 - half) as f32;
+                s.c.lay(x, place.1, (half, size.1), &b, 7.0 * k);
+            }
+        }
+        // Its name, and at the left whether it is the one.
+        let cy = low - 34.0;
+        s.disc(
+            x + 34.0,
+            cy,
+            11.0,
+            if chosen { pal().white } else { pal().muted },
+        );
+        s.disc(x + 34.0, cy, 9.0, pal().card);
+        if c.maps == on {
+            s.disc(x + 34.0, cy, 11.0, accent);
+            s.disc(x + 34.0, cy, 4.5, DARK);
+        }
+        let about = word(c.lang, ["@wm_mod", "@wm_game", "@wm_both"][i]);
+        labels(
+            s,
+            (x + 38.0, cy),
+            on.label(c.lang),
+            about,
+            wide - 38.0 - 40.0,
+        );
+        spots.push((Spot::Maps(i), at, false));
+    }
+    // The minimap's switch and the route's, and what can be done there.
+    let high = 62.0;
+    for (i, &row) in MAP.iter().enumerate() {
+        let y = top + i as f32 * (high + 10.0);
+        setting(s, d, row, [x0, y, mid, y + high], spot, spots);
+    }
+    let y = top + MAP.len() as f32 * (high + 10.0) + 2.0;
+    let pad = d.device != Device::Keys;
+    let confirm = glyphs(d.device, c).confirm;
+    let tips = [
+        ("@wm_card", None),
+        ("@wm_route", confirm.into_iter().next().filter(|_| pad)),
+        (
+            "@wm_filter",
+            map_page::opener(c, d.device).into_iter().next(),
+        ),
+    ];
+    let rgb = if c.on_games_map() {
+        pal().white
+    } else {
+        pal().subtle
+    };
+    let step = (y1 - y) / tips.len() as f32;
+    for (i, (key, g)) in tips.iter().enumerate() {
+        let cy = y + (i as f32 + 0.5) * step;
+        let mut left = x0 + 22.0;
+        if let Some(g) = g {
+            glyph(&mut s.c, g, left * k, cy * k, k);
+            left += s.glyph_wide(g, 1.0)?.max(28.0) + 14.0;
+        } else {
+            s.disc(left + 14.0, cy, 6.0, accent_of(c));
+            left += 42.0;
+        }
+        s.line((left, cy), word(c.lang, key), (17.0, 400), rgb, mid - left);
+    }
+    Some(())
+}
+
 /// The last page: the list's window and what it shows, beside a screen
 /// with the window on it as large as it is and where it stands.
 fn list_page(
@@ -1156,9 +1389,13 @@ fn list_page(
     let x = mid + 32.0;
     s.heading(x, y0, word(c.lang, "@w_preview"));
     // (Paused, the game is blurred behind the list.)
-    let [a, b, r, e] = screen(s, (x, y0 + 32.0, x1), true);
+    let [a, b, r, _] = if super::elsewhere(c) {
+        two_screens(s, (x, y0 + 32.0, x1))
+    } else {
+        screen(s, (x, y0 + 32.0, x1), true)
+    };
     let f = (r - a) / 1920.0;
-    let (bw, bh) = super::page_size((1920.0, 1080.0));
+    let (bw, bh) = super::page_size_of(c, (1920.0, 1080.0));
     let (left, top) = match c.list_at {
         Some((px, py)) => (
             (f32::from(px) / 1000.0 * 1920.0).min(1920.0 - bw).max(0.0),
@@ -1175,9 +1412,10 @@ fn list_page(
         size_word(c),
         side_word(c).to_owned(),
         value_word(c, Row::SimpleView),
+        value_word(c, Row::Pattern),
     ]
     .join(" · ");
-    let cy = e + 7.0 + 30.0;
+    let cy = y0 + 32.0 + (x1 - x) * 9.0 / 16.0 + 30.0;
     s.middle(
         ((x + x1) / 2.0, cy),
         &what,
@@ -1297,12 +1535,39 @@ fn screen(s: &mut Sheet, (x0, y0, x1): (f32, f32, f32), blurred: bool) -> Area {
     inner
 }
 
+/// The game's screen, played on, and beside it a larger one for the list's
+/// window: where that shows.
+fn two_screens(s: &mut Sheet, (x0, y0, x1): (f32, f32, f32)) -> Area {
+    let wide = x1 - x0;
+    let (small, large) = (wide * 0.35, wide * 0.63);
+    let middle = y0 + wide * 9.0 / 32.0;
+    let half = |w: f32| w * 9.0 / 32.0;
+    screen(s, (x0, middle - half(small), x0 + small), false);
+    let own = [x1 - large, middle - half(large), x1, middle + half(large)];
+    s.area(own, 12.0, [0x08, 0x08, 0x0a]);
+    let inner = grown(own, -7.0);
+    s.area(inner, 0.0, [0x1d, 0x2b, 0x45]);
+    inner
+}
+
 /// The list's window, `f` of its size: its header and the checklist, as
 /// its view shows it.
 fn window(s: &mut Sheet, c: &Config, at: Area, f: f32) {
     let accent = accent_of(c);
     let [x0, y0, x1, y1] = at;
-    s.area(at, (18.0 * f).max(3.0), pal().page);
+    let round = (18.0 * f).max(3.0);
+    s.area(at, round, pal().page);
+    if c.pattern != pattern::Pattern::NONE {
+        let k = s.k;
+        let (w, h) = (((x1 - x0) * k).round(), ((y1 - y0) * k).round());
+        if let Some(mut own) = paint::Canvas::new(w as u32, h as u32) {
+            pattern::ground(&mut own, (0.0, 0.0), (w, h), f * k);
+            let size = (own.w, own.h);
+            s.c.lay(x0 * k, y0 * k, size, own.words(), round * k);
+            *GROUND.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(((x0 * k).round() as u32, (y0 * k).round() as u32));
+        }
+    }
     let p = 28.0 * f;
     s.area(
         [x0 + p, y0 + p, x0 + p + 64.0 * f, y0 + p + 64.0 * f],
@@ -1638,10 +1903,9 @@ fn sound(s: &mut Sheet, d: &BoardData, at: Area, on: bool) -> Area {
     [left_arrow - 8.0, y, (value_start + value_end) / 2.0, y1]
 }
 
-/// How to have the window again.
-fn how_again(s: &mut Sheet, lang: Lang, at: Area) {
-    let name = word(lang, "@tutorial");
-    let text = word(lang, "@w_again");
+/// What the settings' row `name` is for, by the text `key`.
+fn of_the_gear(s: &mut Sheet, lang: Lang, key: &str, name: &str, at: Area) {
+    let text = word(lang, key);
     let (before, after) = text.split_once("{}").unwrap_or((text, ""));
     note(s, at, (before, name, after));
 }
@@ -1768,9 +2032,22 @@ fn preview(s: &mut Sheet, d: &BoardData, at: Area) -> Option<()> {
     let [x0, y0, x1, y1] = at;
     s.area(at, 9.0, SCENE);
     let mx = (x0 + x1) / 2.0;
-    let at = (mx, (y0 + y1 - 40.0) / 2.0 + 4.0);
-    let room = (x1 - x0 - 60.0, y1 - y0 - 80.0);
+    let at = (mx, (y0 + y1 - 64.0) / 2.0 + 4.0);
+    let room = (x1 - x0 - 60.0, y1 - y0 - 104.0);
     notice(s, d, d.config.clone(), 1.6, at, room)?;
+    // How long it stays, of the longest it can.
+    let (long, pen) = (value_word(&d.config, Row::Seconds), (15.0, 600));
+    let (left, right, cy) = (x0 + 90.0, x1 - 90.0 - 44.0, y1 - 54.0);
+    let most = super::SECONDS[super::SECONDS.len() - 1] as f32;
+    let part = (d.config.seconds as f32 / most).min(1.0);
+    s.area(
+        [left, cy - 3.0, right, cy + 3.0],
+        3.0,
+        paint::mix(SCENE, pal().white, 0.18),
+    );
+    let till = left + (right - left) * part;
+    s.area([left, cy - 3.0, till, cy + 3.0], 3.0, accent_of(&d.config));
+    s.line((right + 12.0, cy), &long, pen, pal().white, 60.0);
     let shown = word(d.config.lang, "@w_shown");
     let room = x1 - x0 - 40.0;
     s.middle((mx, y1 - 25.0), shown, DETAIL, [0xd9, 0xcf, 0xe2], room);
@@ -1784,13 +2061,12 @@ fn footer(
     (x, cy): (f32, f32),
     waits: bool,
     k: f32,
-) {
+) -> f32 {
     let (lang, words) = (d.config.lang, words(d.config.lang));
     let rgb = pal().muted;
     if waits {
         let esc = [Glyph::Key("Esc".into())];
-        pressed_prompt(c, &esc, words.cancel, x, cy, k, rgb, &[]);
-        return;
+        return pressed_prompt(c, &esc, words.cancel, x, cy, k, rgb, &[]);
     }
     let Prompts {
         mut choose,
@@ -1822,23 +2098,31 @@ fn footer(
         Spot::Key | Spot::Pad | Spot::Sound | Spot::Set(_) => words.change,
         Spot::Next(_) => &next,
         Spot::Back(_) => words.back,
-        Spot::Arrange => word(lang, "@enter"),
+        Spot::Arrange | Spot::News(true) => word(lang, "@enter"),
+        Spot::News(false) => words.close,
         _ => word(lang, "@w_pick"),
     };
     let sides = [Press::FilterBack, Press::Filter];
     let mut prompts = vec![
         (&choose[..], words.choose, moving),
         (&confirm[..], does, lit(&[Press::Confirm], confirm.len())),
-        (&filter[..], words.section_jump, lit(&sides, filter.len())),
     ];
-    if !keys {
+    let news = matches!(w.spot, Spot::News(_));
+    if !news {
+        prompts.push((&filter[..], words.section_jump, lit(&sides, filter.len())));
+    }
+    if !keys && !news {
         prompts.push((&done[..], word(lang, "@w_go"), lit(&[Press::Gear], 1)));
     }
-    prompts.push((&back[..1], words.close, lit(&[Press::Back], 1)));
+    // (On the button that closes too, once is enough.)
+    if w.spot != Spot::News(false) {
+        prompts.push((&back[..1], words.close, lit(&[Press::Back], 1)));
+    }
     let mut x = x;
     for (glyphs, label, lit) in prompts {
         x = pressed_prompt(c, glyphs, label, x, cy, k, rgb, &lit) + 34.0 * k;
     }
+    x - 34.0 * k
 }
 
 /// What a text's second half says (after its "|"), else the text.
@@ -1891,10 +2175,11 @@ mod tests {
     #[test]
     fn every_spot_is_reached() {
         let seen = reached();
-        // The openers, two settings and the button; the themes, accents,
-        // the sound, three settings and two buttons; four settings and two buttons; six settings, the places' editor
-        // and two buttons.
-        assert_eq!(seen.len(), 5 + (THEMES + ACCENTS + 1 + 3 + 2) + 6 + 9);
+        // The openers, four settings and the button; the themes, accents,
+        // the sound, three settings and two buttons; four settings and two
+        // buttons; three maps, two settings and two buttons; five, the places' editor and two buttons.
+        let look = THEMES + ACCENTS + 1 + 3 + 2;
+        assert_eq!(seen.len(), 7 + look + 6 + 7 + 8);
         for page in 0..PAGES {
             assert!(seen.contains(&first(page, 4)));
             assert!(seen.contains(&forward_button(page)));
@@ -1921,13 +2206,14 @@ mod tests {
         assert_eq!(moved(game[0], NAV_RIGHT, 4, 2), game[1]);
         assert_eq!(moved(game[2], NAV_LEFT, 4, 2), game[1]);
         assert_eq!(moved(game[2], NAV_RIGHT, 4, 2), game[2]);
-        assert_eq!(moved(game[1], NAV_DOWN, 4, 2), Spot::Next(2));
+        assert_eq!(moved(game[1], NAV_DOWN, 4, 2), Spot::Next(GAME_PAGE));
         // The buttons: back beside forward, both up to the last setting.
-        assert_eq!(moved(Spot::Go, NAV_LEFT, 4, 2), Spot::Back(3));
-        assert_eq!(moved(Spot::Back(3), NAV_RIGHT, 4, 2), Spot::Go);
-        assert_eq!(moved(Spot::Back(3), NAV_UP, 4, 2), Spot::Arrange);
-        let veil = Spot::Set(Row::Veil);
-        assert_eq!(moved(veil, NAV_DOWN, 4, 2), Spot::Arrange);
+        let back = Spot::Back(PAGES - 1);
+        assert_eq!(moved(Spot::Go, NAV_LEFT, 4, 2), back);
+        assert_eq!(moved(back, NAV_RIGHT, 4, 2), Spot::Go);
+        assert_eq!(moved(back, NAV_UP, 4, 2), Spot::Arrange);
+        let view = Spot::Set(Row::SimpleView);
+        assert_eq!(moved(view, NAV_DOWN, 4, 2), Spot::Arrange);
         assert_eq!(moved(Spot::Arrange, NAV_DOWN, 4, 2), Spot::Go);
         assert_eq!(page_of(Spot::Arrange), PAGES - 1);
         let sound = Spot::Set(Row::Sound);
@@ -1940,9 +2226,49 @@ mod tests {
         assert_eq!(back_button(0), Spot::Next(0));
     }
 
+    /// All the gear has is here, once (what is not set but done is told of
+    /// on the first page), and no text of a page is there twice.
+    #[test]
+    fn each_setting_is_here_once() {
+        let mut here = vec![Row::Key, Row::Pad, Row::Theme, Row::SoundStyle];
+        here.extend([Row::NearbyRange, Row::Arrange, Row::Maps]);
+        here.extend(START.into_iter().chain(LOOK).chain(GAME));
+        here.extend(MAP.into_iter().chain(LIST));
+        for (i, row) in here.iter().enumerate() {
+            assert!(!here[..i].contains(row), "{row:?} twice");
+        }
+        let told = [Row::Backup, Row::Restore, Row::Tutorial];
+        for row in ROWS.iter().filter(|r| !r.is_head()) {
+            assert!(here.contains(row) != told.contains(row), "{row:?}");
+        }
+        for lang in Lang::ALL {
+            let c = Config {
+                lang,
+                ..Config::default()
+            };
+            let mut said: Vec<String> = ABOUT.map(|k| word(lang, k).to_owned()).to_vec();
+            said.extend(["@wm_mod", "@wm_game", "@wm_both"].map(|k| word(lang, k).to_owned()));
+            said.extend(["@wm_card", "@wm_route", "@wm_filter"].map(|k| word(lang, k).to_owned()));
+            for row in START
+                .into_iter()
+                .chain(LOOK)
+                .chain(GAME)
+                .chain(MAP)
+                .chain(LIST)
+            {
+                let (name, about) = named(&c, row);
+                said.extend([name.to_owned(), about]);
+            }
+            for (i, text) in said.iter().enumerate() {
+                assert!(!said[..i].contains(text), "{lang:?}: {text}");
+            }
+        }
+    }
+
     #[test]
     fn what_steps_is_a_row_of_the_gear() {
-        for row in START.into_iter().chain(LOOK).chain(GAME).chain(LIST) {
+        let rows = START.into_iter().chain(LOOK).chain(GAME).chain(MAP);
+        for row in rows.chain(LIST) {
             assert_eq!(steps(Spot::Set(row)), Some(row));
         }
         assert_eq!(steps(Spot::Sound), Some(Row::SoundStyle));
@@ -1983,7 +2309,7 @@ mod tests {
         assert_ne!(accent_of(&c), DEFAULT_ACCENT);
     }
 
-    fn data(config: Config, device: Device, spot: Spot) -> BoardData {
+    pub(super) fn data(config: Config, device: Device, spot: Spot) -> BoardData {
         BoardData {
             aside: None,
             items: Vec::new(),
@@ -2020,6 +2346,167 @@ mod tests {
         }
     }
 
+    /// The settings of a look all other than at first.
+    fn other(lang: Lang) -> Config {
+        Config {
+            lang,
+            checklist: checklist::Source::Button,
+            veil: false,
+            edit: true,
+            theme: NoticeTheme::PlayStation,
+            accent: ACCENT_CHOICES[4],
+            position: 5,
+            seconds: 12,
+            line_popup: false,
+            summary: false,
+            nearby_range: 100,
+            maps: MapOn::Game,
+            minimap: Some(false),
+            mark: false,
+            list_w: 70,
+            list_h: 70,
+            list_side: 1,
+            simple: false,
+            pattern: pattern::Pattern::parse("halloween").unwrap(),
+            ..Config::default()
+        }
+    }
+
+    /// What a setting changes is seen on its page, besides in its own row.
+    #[test]
+    fn each_change_is_seen() {
+        type Change = fn(&mut Config);
+        let changes: [(Spot, Change); 20] = [
+            (Spot::Set(Row::Second), |c| c.second = 99),
+            (Spot::Set(Row::Checklist), |c| {
+                c.checklist = checklist::Source::Button
+            }),
+            (Spot::Set(Row::Checklist), |c| {
+                c.checklist = checklist::Source::Hand
+            }),
+            (Spot::Set(Row::Veil), |c| c.veil = !c.veil),
+            (Spot::Set(Row::Edit), |c| c.edit = !c.edit),
+            (Spot::Theme(2), |c| c.theme = NoticeTheme::PlayStation),
+            (Spot::Accent(4), |c| c.accent = accent_at(4)),
+            (Spot::Set(Row::Position), |c| c.position = 5),
+            (Spot::Set(Row::Seconds), |c| c.seconds += 1),
+            (Spot::Set(Row::LinePopup), |c| c.line_popup = !c.line_popup),
+            (Spot::Set(Row::Summary), |c| c.summary = !c.summary),
+            (Spot::Set(Row::Nearby), |c| c.nearby = !c.nearby),
+            (Spot::Set(Row::NearbyRange), |c| c.nearby_range = 200),
+            (Spot::Set(Row::Minimap), |c| {
+                c.minimap = Some(!c.on_minimap())
+            }),
+            (Spot::Set(Row::Mark), |c| c.mark = !c.mark),
+            (Spot::Maps(0), |c| c.maps = MapOn::Page),
+            (Spot::Set(Row::WindowSize), |c| {
+                (c.list_w, c.list_h) = (80, 80)
+            }),
+            (Spot::Set(Row::WindowSide), |c| c.list_side = 1),
+            (Spot::Set(Row::Pattern), |c| {
+                c.pattern = c.pattern.step(true)
+            }),
+            (Spot::Set(Row::SimpleView), |c| c.simple = !c.simple),
+        ];
+        let drawn = |config: &Config, spot: Spot| {
+            let d = data(config.clone(), Device::Xbox, spot);
+            let mut s = Sheet {
+                c: paint::Canvas::new(WIDE as u32, TALL as u32).unwrap(),
+                k: 1.0,
+                cut: Vec::new(),
+            };
+            let spots = draw(&mut s, &d, &Welcome { spot, again: false }).unwrap();
+            (s.c.words().to_vec(), spots)
+        };
+        for (i, (spot, change)) in changes.into_iter().enumerate() {
+            let before = Config::default();
+            let mut after = before.clone();
+            change(&mut after);
+            assert!(before != after, "{i} {spot:?}");
+            let ((a, spots), (b, _)) = (drawn(&before, spot), drawn(&after, spot));
+            let own = spots.iter().filter(|h| h.0 == spot).map(|h| h.1);
+            let own = own.reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+            let [x0, y0, x1, y1] = own.unwrap();
+            let wide = WIDE as usize;
+            let seen = (a.iter().zip(&b).enumerate())
+                .filter(|(at, (a, b))| {
+                    let (x, y) = ((at % wide) as f32, (at / wide) as f32);
+                    a != b && !((x0..x1).contains(&x) && (y0..y1).contains(&y))
+                })
+                .count();
+            assert!(seen > 80, "{i} {spot:?}: {seen}");
+        }
+    }
+
+    /// The version is on every page of the tour, whatever the language and
+    /// what it is steered with: at least its number has room.
+    #[test]
+    fn the_version_has_room() {
+        for lang in Lang::ALL {
+            for device in [Device::Xbox, Device::PlayStation, Device::Keys] {
+                for page in 0..PAGES {
+                    let config = Config {
+                        lang,
+                        ..Config::default()
+                    };
+                    let spot = forward_button(page);
+                    let d = data(config, device, spot);
+                    let mut s = Sheet {
+                        c: paint::Canvas::new(WIDE as u32, TALL as u32).unwrap(),
+                        k: 1.0,
+                        cut: Vec::new(),
+                    };
+                    let w = Welcome { spot, again: false };
+                    let left = |h: &Hit| matches!(h.0, Spot::Next(_) | Spot::Back(_) | Spot::Go);
+                    let spots = draw(&mut s, &d, &w).unwrap();
+                    let free = spots.iter().filter(|h| left(h)).map(|h| h.1[0]);
+                    let free = free.fold(f32::MAX, f32::min) - 24.0;
+                    let end = footer(&mut s.c, &d, &w, (32.0, TALL - 43.0), false, 1.0);
+                    let wide = s.c.width("5.0.0", paint::font(15.0, 400));
+                    assert!(free - wide > end + 24.0, "{lang:?} {device:?} {page}");
+                }
+            }
+        }
+    }
+
+    /// The snow falls in the list's window, and only there.
+    #[test]
+    fn it_snows_in_the_lists_window() {
+        let spot = Spot::Set(Row::Pattern);
+        let config = Config {
+            pattern: pattern::Pattern::parse("christmas").unwrap(),
+            ..Config::default()
+        };
+        let d = data(config, Device::Xbox, spot);
+        assert!(super::super::snows_on(&d));
+        let w = Welcome { spot, again: false };
+        let paint = || paint(&d, &w, 1920, 1080);
+        let plain = paint().unwrap();
+        let wide = plain.width as usize;
+        // (The ground last painted is kept for all: a test beside this one
+        // may have just painted another, so a few tries.)
+        let fell = (0..20).any(|_| {
+            let still = pattern::Still::default();
+            let snowed = pattern::snowed(&still, (1920, 1080), ground_at, paint).unwrap();
+            let on: Vec<usize> = (0..plain.pixels.len())
+                .filter(|&i| plain.pixels[i] != snowed.pixels[i])
+                .collect();
+            on.len() > 100
+                && (on.iter()).all(|i| i % wide > 800 && (200..760).contains(&(i / wide)))
+        });
+        assert!(fell);
+        let mut start = data(Config::default(), Device::Xbox, Spot::Key);
+        start.config.pattern = d.config.pattern;
+        assert!(!super::super::snows_on(&start));
+    }
+
     /// Each page in every language, switches on and off: no text is cut,
     /// and what it shows to choose is what moving there reaches.
     #[test]
@@ -2036,6 +2523,10 @@ mod tests {
                         nearby: on,
                         veil: on,
                         simple: on,
+                        edit: on,
+                        mark: on,
+                        maps: if on { MapOn::Both } else { MapOn::Page },
+                        pattern: pattern::Pattern::NONE.step(!on),
                         list_side: u8::from(on),
                         ..Config::default()
                     };
@@ -2099,12 +2590,14 @@ mod tests {
             Spot::Set(Row::Checklist),
             Spot::Theme(0),
             Spot::Set(Row::Summary),
-            Spot::Set(Row::Veil),
+            Spot::Set(Row::Minimap),
+            Spot::Set(Row::Pattern),
         ];
         for (page, spot) in spots.into_iter().enumerate() {
             let config = Config {
                 lang: Lang::Pl,
                 summary: page != 2,
+                pattern: pattern::Pattern::parse("christmas").unwrap(),
                 ..Config::default()
             };
             let d = data(config, Device::Xbox, spot);
@@ -2116,6 +2609,27 @@ mod tests {
                 &image.pixels,
             );
         }
+        // The same after each setting is changed.
+        for (page, spot) in spots.into_iter().enumerate() {
+            let d = data(other(Lang::Pl), Device::Xbox, spot);
+            let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
+            let name = format!("page{}-after.png", page + 1);
+            png(&dir.join(name), image.width, image.height, &image.pixels);
+        }
+        // The list on another screen than the game.
+        let spot = Spot::Set(Row::Second);
+        let config = Config {
+            second: 99,
+            ..other(Lang::Pl)
+        };
+        let d = data(config, Device::Xbox, spot);
+        let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
+        png(
+            &dir.join("page5-screen.png"),
+            image.width,
+            image.height,
+            &image.pixels,
+        );
         // The button to the editor of the places chosen, on a pad.
         let spot = Spot::Arrange;
         let config = Config {
@@ -2125,7 +2639,7 @@ mod tests {
         let d = data(config, Device::Xbox, spot);
         let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
         png(
-            &dir.join("page4-arrange.png"),
+            &dir.join("page5-arrange.png"),
             image.width,
             image.height,
             &image.pixels,

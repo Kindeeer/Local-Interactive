@@ -21,7 +21,7 @@ use super::{
 pub(crate) type Rect = (f32, f32, f32, f32);
 
 /// What the map's corners are rounded by, in units.
-const ROUND: f32 = 10.0;
+pub(crate) const ROUND: f32 = 10.0;
 /// The sea, where there is no tile.
 const WATER: u32 = 0x002f_90b0;
 const DARK: Rgb = [0x10, 0x10, 0x12];
@@ -129,13 +129,15 @@ mod beside;
 mod mini;
 mod over;
 mod signs;
-pub(crate) use beside::{filter_key, filter_sample, over_filter_for};
+mod tour;
+pub(crate) use beside::{filter_key, filter_sample, opener, over_filter_for};
 pub use beside::{
     over_filter_input, over_filter_open, over_filter_pointer, over_filter_wheel, over_map_shown,
 };
 pub use mini::{MiniMap, Shown, minimap_place};
 pub use over::{Close, GameMap, OverMap};
 pub use signs::{Sign, Signs};
+pub(crate) use tour::{news, tour};
 
 /// The tiles and pictures looked at last, let go as the page closes.
 #[derive(Default)]
@@ -163,6 +165,7 @@ fn with_kept<T>(f: impl FnOnce(&mut Kept) -> T) -> T {
 
 /// Lets go of all that was kept.
 pub(crate) fn let_go() {
+    tour::let_go();
     *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 

@@ -171,6 +171,15 @@ pub trait Host: Send + Sync {
 struct NoHost;
 
 impl Host for NoHost {
+    // (The tests' pictures have the mod's name.)
+    #[cfg(test)]
+    fn name(&self) -> &str {
+        "Local-Interactive"
+    }
+    #[cfg(test)]
+    fn credit(&self) -> Option<String> {
+        Some("Local-Interactive 5.0.0 · by Kindeeer".into())
+    }
     fn title_id(&self) -> u32 {
         0
     }

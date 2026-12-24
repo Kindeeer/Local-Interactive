@@ -980,7 +980,7 @@ pub(crate) struct View {
 
 impl View {
     /// All of Leonida.
-    const ALL: View = View {
+    pub(crate) const ALL: View = View {
         x: -3600.0,
         y: 1100.0,
         m: 28.0,

@@ -486,7 +486,7 @@ pub(super) fn filter_put((x, y): (i32, i32)) {
 const FILTER_ROUND: f32 = 12.0;
 
 /// How the page's key looks on `device`; None: it has none there.
-fn opener(c: &Config, device: Device) -> Vec<Glyph> {
+pub(crate) fn opener(c: &Config, device: Device) -> Vec<Glyph> {
     match (device, c.pad_open) {
         (Device::Keys, _) => (c.key.iter())
             .map(|&key| Glyph::Key(crate::key_text(key, c.key_mods)))
@@ -510,7 +510,7 @@ const ON_STRIP: Rgb = [0xf7, 0xf7, 0xf9];
 
 /// The shut filter's sign, as if of the game's strip beside it: what opens
 /// it, and what it is.
-fn shut_canvas(c: &Config, device: Device, k: f32) -> Option<Canvas> {
+pub(super) fn shut_canvas(c: &Config, device: Device, k: f32) -> Option<Canvas> {
     crate::use_list_look(c);
     let (f, middle) = paint::narrow(25.0 * k);
     let (m, high, gap) = (10.0 * k, 40.0 * k, 9.0 * k);

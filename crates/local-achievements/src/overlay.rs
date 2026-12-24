@@ -1429,6 +1429,18 @@ fn comparable(old: &Image, new: &Image) -> bool {
         && new.pixels.len() == (new.width * new.height) as usize
 }
 
+/// So many pixels of a row are looked at together.
+const ALONG: usize = 32;
+
+/// Whether the pixels `part` of the two, which are `comparable`, are the same.
+fn same_in(old: &Image, new: &Image, part: std::ops::Range<usize>) -> bool {
+    old.pixels[part.clone()] == new.pixels[part.clone()]
+        && (old.mask.as_ref().zip(new.mask.as_ref()))
+            .is_none_or(|(a, b)| a[part.clone()] == b[part.clone()])
+        && (old.alpha.as_ref().zip(new.alpha.as_ref()))
+            .is_none_or(|(a, b)| a[part.clone()] == b[part])
+}
+
 /// What of row `row` of `new` differs from `old` (a pixel, its mask or alpha),
 /// from the first to past the last; none where nothing does. The two are
 /// `comparable`.
@@ -1873,7 +1885,16 @@ impl Page {
                 },
                 None => (0, n),
             };
+            // (Snow changes a little all along a row: what lies between stays.)
+            let mut same = false;
             for (col, px) in (first..last).zip(pixels[start + first..start + last].iter_mut()) {
+                if (col - first) % ALONG == 0 {
+                    let part = row * wide + col..row * wide + (col + ALONG).min(last);
+                    same = was.as_ref().is_some_and(|was| same_in(was, &image, part));
+                }
+                if same {
+                    continue;
+                }
                 let lit = match bgra(&image, row * wide + col) {
                     0 if dim => DIM,
                     // (Partly see-through: the dimmed game through it.)
@@ -1890,6 +1911,12 @@ impl Page {
         }
         self.laid = Some((image, laid_as.0, laid_as.1));
     }
+}
+
+thread_local! {
+    /// When the snow on the page was last moved on.
+    static SNOWED: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
 }
 
 fn repaint_board(hwnd: HWND) {
@@ -2922,6 +2949,13 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 BOARD_IDLE_MS
             };
             retime(hwnd, &BOARD_TICK, ms);
+            // (The snow last: what was pressed goes before it.)
+            if page::snowing()
+                .is_some_and(|every| SNOWED.get().is_none_or(|t| t.elapsed() >= every))
+            {
+                SNOWED.set(Some(std::time::Instant::now()));
+                repaint_board(hwnd);
+            }
             if page::guiding() && GUIDE_TICK.load(Ordering::Relaxed) != GUIDE_TICK_MS {
                 post(&GUIDE_WINDOW, GUIDE_WAKE);
             }

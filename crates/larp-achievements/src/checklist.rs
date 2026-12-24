@@ -3064,6 +3064,7 @@ mod tests {
                             | "@nearby"
                             | "@nearby_range"
                             | "@maps"
+                            | "@pattern"
                             | "@minimap"
                             | "@window_size"
                             | "@window_side"
@@ -3073,6 +3074,11 @@ mod tests {
                             | "@w_simple"
                             | "@w_size"
                             | "@w_side"
+                            | "@n_map"
+                            | "@n_mini"
+                            | "@n_cross"
+                            | "@n_filter"
+                            | "@n_pattern"
                     );
                 assert_eq!(wants, !about.is_empty(), "{lang:?} {key}");
             }
