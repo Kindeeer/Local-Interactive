@@ -55,6 +55,8 @@ static BOARD_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static ASIDE_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static GUIDE_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static CORNER_WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// The window over the game's own map.
+static MAP_WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// How far down the game's area a notice at the top middle reaches while it
 /// shows (0: none there), for the arrow to keep below it.
 static TOAST_LOW: AtomicU32 = AtomicU32::new(0);
@@ -1082,6 +1084,60 @@ fn ahead_of_the_game() {
     };
     // SAFETY: this thread's own priority.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
+/// A window of ours that shows, no longer among those over all others.
+fn fell_behind(visible: bool, style: u32) -> bool {
+    visible && style & wm::WS_EX_TOPMOST == 0
+}
+
+/// Puts back over the game what was over it. As a program (or the game)
+/// takes the game's window out of those over all others, Windows takes the
+/// windows it owns out with it, and the game may come over them: the page
+/// would have the pad and the keys, and nobody would see it.
+fn stay_over() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    let often = Duration::from_millis(250);
+    if LAST.get().is_some_and(|t| t.elapsed() < often) || !in_front() {
+        return;
+    }
+    LAST.set(Some(Instant::now()));
+    // From the lowest to the highest.
+    for (window, name) in [
+        (&MAP_WINDOW, "map"),
+        (&CORNER_WINDOW, "corner"),
+        (&GUIDE_WINDOW, "guide"),
+        (&BOARD_WINDOW, "page"),
+        (&TOAST_WINDOW, "notice"),
+    ] {
+        let hwnd = window.load(Ordering::Relaxed) as HWND;
+        // SAFETY: windows of ours, asked and placed without waiting for
+        // their threads.
+        unsafe {
+            if hwnd.is_null()
+                || !fell_behind(
+                    wm::IsWindowVisible(hwnd) != 0,
+                    wm::GetWindowLongPtrW(hwnd, wm::GWL_EXSTYLE) as u32,
+                )
+            {
+                continue;
+            }
+            tracing::debug!(name, "put back over the game");
+            wm::SetWindowPos(
+                hwnd,
+                over_the_game(),
+                0,
+                0,
+                0,
+                0,
+                wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE | wm::SWP_ASYNCWINDOWPOS,
+            );
+        }
+    }
 }
 
 /// Where a window of ours goes: over all others.
@@ -2992,6 +3048,7 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             greet();
             tick();
             see_the_other_screen();
+            stay_over();
             free_the_mouse();
             let now = (game_area().unwrap_or_default(), game_shown());
             let mut placed = PLACED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3528,6 +3585,7 @@ pub fn run() {
                 tracing::warn!("the window over the game's map could not be made");
                 return;
             }
+            MAP_WINDOW.store(hwnd as isize, Ordering::Relaxed);
             // (A fault of ours: it begins anew, a few times.)
             for _ in 0..3 {
                 guarded("the places over the game's map", || {
@@ -3623,6 +3681,14 @@ mod tests {
         // Let go once the page is shut: the game may hear of that.
         assert!(w.keeps(0x57, true, true));
         assert!(!w.keeps(0x57, false, false));
+    }
+
+    /// Only what shows and is out of the windows over all others is put back.
+    #[test]
+    fn what_fell_behind_the_game_is_told() {
+        assert!(fell_behind(true, wm::WS_EX_LAYERED));
+        assert!(!fell_behind(true, wm::WS_EX_LAYERED | wm::WS_EX_TOPMOST));
+        assert!(!fell_behind(false, 0));
     }
 
     /// As VODKA 0.9.1 has them (23 December 2026): the game's own, and the

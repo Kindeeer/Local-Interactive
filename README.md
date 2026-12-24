@@ -37,6 +37,8 @@ No account, no internet, no ads. Your saves are never touched.
 
 ### The places are on the game's own map
 
+![The places on the game's own map](assets/gallery-12-game-map.png)
+
 - **Icons on the map you open in the game**: collectibles, secrets, shops, animals, vehicles, weapons and more. What the game marks itself is not doubled.
 - **Point at an icon** and its card shows the photo, the name and the description.
 - **The cursor finds them**: it is drawn to an icon, and one button sets the route there.
@@ -46,8 +48,14 @@ No account, no internet, no ads. Your saves are never touched.
 - **It fits your game**: the icons, cards and texts follow the sizes set in the game, and wide screens (21:9, 32:9) are supported.
 - **Your game files stay as they are.** Nothing is written into them.
 
+| | |
+|---|---|
+| ![A place's card on the game's map](assets/gallery-13-game-map-card.png) | ![The filter on the game's map](assets/gallery-14-game-map-filter.png) |
+| ![The places on the minimap](assets/gallery-15-minimap.png) | ![Background patterns](assets/gallery-16-patterns.png) |
+
 ### And more
 
+- **Purple is the new default colour**, in the mod and on its icon. Green is two clicks away: Settings → Tutorial → Look. A colour you picked yourself stays, and so do the colours of the Xbox, PlayStation and Minimal styles.
 - **Background patterns**: 17 drawings under the list, from a sunset to retro neon, and some for the holidays. Snow falls on the Christmas one. They start switched off.
 - **The list on another monitor no longer stops the game**: no pause and no blur. F7 or the pad's button shows it there and you keep playing; press it again to use the list, and once more to close it.
 - **A new welcome tour** with every setting in it, and pictures of what each one changes. Settings → Tutorial opens it.
@@ -60,6 +68,7 @@ No account, no internet, no ads. Your saves are never touched.
 - After a save was loaded, some places found before went missing for a moment or were told as new, and the counts could drop to 0.
 - Another save, or a new game, is noticed much sooner, and nothing is told as done just because a later save was loaded.
 - A key held while the list opened stayed pressed in the game.
+- The list could end up behind the game's window while it still had the pad and the keyboard. It comes back to the front by itself now.
 - A pad moved the list while another program was in front of it.
 - On an upright monitor with large texts the list did not show at all.
 - The mod's files are written more safely, so a power cut should not cost you your progress.
@@ -176,6 +185,7 @@ The styles are the mod's own drawings: no logos or console artwork.
 | ![Settings](assets/gallery-7-settings.png) | ![Custom style](assets/gallery-8-custom.png) |
 | ![Search](assets/gallery-3-search.png) | ![On-screen keyboard](assets/gallery-4-keyboard.png) |
 | ![The map](assets/gallery-10-map.png) | ![The checklist](assets/gallery-11-checklist.png) |
+| ![The welcome tour](assets/gallery-17-welcome.png) | ![What's new, after an update](assets/gallery-18-whats-new.png) |
 
 ## Install
 
@@ -340,7 +350,7 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `popup_position` | `top-right`, `top-left`, `bottom-right`, `bottom-left`, `top`, `bottom` |
 | `popup_theme` | `own`, `xbox`, `playstation`, `minimal`, `glass`, `custom` |
 | `popup_seconds`, `volume` | seconds, and 10-100 |
-| `accent` | a colour such as `#6BBF3A` |
+| `accent` | a colour such as `#9B6BFF` |
 | `custom_layout`, `custom_accent`, `custom_background`, `custom_effect`, `custom_list` | the Custom style, as its editor sets it |
 | `list_scale`, `list_side`, `list_opacity` | 70-130, `middle` / `left` / `right`, 50-100 |
 | `list_width`, `list_height` | the page's size in percent (dragging its corner sets them) |

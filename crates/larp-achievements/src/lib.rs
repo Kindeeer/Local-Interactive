@@ -1355,7 +1355,7 @@ impl Default for Config {
             custom_theme: None,
             custom: false,
             custom_layout: NoticeTheme::Own,
-            custom_accent: DEFAULT_ACCENT,
+            custom_accent: VIOLET,
             custom_background: 0,
             pattern: pattern::Pattern::NONE,
             custom_effect: 0,
@@ -1433,7 +1433,7 @@ popup_seconds = 6
 ; or bottom.
 popup_position = top-right
 ; The notices' and the page's accent colour.
-accent = #6BBF3A
+accent = #9B6BFE
 ; How a notice looks: own, xbox (a round badge in a pill), playstation (a cup by
 ; the points' grade), minimal (two lines by a bar) or glass (a progress ring).
 popup_theme = own
@@ -1442,7 +1442,7 @@ popup_theme = own
 ; background (graphite, black, navy, plum, forest or wine), the effect (none,
 ; see-through or glow) and whether the list takes its colours.
 custom_layout = own
-custom_accent = #6BBF3A
+custom_accent = #9B6BFF
 custom_background = graphite
 custom_effect = none
 custom_list = on
@@ -1677,7 +1677,9 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             }
             .map(|p| c.position = p)
             .is_some(),
-            "accent" => hex_colour(value).map(|v| c.accent = v).is_some(),
+            "accent" => hex_colour(value)
+                .map(|v| c.accent = if v == GREEN { DEFAULT_ACCENT } else { v })
+                .is_some(),
             "popup_theme" | "theme" if value.eq_ignore_ascii_case("custom") => {
                 c.custom = true;
                 c.custom_theme = None;
@@ -4075,7 +4077,7 @@ const OWN_LOOK: Palette = Palette {
     accent: None,
 };
 
-/// Graphite, near black.
+/// Graphite, near black, a green accent.
 const XBOX_LOOK: Palette = Palette {
     pill: [0x22, 0x22, 0x22],
     pill_edge: [0x3a, 0x3a, 0x3a],
@@ -4089,7 +4091,7 @@ const XBOX_LOOK: Palette = Palette {
     tile: [0x2a, 0x2a, 0x2a],
     track: [0x35, 0x35, 0x35],
     name_locked: [0xdc, 0xdc, 0xdc],
-    accent: None,
+    accent: Some(GREEN),
 };
 
 /// Midnight blue, a blue accent.
@@ -4143,8 +4145,13 @@ const GLASS_LOOK: Palette = Palette {
     accent: None,
 };
 
-/// The accent the settings start with.
-const DEFAULT_ACCENT: paint::Rgb = [0x6b, 0xbf, 0x3a];
+/// The accent the settings start with: "the look's own", which is this one
+/// where a look has none. (A shade off `VIOLET`, which is one that was chosen.)
+const DEFAULT_ACCENT: paint::Rgb = [0x9b, 0x6b, 0xfe];
+const VIOLET: paint::Rgb = [0x9b, 0x6b, 0xff];
+/// What the settings started with up to 4.2.0: every file of those has it,
+/// where nobody chose a colour.
+const GREEN: paint::Rgb = [0x6b, 0xbf, 0x3a];
 
 thread_local! {
     /// The look being painted (`use_look`).
@@ -4263,10 +4270,10 @@ const BACKGROUNDS: [(&str, Palette); 6] = [
 /// The custom style's accents to step through (any `#rrggbb` in the
 /// settings works too).
 const ACCENT_CHOICES: [paint::Rgb; 10] = [
-    [0x6b, 0xbf, 0x3a],
+    VIOLET,
     [0x3f, 0x8c, 0xff],
     [0x2e, 0xc4, 0xc4],
-    [0x9b, 0x6b, 0xff],
+    GREEN,
     [0xff, 0x5c, 0xa8],
     [0xf0, 0x4c, 0x3e],
     [0xff, 0x8a, 0x2a],

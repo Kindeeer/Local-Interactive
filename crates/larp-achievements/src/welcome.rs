@@ -11,8 +11,8 @@ use std::sync::{Mutex, PoisonError};
 use super::checklist::{self, word};
 use super::map::MapOn;
 use super::{
-    ACCENT_CHOICES, Board, BoardData, Capture, Config, DEFAULT_ACCENT, Device, Glyph, Image, Lang,
-    NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_MENU,
+    ACCENT_CHOICES, Board, BoardData, Capture, Config, DEFAULT_ACCENT, Device, GREEN, Glyph, Image,
+    Lang, NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_MENU,
     NAV_PAGE_DOWN, NAV_PAGE_UP, NAV_RIGHT, NAV_UP, Notice, NoticeData, NoticeTheme, Press, Prompts,
     ROWS, Row, Settings, accent_of, change_config, choose_theme, config, end_capture, gear, glyph,
     glyphs, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal, pattern, press,
@@ -389,14 +389,14 @@ fn set_theme(at: usize) {
     choose_theme(NoticeTheme::ALL.get(at).map_or("custom", |t| t.name()));
 }
 
-/// The colour an accent of the window sets. The default one in the settings
-/// means "the theme's own", so that green is written a shade off it.
+/// The colour an accent of the window sets. Plain green in the settings means
+/// "the theme's own" (as up to 4.2.0), so that one is written a shade off it.
 fn accent_at(at: usize) -> paint::Rgb {
     let mut rgb = at
         .checked_sub(1)
         .and_then(|i| ACCENT_CHOICES.get(i).copied())
         .unwrap_or(DEFAULT_ACCENT);
-    if at > 0 && rgb == DEFAULT_ACCENT {
+    if rgb == GREEN {
         rgb[2] += 1;
     }
     rgb
@@ -2299,12 +2299,20 @@ mod tests {
             c.custom_accent = accent_at(i);
             assert_eq!(accent_now(&c), Some(i));
         }
-        // Green over a look with an accent of its own stays green.
+        // One chosen over a look with an accent of its own stays.
         c.custom = false;
         c.theme = NoticeTheme::PlayStation;
         use_list_look(&c);
-        c.accent = accent_at(1);
-        assert_eq!(accent_of(&c), accent_at(1));
+        for i in 1..ACCENTS {
+            c.accent = accent_at(i);
+            assert_eq!(accent_of(&c), accent_at(i));
+            // Read back from the file it is the same one.
+            let text = format!("accent = {}", hex_text(c.accent));
+            assert_eq!(crate::parse_config(&text).0.accent, c.accent);
+        }
+        // A file of 4.2.0 where nobody chose a colour has the theme's now.
+        let old = crate::parse_config("accent = #6BBF3A").0;
+        assert_eq!(old.accent, DEFAULT_ACCENT);
         c.accent = accent_at(0);
         assert_ne!(accent_of(&c), DEFAULT_ACCENT);
     }
