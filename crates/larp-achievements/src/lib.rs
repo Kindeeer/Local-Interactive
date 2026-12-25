@@ -1311,6 +1311,9 @@ pub(crate) struct Config {
     pub(crate) aims: bool,
     /// The places nearby show over them, unfolded (`checklist_nearby`).
     pub(crate) near: bool,
+    /// A line's places with the nearest first (`places_order = distance`),
+    /// or by name.
+    pub(crate) near_first: bool,
     /// Where the player put the notices, the "nearby" mark, the last
     /// session's summary, the arrow and the list (`Element`): their top left
     /// corner in thousandths of the game's width and height; None: where
@@ -1401,6 +1404,7 @@ impl Default for Config {
             simple: true,
             aims: true,
             near: true,
+            near_first: false,
             notice_at: None,
             nearby_at: None,
             filter_at: None,
@@ -1526,6 +1530,8 @@ checklist_view = simple
 checklist_closest = on
 ; The checklist's \"nearby\" (what the nearby mark shows) unfolded over it: on or off.
 checklist_nearby = on
+; The places of a checklist line: by name, or by distance (the nearest first).
+places_order = name
 ; Whether the welcome window (the tutorial) shows at the next start; it turns itself
 ; off once closed, and the last row of the page's gear shows it again: on or off.
 tutorial = on
@@ -1804,6 +1810,13 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
             .is_some(),
             "checklist_closest" => switch(value).map(|v| c.aims = v).is_some(),
             "checklist_nearby" => switch(value).map(|v| c.near = v).is_some(),
+            "places_order" => match value.to_ascii_lowercase().as_str() {
+                "distance" => Some(true),
+                "name" => Some(false),
+                _ => None,
+            }
+            .map(|v| c.near_first = v)
+            .is_some(),
             "filter_place" | "notice_place" | "nearby_place" | "summary_place" | "guide_place"
             | "list_place" => {
                 let element = Element::ALL.into_iter().find(|e| e.key() == key);
@@ -5458,6 +5471,8 @@ enum Action {
     Guide,
     /// The checklist's view, simple or full.
     View,
+    /// Puts a line's places in the other order.
+    Order,
 }
 
 /// One line of the page.
@@ -5501,6 +5516,8 @@ enum Item {
     Aim(checklist::Aim),
     /// Over the checklist's lines: its view, simple (on) or full.
     View(bool),
+    /// Over a line's places: the nearest first (on), or by name.
+    Order(bool),
     /// The heading of the lines near their end: unfolded or not.
     AimHead(bool),
     /// The heading of the places nearby: unfolded or not.
@@ -5541,7 +5558,7 @@ impl Item {
             Item::Goal(_) => 44.0,
             Item::Aim(a) if a.first => 112.0,
             Item::Aim(_) => 58.0,
-            Item::View(_) => 48.0,
+            Item::View(_) | Item::Order(_) => 48.0,
             Item::AimHead(_) | Item::NearHead(_) => 40.0,
             Item::Near(_) => 54.0,
             Item::NearNone(_) => 34.0,
@@ -5576,6 +5593,10 @@ impl Item {
             Item::Unfold(_) => "unfold".into(),
             Item::Aim(a) => format!("aim {}", a.goal.line.key),
             Item::View(_) => "view".into(),
+            Item::Order(_) => "order".into(),
+            Item::Map(map::Row::Place { place, .. }) => {
+                format!("place {}", map::data().places[*place].key)
+            }
             Item::AimHead(_) => "aims".into(),
             Item::NearHead(_) => "nearby".into(),
             Item::Near(n) => format!("near {}", map::data().places[n.place].key),
@@ -5610,6 +5631,7 @@ impl Item {
             Item::Unfold(false) => Some(Action::Collapse),
             Item::Aim(_) | Item::Near(_) => Some(Action::Guide),
             Item::View(_) => Some(Action::View),
+            Item::Order(_) => Some(Action::Order),
             Item::AimHead(true) | Item::NearHead(true) => Some(Action::Collapse),
             Item::AimHead(false) | Item::NearHead(false) => Some(Action::Expand),
             Item::Goal(_) | Item::StatGroup(_) => Some(Action::Enter),
@@ -6578,6 +6600,14 @@ impl Board {
                 self.refresh();
                 self.settle(true);
             }
+            Some(Action::Order) => {
+                let next = !config().near_first;
+                let value = if next { "distance" } else { "name" };
+                map::order_anew();
+                change_config(|c| c.near_first = next, "places_order", value);
+                self.refresh();
+                self.settle(true);
+            }
             Some(Action::Show(_) | Action::Lock(_)) => return false,
             Some(Action::Unveil) => {
                 if let Some(Item::Step(step)) = self.items.get(self.selected) {
@@ -7484,6 +7514,7 @@ fn action_word(lang: Lang, action: Action) -> &'static str {
         Action::Timer(on) => checklist::word(lang, map::timer_word(on)),
         Action::Guide => checklist::word(lang, "@guide"),
         Action::View => checklist::word(lang, "@view"),
+        Action::Order => checklist::word(lang, "@order"),
     }
 }
 
@@ -9210,8 +9241,9 @@ fn refresh_board() {
     show_board();
 }
 
-/// The player moved while the page shows: the checklist's places nearby
-/// anew, when they show and are not as they were (now and then).
+/// The player moved while the page shows: the checklist's places nearby and
+/// a line's places by distance anew, when they show and are not as they were
+/// (now and then).
 fn near_moved() {
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     {
@@ -9228,6 +9260,12 @@ fn near_moved() {
     let shown: Vec<corner::Near> = {
         let b = board();
         if !b.open || b.filter != Filter::Checklist || !b.search.trim().is_empty() {
+            return;
+        }
+        let ordered = |items: &[Item]| items.iter().any(|i| matches!(i, Item::Order(true)));
+        if (ordered(&b.items) || ordered(&b.other.items)) && map::order_old(&me) {
+            drop(b);
+            refresh_board();
             return;
         }
         near_shown(&b)
@@ -9572,6 +9610,7 @@ fn open_page(b: &mut Board, shows: bool) {
         b.held = u32::MAX;
         b.repeat_at = None;
         let filter = b.filter;
+        map::order_anew();
         if matches!(filter, Filter::Checklist | Filter::Stats | Filter::Map) {
             checklist::read(config(), false);
         }
@@ -15376,6 +15415,7 @@ pub(crate) mod tests {
                 Item::Unfold(open) => format!("all {open}"),
                 Item::Aim(a) => format!("aim {}", a.goal.line.key),
                 Item::View(simple) => format!("view {simple}"),
+                Item::Order(near) => format!("order {near}"),
                 Item::AimHead(open) => format!("aims {open}"),
                 Item::NearHead(open) => format!("nearby {open}"),
                 Item::Near(n) => format!("near {}", n.place),
@@ -16250,6 +16290,7 @@ pub(crate) mod tests {
         let row = map::Row::Place {
             place: store,
             done: false,
+            far: None,
         };
         map::choose(&row);
         assert_eq!(checklist::place_had(store), had);
@@ -17464,6 +17505,145 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// A line's places with the nearest first: those done last; one ticked
+    /// stays where it is, until the player goes elsewhere.
+    #[test]
+    fn a_lines_places_are_put_by_how_far_they_are() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        let d = map::data();
+        let layer = d.layers.iter().find(|l| l.key == "flamingos").unwrap();
+        let at = |i: usize, off: f32| Here {
+            x: d.places[i].x + off,
+            y: d.places[i].y,
+            z: 0.0,
+            ahead: (0.0, 1.0),
+        };
+        let mut c = config().clone();
+        c.lang = Lang::En;
+        let list = |c: &Config| checklist::steps(c, "", "flamingos").1;
+        let places = |items: &[Item]| -> Vec<(usize, Option<u32>)> {
+            (items.iter())
+                .filter_map(|i| match i {
+                    Item::Map(map::Row::Place { place, far, .. }) => Some((*place, *far)),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Nobody knows where the player is: by name, and nothing to choose.
+        map::order_anew();
+        map::me_for_tests(None);
+        c.near_first = true;
+        let named = list(&c);
+        assert!(!named.iter().any(|i| matches!(i, Item::Order(_))));
+        assert!(places(&named).iter().all(|p| p.1.is_none()));
+        // By name with them known: the same, and the choice over it.
+        let (first, second) = (layer.places.start + 40, layer.places.start + 3);
+        map::me_for_tests(Some(at(first, 5.0)));
+        c.near_first = false;
+        let by_name = list(&c);
+        assert!(by_name.contains(&Item::Order(false)));
+        assert_eq!(places(&by_name), places(&named));
+        // The nearest first, each no nearer than the one before.
+        c.near_first = true;
+        let near = places(&list(&c));
+        assert_eq!(near[0], (first, Some(5)));
+        assert_eq!(near.len(), named.len() - 1);
+        assert!(near.windows(2).all(|w| w[0].1 <= w[1].1));
+        // Ticked, it stays; put anew, it goes to the end.
+        let row = |place| map::Row::Place {
+            place,
+            done: false,
+            far: None,
+        };
+        map::choose(&row(first));
+        assert!(checklist::place_had(first).done());
+        assert_eq!(places(&list(&c))[0].0, first);
+        map::order_anew();
+        let anew = places(&list(&c));
+        assert_eq!(anew[0].0, near[1].0);
+        assert_eq!(anew.last().unwrap().0, first);
+        // Some steps do not change the order, further off does.
+        assert!(!map::order_old(&at(first, 20.0)));
+        assert!(map::order_old(&at(second, 0.0)));
+        map::me_for_tests(Some(at(second, 0.0)));
+        assert_eq!(places(&list(&c))[0].0, second);
+        map::choose(&row(first));
+        map::me_for_tests(None);
+        map::order_anew();
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        // It is kept in the settings' file.
+        let read = |text: &str| parse_config(text).0.near_first;
+        assert!(read("places_order = distance") && !read("places_order = name"));
+        assert!(!read(""));
+    }
+
+    /// The lines of named things too: by name under their headings, by how
+    /// far they are one after the other, those without a place last. The
+    /// story and its people stay as they go.
+    #[test]
+    fn a_lines_named_things_are_put_by_how_far_they_are() {
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        let d = map::data();
+        let mut c = config().clone();
+        c.lang = Lang::En;
+        let steps = |items: &[Item]| -> Vec<(usize, String, Option<u32>)> {
+            (items.iter())
+                .filter_map(|i| match i {
+                    Item::Step(s) => Some((s.n, s.place_key(), s.far)),
+                    _ => None,
+                })
+                .collect()
+        };
+        for line in [
+            "standout", "variants", "drones", "stickups", "banks", "golf",
+        ] {
+            let list = |c: &Config, query: &str| checklist::steps(c, query, line).1;
+            let ordered = |items: &[Item]| items.iter().any(|i| matches!(i, Item::Order(_)));
+            map::order_anew();
+            map::me_for_tests(None);
+            c.near_first = true;
+            let named = list(&c, "");
+            assert!(!ordered(&named), "{line}");
+            assert!(steps(&named).iter().all(|s| s.2.is_none()));
+            // Beside the last thing of the line that has a place.
+            let has = |s: &&checklist::Step| map::place_of_step(&s.key_for_tests()).is_some();
+            let last = checklist::steps_for_tests(line).iter().rfind(has).unwrap();
+            let place = &d.places[map::place_of_step(&last.key_for_tests()).unwrap()];
+            map::me_for_tests(Some(Here {
+                x: place.x + 5.0,
+                y: place.y,
+                z: 0.0,
+                ahead: (0.0, 1.0),
+            }));
+            c.near_first = false;
+            let by_name = list(&c, "");
+            assert!(by_name.contains(&Item::Order(false)), "{line}");
+            assert_eq!(steps(&by_name), steps(&named), "{line}");
+            c.near_first = true;
+            let items = list(&c, "");
+            assert!(items.contains(&Item::Order(true)), "{line}");
+            assert!(!items.iter().any(|i| matches!(i, Item::Head(_))), "{line}");
+            let near = steps(&items);
+            assert_eq!(near.len(), checklist::steps_for_tests(line).len(), "{line}");
+            assert!(near[0].2.is_some_and(|m| m <= 5), "{line}");
+            let far = |s: &(usize, String, Option<u32>)| s.2.unwrap_or(u32::MAX);
+            assert!(near.windows(2).all(|w| far(&w[0]) <= far(&w[1])), "{line}");
+            // Searched, the nearest is first still.
+            let word = last.name(Lang::En).to_lowercase();
+            assert!((steps(&list(&c, &word)).iter()).any(|s| s.1 == last.key_for_tests()));
+        }
+        for line in ["story", "tasks", "strangers"] {
+            let items = checklist::steps(&c, "", line).1;
+            assert!(!items.iter().any(|i| matches!(i, Item::Order(_))), "{line}");
+            assert!(steps(&items).iter().all(|s| s.2.is_none()), "{line}");
+        }
+        map::me_for_tests(None);
+        map::order_anew();
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+    }
+
     /// Writes the map's pages as PNG files into
     /// `VODKA_ACHIEVEMENTS_PREVIEW_MAP` (a folder), as its buttons show them.
     /// The checklist's page in Polish at 1920x1080 on a PlayStation pad,
@@ -17564,6 +17744,32 @@ pub(crate) mod tests {
             image.height,
             &shown(&image),
         );
+        // A line's places by name, then with the nearest first.
+        for (near, name) in [(false, "nazwa.png"), (true, "odleglosc.png")] {
+            {
+                let mut b = board();
+                b.line = "flamingos";
+                b.deep = false;
+                b.refresh();
+                b.go_in();
+                let at = |b: &Board| b.items.iter().position(|i| matches!(i, Item::Order(_)));
+                b.selected = at(&b).unwrap();
+                if near {
+                    assert!(b.choose());
+                }
+                assert_eq!(b.items[b.selected], Item::Order(near));
+                b.settle(true);
+            }
+            show_board();
+            settle();
+            let painter = SHOWN.lock().unwrap().clone().unwrap();
+            painter(w, h);
+            show_board();
+            settle();
+            let painter = SHOWN.lock().unwrap().clone().unwrap();
+            let image = painter(w, h).unwrap();
+            png(&dir.join(name), image.width, image.height, &shown(&image));
+        }
         board().close();
         // The arrow over the game, three times as large: level, to a place
         // 30 m up 10 m ahead, and to one 20 m down 15 m ahead.

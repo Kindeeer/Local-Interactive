@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::checklist::{self, Had};
-use super::{Filter, Here, Item, Lang, folded};
+use super::{Config, Filter, Here, Item, Lang, folded, guide};
 
 pub(crate) mod cooldown;
 
@@ -1070,6 +1070,10 @@ static ME: Mutex<Me> = Mutex::new(Me {
 
 /// Asks where the player is; whether that is elsewhere than it was shown.
 fn look_for_me() -> bool {
+    #[cfg(test)]
+    if TOLD_BY_TEST.load(Ordering::Relaxed) {
+        return false;
+    }
     let now = super::host().here();
     let mut me = ME.lock().unwrap_or_else(PoisonError::into_inner);
     me.asked = Some(Instant::now());
@@ -2395,9 +2399,11 @@ pub(crate) enum Row {
     /// A place that a search found.
     Spot(usize),
     /// One of the places of the checklist's line.
+    /// With how far it is, in metres, while the nearest come first.
     Place {
         place: usize,
         done: bool,
+        far: Option<u32>,
     },
     /// The heading over a layer's, where the line has more than one.
     Under {
@@ -2556,15 +2562,110 @@ pub(crate) fn met_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
     out
 }
 
+/// How a line's places stand by how far they are: from where the player was
+/// when they were put so, those done by then last. They keep their places
+/// until the player is somewhere else, so one ticked does not jump away.
+#[derive(Clone)]
+struct Order {
+    line: String,
+    from: (f32, f32),
+    done: Vec<bool>,
+}
+
+static ORDER: Mutex<Option<Order>> = Mutex::new(None);
+
+/// So far the player goes, in metres, before the places are put anew.
+const ANEW: f32 = 30.0;
+
+/// The order of `line`'s places by how far they are: put anew when it is
+/// another line's or the player is somewhere else. None by name, and where
+/// nobody knows where the player is.
+fn order_of(line: &str, config: &Config) -> Option<Order> {
+    let me = me_now().filter(|_| config.near_first)?;
+    let had = checklist::places_had();
+    let mut order = ORDER.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = |o: &&Order| o.line == line && (me.x - o.from.0).hypot(me.y - o.from.1) <= ANEW;
+    if order.as_ref().filter(same).is_none() {
+        *order = Some(Order {
+            line: line.to_owned(),
+            from: (me.x, me.y),
+            done: had.iter().map(|h| h.done()).collect(),
+        });
+    }
+    order.clone()
+}
+
+impl Order {
+    /// What a place is put by: those done last, then how far it is (in
+    /// tenths of a metre).
+    fn by(&self, place: usize) -> (bool, u32) {
+        let p = &data().places[place];
+        let far = (p.x - self.from.0).hypot(p.y - self.from.1);
+        (self.done[place], (far * 10.0) as u32)
+    }
+}
+
+/// The lines whose steps are put by how far their places are: not those of
+/// the story and its people, which go one after the other (and where they are
+/// is not told ahead).
+pub(crate) fn steps_by_far(line: &str) -> bool {
+    !matches!(line, "story" | "tasks" | "strangers")
+        && (data().by_step.keys())
+            .filter(|k| k.split_once('/').is_some_and(|(l, _)| l == line))
+            .nth(1)
+            .is_some()
+}
+
+/// The steps `keys` of `line` with the nearest first, and how far each is
+/// now; those with no place of their own last, as they were.
+pub(crate) fn steps_near(
+    line: &str,
+    config: &Config,
+    keys: Vec<(usize, String)>,
+) -> Option<Vec<(usize, Option<u32>)>> {
+    let order = order_of(line, config)?;
+    let me = me_now()?;
+    let mut out: Vec<_> = (keys.into_iter())
+        .map(|(step, key)| {
+            let place = place_of_step(&key);
+            let far = place.map(|p| {
+                let p = &data().places[p];
+                guide::shown_metres((p.x - me.x).hypot(p.y - me.y))
+            });
+            (place.map_or((true, u32::MAX), |p| order.by(p)), step, far)
+        })
+        .collect();
+    out.sort_by_key(|&(by, step, _)| (by, step));
+    Some(out.into_iter().map(|(_, step, far)| (step, far)).collect())
+}
+
+/// The next list of places is put in order anew.
+pub(crate) fn order_anew() {
+    *ORDER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// Whether the player is no longer about where the places were put in order.
+pub(crate) fn order_old(me: &Here) -> bool {
+    (ORDER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref())
+    .is_some_and(|o| (me.x - o.from.0).hypot(me.y - o.from.1) > ANEW)
+}
+
 /// The places of a line of the checklist, one by one; those of more than one
-/// layer under headings.
-pub(crate) fn place_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
+/// layer under headings. By name, or the nearest first.
+pub(crate) fn place_rows(line: &str, query: &str, config: &Config) -> Vec<Item> {
     // (The gun shops beside the weapons are only on the map.)
     if line == WEAPONS {
         return Vec::new();
     }
+    let lang = config.lang;
     let d = data();
     let had = checklist::places_had();
+    let me = me_now().filter(|_| config.near_first);
+    let order = order_of(line, config);
+    let by = |p: usize| order.as_ref().map_or((false, 0), |o| o.by(p));
     let open = state().open.clone();
     let layers: Vec<_> = layers_of(line).collect();
     let mut out = Vec::new();
@@ -2588,13 +2689,13 @@ pub(crate) fn place_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
         }
         // (Sets by what is in them.)
         let set = |p: usize| {
-            if d.layers[layer].sets {
+            if d.layers[layer].sets && order.is_none() {
                 d.places[p].sub
             } else {
                 ""
             }
         };
-        found.sort_by_key(|&p| (set(p), d.places[p].n));
+        found.sort_by_key(|&p| (set(p), by(p), d.places[p].n));
         if layers.len() > 1 {
             let key = d.layers[layer].key;
             let open = open.contains(key) || !query.is_empty();
@@ -2613,6 +2714,10 @@ pub(crate) fn place_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
             Item::Map(Row::Place {
                 place,
                 done: had[place].done(),
+                far: me.as_ref().map(|m| {
+                    let p = &d.places[place];
+                    guide::shown_metres((p.x - m.x).hypot(p.y - m.y))
+                }),
             })
         };
         if layers.len() > 1 || !sub.is_empty() || !in_sets(layer) {
@@ -2620,7 +2725,7 @@ pub(crate) fn place_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
             continue;
         }
         // Each set on its own: how many of it are done, then which.
-        found.sort_by_key(|&p| (d.places[p].sub, d.places[p].n));
+        found.sort_by_key(|&p| (d.places[p].sub, by(p), d.places[p].n));
         for mine in found.chunk_by(|&a, &b| d.places[a].sub == d.places[b].sub) {
             let sub = d.places[mine[0]].sub;
             let open = open.contains(sub) || !query.is_empty();
@@ -2953,9 +3058,14 @@ pub(crate) fn settle_for_tests() {
     }
 }
 
+/// A test told where the player is: the game is not asked.
+#[cfg(test)]
+static TOLD_BY_TEST: AtomicBool = AtomicBool::new(false);
+
 /// The player stands there.
 #[cfg(test)]
 pub(crate) fn me_for_tests(here: Option<Here>) {
+    TOLD_BY_TEST.store(here.is_some(), Ordering::Relaxed);
     ME.lock().unwrap_or_else(PoisonError::into_inner).now = here;
 }
 

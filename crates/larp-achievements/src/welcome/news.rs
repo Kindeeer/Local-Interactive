@@ -6,18 +6,17 @@ use super::*;
 use crate::binds::{GAME_DETAILS, GAME_MARK};
 use crate::pressed_glyph;
 
-/// The version told of. (One without anything to tell leaves this as it is.)
-const VERSION: [u16; 3] = [5, 1, 0];
-/// The one before it with something to tell: first to one who has not had it.
-const BEFORE: [u16; 3] = [5, 0, 0];
+/// The versions with something to tell, the oldest first: each is shown in
+/// its turn to one who has not had it.
+const TOLD: [[u16; 3]; 3] = [[5, 0, 0], [5, 1, 0], [5, 1, 1]];
+/// The newest one told of.
+const VERSION: [u16; 3] = TOLD[TOLD.len() - 1];
 
-/// Which is told of now: each in its turn.
+/// Which is told of now.
 fn told_of(c: &Config) -> [u16; 3] {
-    if c.news_seen < BEFORE {
-        BEFORE
-    } else {
-        VERSION
-    }
+    TOLD.into_iter()
+        .find(|v| c.news_seen < *v)
+        .unwrap_or(VERSION)
 }
 
 /// Whether there is another one after the one that shows.
@@ -31,7 +30,8 @@ pub(super) fn go_on() -> bool {
     if !more(config()) {
         return false;
     }
-    change_config(|c| c.news_seen = BEFORE, "news_seen", &text(BEFORE));
+    let of = told_of(config());
+    change_config(|c| c.news_seen = of, "news_seen", &text(of));
     true
 }
 
@@ -79,9 +79,11 @@ pub(super) fn closed() {
 
 /// The points: each with its name and what it is. The first three stand
 /// side by side, the last two under them.
-const POINTS_BEFORE: [&str; 5] = ["@n_map", "@n_mini", "@n_cross", "@n_filter", "@n_pattern"];
+const POINTS_FIRST: [&str; 5] = ["@n_map", "@n_mini", "@n_cross", "@n_filter", "@n_pattern"];
+/// Those of 5.1.0, side by side.
+const POINTS_SECOND: [&str; 3] = ["@n_ticks", "@n_big", "@n_binds"];
 /// The newest one's, side by side.
-const POINTS: [&str; 3] = ["@n_ticks", "@n_big", "@n_binds"];
+const POINTS: [&str; 2] = ["@n_sort", "@n_fresh"];
 /// The actions shown with their own buttons.
 const BUTTONS: [usize; 7] = [1, 2, 4, 10, 11, GAME_MARK, GAME_DETAILS];
 /// The patterns shown.
@@ -129,10 +131,10 @@ pub(super) fn draw(
     at: Area,
     spots: &mut Vec<Hit>,
 ) -> Option<()> {
-    if more(&d.config) {
-        draw_before(s, d, at)?;
-    } else {
-        draw_newest(s, d, at)?;
+    match TOLD.iter().position(|v| *v == told_of(&d.config)) {
+        Some(0) => draw_first(s, d, at)?,
+        Some(1) => draw_second(s, d, at)?,
+        _ => draw_newest(s, d, at)?,
     }
     let [_, _, x1, _] = at;
     // The buttons: to close it (or on to the next), and to the tutorial.
@@ -158,7 +160,36 @@ pub(super) fn close_word(d: &BoardData) -> &'static str {
     }
 }
 
+/// Two points: a line's places in the order of how far they are, and some
+/// of the photos that came.
 fn draw_newest(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) -> Option<()> {
+    let (lang, k) = (d.config.lang, s.k);
+    let gap = 16.0;
+    let wide = (x1 - x0 - gap) / 2.0;
+    let picture = (wide - 18.0, y1 - y0 - 144.0);
+    let size = ((picture.0 * k).round(), (picture.1 * k).round());
+    for (i, key) in POINTS.into_iter().enumerate() {
+        let x = x0 + i as f32 * (wide + gap);
+        s.area([x, y0, x + wide, y1], 9.0, pal().card);
+        let mut shown = if i == 0 {
+            crate::checklist_page::sample_order(d, size, k * 1.35)?
+        } else {
+            map_page::newer_photos(size, k)?
+        };
+        let to = ((x + 9.0) * k, (y0 + 9.0) * k);
+        let px = (shown.w, shown.h);
+        s.c.lay(to.0, to.1, px, shown.words(), 7.0 * k);
+        let (name, about) = checklist::text(lang, key);
+        let (x, y) = (x + 22.0, y0 + picture.1 + 22.0);
+        let (t, pen) = s.fit(name, NAME, wide - 44.0);
+        s.text(x, y, &t, pen, pal().white);
+        lines(s, lang, (x, y + 33.0), about, (wide - 44.0, 3));
+    }
+    Some(())
+}
+
+/// The points of 5.1.0.
+fn draw_second(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) -> Option<()> {
     let c = &d.config;
     let (lang, k) = (c.lang, s.k);
     let gap = 16.0;
@@ -171,7 +202,7 @@ fn draw_newest(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) -> Option<(
     let shown = map_page::news_newest(c, size)?;
     use_list_look(c);
     let (binds, _) = checklist::text(lang, "@binds");
-    for (i, key) in POINTS.into_iter().enumerate() {
+    for (i, key) in POINTS_SECOND.into_iter().enumerate() {
         let (name, about) = checklist::text(lang, key);
         let x = x0 + i as f32 * (wide + gap);
         s.area([x, y0, x + wide, y1], 9.0, pal().card);
@@ -215,8 +246,8 @@ fn own_buttons(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) {
     }
 }
 
-/// The version's before.
-fn draw_before(s: &mut Sheet, d: &BoardData, at: Area) -> Option<()> {
+/// The points of 5.0.0.
+fn draw_first(s: &mut Sheet, d: &BoardData, at: Area) -> Option<()> {
     let c = &d.config;
     let (lang, k) = (c.lang, s.k);
     let [x0, y0, x1, y1] = at;
@@ -228,7 +259,7 @@ fn draw_before(s: &mut Sheet, d: &BoardData, at: Area) -> Option<()> {
     let sizes = [px(large.0, large.1), px(small.0, small.1)];
     let shown = map_page::news(c, sizes)?;
     use_list_look(c);
-    for (i, key) in POINTS_BEFORE.into_iter().enumerate() {
+    for (i, key) in POINTS_FIRST.into_iter().enumerate() {
         let (name, about) = checklist::text(lang, key);
         // (Where the patterns are switched on, by the settings' own words.)
         let (pattern, _) = checklist::text(lang, "@pattern");
@@ -318,7 +349,7 @@ mod tests {
         let text = format!("tutorial = off\nnews_seen = {}\n", text(VERSION));
         assert!(!due(&crate::parse_config(&text).0));
         assert!(!due(&crate::parse_config(
-            "tutorial = off\nnews_seen = 5.1.1"
+            "tutorial = off\nnews_seen = 5.1.2"
         )
         .0));
         assert!(due(&crate::parse_config(
@@ -328,10 +359,11 @@ mod tests {
         // Both to one who has neither, the older first; else the newest.
         let seen = |v: &str| crate::parse_config(&format!("news_seen = {v}\n")).0;
         for (v, of, next) in [
-            ("4.2.0", BEFORE, true),
-            ("none", BEFORE, true),
-            ("5.0.0", VERSION, false),
-            ("5.0.3", VERSION, false),
+            ("4.2.0", TOLD[0], true),
+            ("none", TOLD[0], true),
+            ("5.0.0", TOLD[1], true),
+            ("5.0.3", TOLD[1], true),
+            ("5.1.0", TOLD[2], false),
         ] {
             assert_eq!((told_of(&seen(v)), more(&seen(v))), (of, next), "{v}");
         }
@@ -373,13 +405,18 @@ mod tests {
     }
 
     #[test]
-    fn it_is_painted_in_every_language() {
-        painted(BEFORE, Device::PlayStation, Spot::News(false));
+    fn the_second_is_painted_in_every_language() {
+        painted(TOLD[0], Device::PlayStation, Spot::News(false));
     }
 
     #[test]
-    fn it_is_painted_on_the_keys_in_every_language() {
-        painted(BEFORE, Device::Keys, Spot::News(true));
+    fn the_second_is_painted_on_the_keys_in_every_language() {
+        painted(TOLD[0], Device::Keys, Spot::News(true));
+    }
+
+    #[test]
+    fn it_is_painted_in_every_language() {
+        painted(TOLD[1], Device::PlayStation, Spot::News(false));
     }
 
     #[test]

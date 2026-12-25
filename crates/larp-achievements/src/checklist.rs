@@ -727,6 +727,18 @@ fn parse_steps(text: &'static str) -> Steps {
     out
 }
 
+#[cfg(test)]
+pub(crate) fn steps_for_tests(line: &str) -> &'static [Step] {
+    &listed().steps[steps_of(line)]
+}
+
+#[cfg(test)]
+impl Step {
+    pub(crate) fn key_for_tests(&self) -> String {
+        self.tick_key()
+    }
+}
+
 /// Where a line's steps are among all (none: an empty range).
 fn steps_of(line: &str) -> Range<usize> {
     listed().lines.get(line).cloned().unwrap_or(0..0)
@@ -2366,6 +2378,8 @@ pub(crate) struct Shown {
     pub(crate) veiled: bool,
     /// The story goes on with it.
     pub(crate) next: bool,
+    /// How far its place is, in metres, when the line is put by that.
+    pub(crate) far: Option<u32>,
 }
 
 /// What to say of a step or a place of `line` that is `Had::Tried`, in short
@@ -2623,13 +2637,23 @@ pub(crate) fn steps(config: &Config, query: &str, key: &str) -> (Option<Goal>, V
     } else {
         query
     };
+    let by_far = map::steps_by_far(key);
+    // (Where nobody knows the player's place there is no nearest.)
+    let order = query.is_empty() && map::me().is_some();
+    let order = order.then_some(Item::Order(config.near_first));
     let mut out = Vec::new();
     if goal.line.by_number() {
         out.push(Item::Count(goal.clone()));
         out.extend(map::met_rows(key, &query, config.lang));
-        if steps_of(key).is_empty() || key == "standout" {
-            out.extend(map::place_rows(key, &query, config.lang));
+        let rows = if steps_of(key).is_empty() || key == "standout" {
+            map::place_rows(key, &query, config)
+        } else {
+            Vec::new()
+        };
+        if rows.len() > 1 || by_far {
+            out.extend(order);
         }
+        out.extend(rows);
         // (The map beside shows them one by one.)
         if goal.line.unit == Unit::Things && steps_of(key).is_empty() && !map::has(key) {
             out.push(Item::Dots {
@@ -2638,6 +2662,8 @@ pub(crate) fn steps(config: &Config, query: &str, key: &str) -> (Option<Goal>, V
                 all: goal.line.all,
             });
         }
+    } else if by_far {
+        out.extend(order);
     }
     let mine = steps_of(key);
     // The story goes on after the last mission done.
@@ -2650,6 +2676,28 @@ pub(crate) fn steps(config: &Config, query: &str, key: &str) -> (Option<Goal>, V
                 .find(|&i| !had[i].done())
         })
         .flatten();
+    // By how far they are: one after the other, without their headings.
+    let near = by_far.then(|| {
+        let found = mine
+            .clone()
+            .filter(|&i| query.is_empty() || in_step(i, &query, config, &had));
+        let keys = found.map(|i| (i, listed().steps[i].tick_key())).collect();
+        map::steps_near(key, config, keys)
+    });
+    if let Some(near) = near.flatten() {
+        out.extend(near.into_iter().map(|(i, far)| {
+            Item::Step(Shown {
+                step: &listed().steps[i],
+                at: i,
+                n: i - mine.start + 1,
+                had: had[i],
+                veiled: false,
+                next: false,
+                far,
+            })
+        }));
+        return (Some(goal), out);
+    }
     let folds = mine.len() > SHORT && groups_of(key).count() > 1;
     for g in groups_of(key) {
         let found: Vec<usize> = g
@@ -2697,6 +2745,7 @@ pub(crate) fn steps(config: &Config, query: &str, key: &str) -> (Option<Goal>, V
                 had: had[i],
                 veiled: config.veil && veiled(&s, &had, i),
                 next: next == Some(i),
+                far: None,
             })
         }));
     }
@@ -3135,6 +3184,8 @@ mod tests {
                             | "@n_ticks"
                             | "@n_big"
                             | "@n_binds"
+                            | "@n_sort"
+                            | "@n_fresh"
                             | "@binds"
                     )
                     || key.starts_with("@b_") && !PLAIN.contains(&&key[..]);

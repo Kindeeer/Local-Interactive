@@ -7,6 +7,9 @@
 //! parts, then each part's start and length, then the parts themselves: the
 //! photos (`photos-1.bin` and on), each a single AV1 frame (av1.rs). The
 //! same data always makes the same file, byte for byte.
+//!
+//! Photos that came after the pack are few, and are in the program itself
+//! (`photos-new.bin`), so that nobody needs the whole pack again for them.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -32,6 +35,16 @@ const ALIGN: usize = 16;
 pub(crate) struct Pack {
     pub(crate) photos: Vec<&'static [u8]>,
 }
+
+impl Pack {
+    /// The files of photos in turn: the pack's, then the program's own.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &'static [u8]> {
+        self.photos.iter().copied().chain([NEWER])
+    }
+}
+
+/// The photos newer than the pack, numbered on from its last.
+pub(crate) static NEWER: &[u8] = include_bytes!("map/photos-new.bin");
 
 static PACK: OnceLock<Option<Pack>> = OnceLock::new();
 /// Where it was looked for, or why it was not used, for the page.

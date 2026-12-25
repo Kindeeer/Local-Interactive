@@ -1032,6 +1032,31 @@ impl Icon {
         rgba
     }
 
+    /// The middle of it, `shape` times as wide as high.
+    pub(crate) fn covering(&self, shape: f32) -> Icon {
+        let (w, h) = (self.w as f32, self.h as f32);
+        let (cw, ch) = if w / h > shape {
+            ((h * shape) as u32, self.h)
+        } else {
+            (self.w, (w / shape) as u32)
+        };
+        let (cw, ch) = (cw.clamp(1, self.w), ch.clamp(1, self.h));
+        let (x, y) = ((self.w - cw) as usize / 2, (self.h - ch) as usize / 2);
+        let bgra = (y..y + ch as usize)
+            .flat_map(|row| {
+                let from = (row * self.w as usize + x) * 4;
+                &self.bgra[from..from + cw as usize * 4]
+            })
+            .copied()
+            .collect();
+        Icon {
+            w: cw,
+            h: ch,
+            bgra,
+            kept: Default::default(),
+        }
+    }
+
     /// It `w` by `h` (all of it, whatever its shape), 0x00RRGGBB each.
     pub(crate) fn resized(&self, w: u32, h: u32) -> Vec<u32> {
         let step = (self.w as f32 / w as f32, self.h as f32 / h as f32);

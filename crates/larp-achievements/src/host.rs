@@ -183,7 +183,7 @@ impl Host for NoHost {
     }
     #[cfg(test)]
     fn credit(&self) -> Option<String> {
-        Some("Local-Interactive 5.1.0 · by Kindeeer".into())
+        Some("Local-Interactive 5.1.1 · by Kindeeer".into())
     }
     fn title_id(&self) -> u32 {
         0

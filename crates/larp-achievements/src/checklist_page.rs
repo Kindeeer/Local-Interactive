@@ -625,8 +625,10 @@ fn confirm_glyph(c: &mut paint::Canvas, d: &BoardData, right: f32, cy: f32, k: f
     w
 }
 
-/// The checklist's view: two halves, simple and full, the one on lit.
-fn view_row(c: &mut paint::Canvas, simple: bool, at: &Row, d: &BoardData) {
+/// Two halves to choose from, the one on lit (the `first`, or the other):
+/// the checklist's view, or the order of a line's places. `words`: what it
+/// is, and the halves.
+fn view_row(c: &mut paint::Canvas, words: [&str; 3], first: bool, at: &Row, d: &BoardData) {
     let (y, w, k, cy) = (at.y, at.w, at.k, at.cy());
     let lang = d.config.lang;
     let accent = accent_of(&d.config);
@@ -635,7 +637,7 @@ fn view_row(c: &mut paint::Canvas, simple: bool, at: &Row, d: &BoardData) {
     }
     let f = paint::font(14.0 * k, 600);
     let right = w - 10.0 * k;
-    let title = checklist::word(lang, "@view").to_uppercase();
+    let title = checklist::word(lang, words[0]).to_uppercase();
     let half = 96.0 * k;
     let (h0, h1) = (y + 8.0 * k, y + at.ch - 8.0 * k);
     let x0 = right - 2.0 * half;
@@ -648,7 +650,7 @@ fn view_row(c: &mut paint::Canvas, simple: bool, at: &Row, d: &BoardData) {
         confirm_glyph(c, d, x0 - 10.0 * k, cy, k);
     }
     c.rounded(x0, h0, right, h1, (h1 - h0) / 2.0, pal().card);
-    for (i, (key, on)) in [("@view_simple", simple), ("@view_full", !simple)]
+    for (i, (key, on)) in [(words[1], first), (words[2], !first)]
         .into_iter()
         .enumerate()
     {
@@ -1010,7 +1012,12 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             progress_bar(c, (x, right), cy + 14.0 * k, k, *far, accent);
         }
         Item::Aim(aim) => aim_row(c, aim, at, d),
-        Item::View(simple) => view_row(c, *simple, at, d),
+        Item::View(simple) => {
+            view_row(c, ["@view", "@view_simple", "@view_full"], *simple, at, d);
+        }
+        Item::Order(near) => {
+            view_row(c, ["@order", "@order_name", "@order_far"], !near, at, d);
+        }
         Item::Goal(goal) => {
             let x = 14.0 * k;
             // The one whose steps show stays lit while they are gone into.
@@ -1207,6 +1214,11 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
                 let front = paint::mix(tint, pal().white, 0.45);
                 r = pill(c, r, cy, k, who, (back, front)) - 8.0 * k;
             }
+            if let Some(far) = s.far {
+                let t = super::guide::far_text(lang, far);
+                c.text_right(r, small_top(cy, small_f), &t, small_f, pal().muted);
+                r -= c.width(&t, small_f) + 12.0 * k;
+            }
             // Its place's timer runs: when it is there again, before all.
             let timer = (map::place_of_step(&s.place_key()))
                 .and_then(map::cooldown::status)
@@ -1379,6 +1391,48 @@ pub(crate) fn sample_rows(d: &BoardData, w: f32, k: f32) -> Option<paint::Canvas
     let name = entry.map(|e| e.name).unwrap_or_default();
     let name = cv.fitted(&name, f, right - x);
     cv.text(x, small_top(cy, f), &name, f, pal().white);
+    Some(cv)
+}
+
+/// A line's places in the order of how far they are, under what chooses it,
+/// `w` by `h`: made up, for what is new.
+pub(crate) fn sample_order(d: &BoardData, (w, h): Span, k: f32) -> Option<paint::Canvas> {
+    let mut cv = paint::Canvas::new(w as u32, h as u32)?;
+    cv.fill(pal().page);
+    let layers = &map::data().layers;
+    let layer = layers.iter().find(|l| l.key == "flamingos")?;
+    let (x, wide) = (12.0 * k, w - 24.0 * k);
+    let mut list = paint::Canvas::new(wide as u32, h as u32)?;
+    list.fill(pal().page);
+    let far = [45, 120, 260, 410, 780, 950, 1_300, 1_600, 2_100, 2_400];
+    let places = layer.places.clone().step_by(7).zip(far);
+    let places = places.map(|(place, far)| {
+        Item::Map(map::Row::Place {
+            place,
+            done: false,
+            far: Some(far),
+        })
+    });
+    let mut y = 12.0 * k;
+    for item in std::iter::once(Item::Order(true)).chain(places) {
+        let ch = (item.height() - GAP) * k;
+        // (Whole rows only.)
+        if y + ch > h - 8.0 * k {
+            break;
+        }
+        let at = Row {
+            y,
+            w: wide,
+            ch,
+            k,
+            x0: 0.0,
+            chosen: matches!(item, Item::Order(_)),
+            shown: false,
+        };
+        row(&mut list, &item, &at, d);
+        y += item.height() * k;
+    }
+    cv.paste(x.round(), 0.0, &mut list);
     Some(cv)
 }
 

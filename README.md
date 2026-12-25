@@ -33,7 +33,17 @@ Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while 
 
 No account, no internet, no ads. Your saves are never touched.
 
-## What's new in 5.1.0
+## What's new in 5.1.1
+
+- **Sort places by name or by distance.** Open a line of the checklist (collectibles, vehicles, weapons, robberies, races and more) and choose the order of its places. With *Distance* the nearest one is first, and every row says how far it is.
+- **New photos** for ten places, animals and vehicles, most of them in place of ones that were wrong or hard to read.
+- **New descriptions** for 35 places: where the standout vehicles are parked, how to find the effigies, which back room has the safe.
+
+![Vehicles sorted by distance](assets/gallery-21-sort.png)
+
+Coming from 5.0.0 or 5.1.0 the zip with the mod is enough: the new photos are inside it, and the photo pack you have stays as it is. See [How to update](#how-to-update).
+
+## What came in 5.1.0
 
 - **Your own keys and buttons.** Settings → **Keybinds** has a page for the keyboard and mouse and one for the controller, and it sees by itself whether yours is an Xbox or a PlayStation one. They are sorted by where they work (menu and lists, the map in the menu, the map in the game, on-screen typing), so one button can do different things in different places. A button that is taken already changes places with the other one, and everything can be put back.
 - **Mark as complete on the game's own map.** Not every place is noticed by itself. Point at an icon and press **Square / X** (or **C**): it is marked. Press it again to take the mark back.
@@ -43,8 +53,6 @@ No account, no internet, no ads. Your saves are never touched.
 - **It runs in more places.** The game did not start with the mod where it runs as a Windows program of its own (native). Now it does, with everything the mod can do.
 - **The large photo in the menu** has the whole description too.
 - **The photo pack is almost half the size**: about 380 MB instead of 710, with the photos as large as before.
-
-Coming from 5.0.0 the zip with the mod is enough: the photo pack you have still works, and you can keep it. See [How to update](#how-to-update).
 
 | | |
 |---|---|
@@ -92,8 +100,6 @@ Coming from 5.0.0 the zip with the mod is enough: the photo pack you have still 
 - A pad moved the list while another program was in front of it.
 - On an upright monitor with large texts the list did not show at all.
 - The mod's files are written more safely, so a power cut should not cost you your progress.
-
-**Works best with GTA VI 1.0.2.1.** The places on the game's map and minimap need it; on other versions the mod's own map has them as before.
 
 <details>
 <summary><b>What came in earlier versions</b> (4.2.0, 4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
@@ -227,7 +233,7 @@ Each [release](../../releases/latest) has two files:
 2. Unzip the new `local-interactive-<version>.zip` into the same folder and let it replace `mods\local_achievements.dll`.
 3. Start the game. The *What's new* window shows once, and that's it.
 
-You need `local_achievements.pak` again only when the release notes say so. The one of **5.0.0** works with 5.1.0 and has the same photos. The new one only saves about 330 MB on the disk.
+You need `local_achievements.pak` again only when the release notes say so. The ones of **5.0.0** and **5.1.0** work with 5.1.1. The one of 5.1.0 only saves about 330 MB on the disk.
 Coming from **4.2.0 or older**, take both files: the photo pack of those versions does not work with the new ones.
 If your old `local_achievements.pak` is in `mods\Local-interactives\`, delete that one file.
 
@@ -284,6 +290,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. Nearly 
 - **You choose how it ticks**: by itself (`auto`), when you press a button (`button`), or all by hand (`manual`). What you ticked by hand always stays.
 - A few things the game does not keep track of; those say **Mark it yourself** and are ticked by hand.
 - **Simple** view: one section at a time, with bars and milestones. **Full**: every line, with "Expand all".
+- **Sort by name or distance**: over the places of a line, so the nearest one still missing is on top, with how far it is.
 - **Closest to done** and **Nearby** over the lists: what is nearest its end, and what is close to you, with a button that guides there.
 
 ## The map
@@ -389,6 +396,7 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `nearby_range` | metres, such as `300` |
 | `checklist_view` | `simple`, `full` |
 | `checklist_closest`, `checklist_nearby` | `on`, `off` |
+| `places_order` | `name`, `distance` |
 | `filter_place`, `notice_place`, `nearby_place`, `summary_place`, `guide_place`, `list_place` | `auto`, or `x, y` in thousandths of the game's width and height (Arrange on screen sets them) |
 
 </details>
@@ -399,8 +407,6 @@ No. The mod draws only while something of it is on the screen, reads your progre
 
 ## Good to know
 
-- **Works best with GTA VI 1.0.2.1**, the version it is tested with. On other versions the checklist may not read, and can be ticked by hand.
-- Where you are (the arrow on the map, the guide arrow, Nearby), the pause, the places on the game's map and minimap, and setting a destination work only on GTA VI 1.0.2.1; on other versions they are left out.
 - On foot the game shows the destination and how far it is, but draws no route; in a vehicle it does. Stop guiding does not take the destination off the game's map: do that on the game's map.
 - The timers do not read the game's clock: its time is worked out from how long the game ran (about a game minute every 6 seconds), so it is an estimate.
 - Some things the game does not record (Scoop containers, safes, yellow loot boxes...) say **Mark it yourself** and are ticked by hand.

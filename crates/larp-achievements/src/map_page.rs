@@ -53,7 +53,7 @@ fn word(at: usize) -> usize {
 /// How many tiles, photos (none without the pack), signs and heat maps
 /// there are.
 fn counts() -> [usize; 4] {
-    let photos = super::pack::pack().map_or(0, |p| p.photos.iter().map(|f| word_of(f, 4)).sum());
+    let photos = super::pack::pack().map_or(0, |p| p.files().map(|f| word_of(f, 4)).sum());
     [word(4), photos, word(12), word(16)]
 }
 
@@ -61,7 +61,7 @@ fn photo_file(mut i: usize) -> &'static [u8] {
     let Some(pack) = super::pack::pack() else {
         return &[];
     };
-    for file in pack.photos.iter().copied() {
+    for file in pack.files() {
         let n = word_of(file, 4);
         if i < n {
             let (from, len) = (word_of(file, 8 + i * 8), word_of(file, 12 + i * 8));
@@ -1343,6 +1343,49 @@ fn player(c: &mut Canvas, me: &super::Here, look: &Look, k: f32) {
     });
 }
 
+/// The picture in a photo's own bytes.
+fn read_photo(bytes: &[u8]) -> Option<paint::Icon> {
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        // Out of the pack of 5.0.0: a JPEG.
+        return paint::read_picture(bytes);
+    }
+    let (w, h, bgra) = super::av1::read(bytes)?;
+    Some(paint::Icon {
+        w,
+        h,
+        bgra,
+        kept: Default::default(),
+    })
+}
+
+/// The first four of the photos newer than the pack, two by two, `w` by
+/// `h`: read once, then as they were painted.
+pub(crate) fn newer_photos((w, h): (f32, f32), k: f32) -> Option<Canvas> {
+    type Kept = ((u32, u32), Vec<u32>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let size = (w as u32, h as u32);
+    let mut cv = Canvas::new(size.0, size.1)?;
+    if let Some((_, px)) = kept.as_ref().filter(|(of, _)| *of == size) {
+        cv.words().copy_from_slice(px);
+        return Some(cv);
+    }
+    cv.fill(pal().page);
+    let file = super::pack::NEWER;
+    let gap = 8.0 * k;
+    let (wide, high) = (((w - gap) / 2.0).floor(), ((h - gap) / 2.0).floor());
+    for i in 0..word_of(file, 4).min(4) {
+        let (from, len) = (word_of(file, 8 + i * 8), word_of(file, 12 + i * 8));
+        let of = read_photo(file.get(from..from + len)?)?.covering(wide / high);
+        let (x, y) = ((i % 2) as f32, (i / 2) as f32);
+        let px = (wide as u32, high as u32);
+        let at = (x * (wide + gap), y * (high + gap));
+        cv.lay(at.0, at.1, px, &of.resized(px.0, px.1), 0.0);
+    }
+    *kept = Some((size, cv.words().to_vec()));
+    Some(cv)
+}
+
 /// A photo of the map's, as it is.
 fn photo(i: usize) -> Option<Arc<paint::Icon>> {
     if let Some(p) = with_kept(|k| {
@@ -1353,19 +1396,7 @@ fn photo(i: usize) -> Option<Arc<paint::Icon>> {
     }) {
         return Some(p);
     }
-    let bytes = blob(Blob::Photo(i));
-    let read = Arc::new(if bytes.starts_with(&[0xff, 0xd8]) {
-        // Out of the pack of 5.0.0: a JPEG.
-        paint::read_picture(bytes)?
-    } else {
-        let (w, h, bgra) = super::av1::read(bytes)?;
-        paint::Icon {
-            w,
-            h,
-            bgra,
-            kept: Default::default(),
-        }
-    });
+    let read = Arc::new(read_photo(blob(Blob::Photo(i)))?);
     with_kept(|k| {
         if k.photos.len() >= 4 {
             k.photos.remove(0);
@@ -1579,7 +1610,12 @@ fn met(c: &mut Canvas, d: &BoardData, species: usize, k: f32) {
         let of = (lang.code(), species);
         with_kept(|k| k.haunts.get(&of).cloned()).unwrap_or_else(|| {
             let word = checklist::word(lang, "@often");
-            let often = format!("{word}: {}", map::haunts(species).join(", "));
+            let at = map::haunts(species).join(", ");
+            let often = if at.is_empty() {
+                at
+            } else {
+                format!("{word}: {at}")
+            };
             with_kept(|k| k.haunts.insert(of, often.clone()));
             often
         })
@@ -2290,7 +2326,7 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let word = c.fitted(checklist::word(lang, "@counted"), plain_f, right - x);
             c.text(x, small_top(cy, plain_f), &word, plain_f, white);
         }
-        Row::Place { place, done } => {
+        Row::Place { place, done, far } => {
             let p = &data.places[*place];
             let bg = if *done { pal().card_done } else { pal().card };
             card(c, at, 0.0, bg, accent);
@@ -2315,6 +2351,16 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             if let Some(told) = timer.as_ref().and_then(|t| t.first()) {
                 let told = cut(c, &format!("{told} · "), f, end - x);
                 c.text(x, small_top(cy + 10.0 * k, f), &told, f, accent);
+                x += c.width(&told, f);
+            }
+            if let Some(far) = far {
+                let told = cut(
+                    c,
+                    &format!("{} · ", guide::far_text(lang, *far)),
+                    f,
+                    end - x,
+                );
+                c.text(x, small_top(cy + 10.0 * k, f), &told, f, pal().white);
                 x += c.width(&told, f);
             }
             let what = cut(c, &of_what(lang, *place), f, end - x);
@@ -2641,11 +2687,21 @@ mod tests {
             let p = photo(i).unwrap();
             assert!(p.w >= 270 && p.h * 16 == p.w * 9, "{i}: {} x {}", p.w, p.h);
         }
+        // Those in the program itself, each one.
+        let newer = word_of(super::super::pack::NEWER, 4);
+        for i in photos - newer..photos {
+            let p = photo(i).unwrap();
+            assert!(p.w >= 270 && p.h * 16 == p.w * 9, "{i}: {} x {}", p.w, p.h);
+        }
         // The last one ends where the file does.
         let at = HEAD + tiles * 12 + (icons + heats - 1) * 8;
         assert_eq!(word(at) + word(at + 4), FILE.len());
-        for file in super::super::pack::pack().unwrap().photos.iter().copied() {
+        for file in super::super::pack::pack().unwrap().files() {
             let at = word_of(file, 4) * 8;
+            if at == 0 {
+                assert_eq!(file.len(), 8);
+                continue;
+            }
             assert_eq!(word_of(file, at) + word_of(file, at + 4), file.len());
         }
         let_go();
