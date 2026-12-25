@@ -5,8 +5,8 @@
 //!
 //! The file: `LAPK`, its format, the number of the data it holds, how many
 //! parts, then each part's start and length, then the parts themselves: the
-//! photos (`photos-1.bin` and on). The same data always makes the same file,
-//! byte for byte.
+//! photos (`photos-1.bin` and on), each a single AV1 frame (av1.rs). The
+//! same data always makes the same file, byte for byte.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -18,9 +18,12 @@ pub const PACK_FILE: &str = "local_achievements.pak";
 const FORMAT: u32 = 1;
 /// The number of the data in it: one more each time the photos change, so
 /// that a pack of other data is not used.
-pub(crate) const DATA: u32 = 6;
-/// How many parts: eight files of photos.
-const PARTS: usize = 8;
+pub(crate) const DATA: u32 = 7;
+/// How many parts: so many files of photos.
+const PARTS: usize = 5;
+/// The data of 5.0.0 and its parts: the same photos in the same order, as
+/// JPEGs. Who has that pack can keep it.
+const BEFORE: (u32, usize) = (6, 8);
 /// Where the parts start: a multiple of this.
 #[cfg(test)]
 const ALIGN: usize = 16;
@@ -95,16 +98,16 @@ fn parts(bytes: &'static [u8]) -> Result<Pack, String> {
     if format != Some(FORMAT as usize) {
         return Err(format!("format {format:?}, not {FORMAT}"));
     }
-    if data != Some(DATA as usize) {
-        return Err(format!(
-            "data {data:?}, not {DATA}: a pack of another version"
-        ));
+    let many = [(DATA, PARTS), BEFORE]
+        .into_iter()
+        .find(|(of, _)| data == Some(*of as usize))
+        .map(|(_, many)| many)
+        .ok_or_else(|| format!("data {data:?}, not {DATA}: a pack of another version"))?;
+    if n != Some(many) {
+        return Err(format!("{n:?} parts, not {many}"));
     }
-    if n != Some(PARTS) {
-        return Err(format!("{n:?} parts, not {PARTS}"));
-    }
-    let mut all = Vec::with_capacity(PARTS);
-    for i in 0..PARTS {
+    let mut all = Vec::with_capacity(many);
+    for i in 0..many {
         let (from, len) = (word(bytes, 16 + i * 8), word(bytes, 20 + i * 8));
         let part = from
             .zip(len)
@@ -180,9 +183,6 @@ const SOURCES: [&str; PARTS] = [
     "photos-3.bin",
     "photos-4.bin",
     "photos-5.bin",
-    "photos-6.bin",
-    "photos-7.bin",
-    "photos-8.bin",
 ];
 
 /// The pack made from the parts in `dir`.
@@ -251,6 +251,10 @@ mod tests {
                 .unwrap()
                 .contains("another version")
         );
+        // The pack of 5.0.0 has its own number of parts.
+        let mut before = good.clone();
+        before[8..12].copy_from_slice(&BEFORE.0.to_le_bytes());
+        assert!(parts(leak(before)).err().unwrap().contains("not 8"));
         // Not a pack at all.
         assert!(parts(leak(b"PK\x03\x04 a zip, not a pack".to_vec())).is_err());
     }
@@ -275,6 +279,37 @@ mod tests {
             .find_map(|p| read(p).and_then(|b| parts(b).ok()).map(|_| p.clone()));
         assert_eq!(found, Some(inside));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The pack of 5.0.0 at `LOCAL_ACHIEVEMENTS_OLD_PACK`: whole, and its
+    /// photos the same ones in the same order.
+    #[test]
+    #[ignore = "needs the pack of 5.0.0"]
+    fn the_pack_before_is_still_read() {
+        let at = std::env::var_os("LOCAL_ACHIEVEMENTS_OLD_PACK").expect("a path");
+        let old = parts(map_file(Path::new(&at)).unwrap()).unwrap();
+        let new = from_source();
+        assert_eq!((old.photos.len(), new.photos.len()), (BEFORE.1, PARTS));
+        let all = |pack: &Pack| {
+            let each = pack.photos.iter().copied().flat_map(|file| {
+                (0..word(file, 4).unwrap()).map(move |i| {
+                    let (from, len) = (word(file, 8 + i * 8), word(file, 12 + i * 8));
+                    &file[from.unwrap()..][..len.unwrap()]
+                })
+            });
+            each.collect::<Vec<_>>()
+        };
+        let (old, new) = (all(&old), all(&new));
+        assert_eq!(old.len(), new.len());
+        for i in (0..old.len()).step_by(41) {
+            let was = crate::paint::read_picture(old[i]).unwrap();
+            let (w, h, now) = crate::av1::read(new[i]).unwrap();
+            assert_eq!((was.w, was.h), (w, h), "{i}");
+            let far: u64 = (was.bgra.iter().zip(&now))
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            assert!(far / (now.len() as u64) < 6, "{i}: {far}");
+        }
     }
 
     /// Writes the pack to `LOCAL_ACHIEVEMENTS_PACK`, for a release.

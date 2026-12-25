@@ -101,6 +101,10 @@ pub trait Host: Send + Sync {
     fn key_name(&self, vk: u8) -> String;
     /// What was used last.
     fn last_input(&self) -> Option<LastInput>;
+    /// The pad that is connected: whether a PlayStation one.
+    fn pad_kind(&self) -> Option<bool> {
+        None
+    }
     /// Tells the program the user switched to `input`.
     fn note_input(&self, _input: LastInput) {}
     /// The game's own picture of a button (its prompt icon `number`, the
@@ -179,7 +183,7 @@ impl Host for NoHost {
     }
     #[cfg(test)]
     fn credit(&self) -> Option<String> {
-        Some("Local-Interactive 5.0.0 · by Kindeeer".into())
+        Some("Local-Interactive 5.1.0 · by Kindeeer".into())
     }
     fn title_id(&self) -> u32 {
         0

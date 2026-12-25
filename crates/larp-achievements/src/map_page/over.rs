@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 use super::beside::{
     FilterFor, Slab, card_about, card_place, filter_for, filter_picture, filter_place, filter_put,
 };
+use super::details::{
+    Painted, TALL, darker, details_card, details_put, painted_card, painted_of, points_at,
+};
 use super::*;
 use crate::config;
 
@@ -297,6 +300,9 @@ impl Found {
     }
 }
 
+/// What the details were painted of, their card, and its arrows.
+type Large = ((u32, u64, Painted), Slab, [Option<[f32; 4]>; 2]);
+
 /// The pins as last put on it.
 #[derive(Default)]
 pub struct OverMap {
@@ -307,7 +313,9 @@ pub struct OverMap {
     under: Option<(usize, Instant)>,
     /// The card about one, and what it was painted of (its size, the
     /// checklist's changes).
-    card: Option<((usize, u32, u64), Slab)>,
+    card: Option<((usize, u32, u64, Painted), Slab)>,
+    /// A place's details, their arrows, and what they were painted of.
+    details: Option<Large>,
     /// The filter (or how to open it), and what it was painted of.
     filter: Option<(FilterFor, Slab)>,
     /// What was painted, to be cleared: left, top, right, bottom.
@@ -318,15 +326,38 @@ pub struct OverMap {
 /// units from the left and from the top of a screen `wide` by `high`: no pin
 /// goes there.
 fn taken((x, y): (f32, f32), (wide, high): (f32, f32), text: f32) -> bool {
+    y < 104.0
+        || x < 108.0 && y < 636.0
+        || of_words((x, y), (wide, high), text)
+        // (The street's name, from afar.)
+        || x < 345.0 && y > high - 80.0 * text
+}
+
+/// Where it has words with nothing under them, its buttons and the money:
+/// they cannot be read over an icon, whoever draws that.
+fn of_words((x, y): (f32, f32), (wide, high): (f32, f32), text: f32) -> bool {
     let right = wide - x;
     // (Its buttons grow by nearly as much.)
     let grown = 1.0 + (text - 1.0) * 0.85;
-    y < 104.0
-        || x < 108.0 && y < 636.0
-        || right < 330.0 * grown && y > high - 280.0 * grown
-        || right < 280.0 * grown && y < 215.0
-        // (The street's name, from afar.)
-        || x < 345.0 && y > high - 80.0 * text
+    right < 400.0 * grown && y > high - 290.0 * grown || right < 290.0 * grown && y < 215.0
+}
+
+/// Whether a place shows under those words on the game's window, so large.
+pub(super) fn under_words(
+    map: &GameMap,
+    (x, y, z): (f32, f32, Option<f32>),
+    (w, h): (u32, u32),
+) -> bool {
+    let k = crate::sizes::unit((w, h));
+    let whole = (w as f32 / k, h as f32 / k);
+    let at = map.at([x, y, z.unwrap_or(map.middle[2])]);
+    at.is_some_and(|(x, y)| {
+        of_words(
+            (x * whole.0, y * whole.1),
+            whole,
+            crate::sizes::sizes().text,
+        )
+    })
 }
 
 /// So long the pointer is to be on a pin for its card to show: none flashes
@@ -338,7 +369,7 @@ impl OverMap {
     /// about to show.
     pub fn waits(&self) -> bool {
         let shows = self.card.as_ref().map(|c| c.0.0);
-        self.under.is_some_and(|u| shows != Some(u.0))
+        self.details.is_none() && self.under.is_some_and(|u| shows != Some(u.0))
     }
 
     /// The pins near the cross as last put there, the nearest first.
@@ -464,6 +495,7 @@ impl OverMap {
             });
         }
         let filter = (self.filter.as_ref()).map(|(_, s)| (s, filter_place((s.w, s.h), (w, h))));
+        let now = painted_card();
         let looked_at = self.under.filter(|u| u.1.elapsed() >= LOOKED_AT);
         if let (Some(u), Some(_)) = (under, looked_at) {
             // (Larger, as the game's own is.)
@@ -481,23 +513,52 @@ impl OverMap {
                     lay(n, r * 0.4, (at.0 + r * 0.8, at.1 + r * 0.8));
                 }
             }
-            let of = (u.0, kt.to_bits(), now_changes);
+            let of = (u.0, kt.to_bits(), now_changes, now);
             if self.card.as_ref().is_none_or(|c| c.0 != of) {
-                self.card = card_about(c, u.0, kt).map(|s| (of, s));
+                self.card = card_about(c, &now, u.0, kt).map(|s| (of, s));
             }
+            points_at(self.card.as_ref().map(|_| u.0));
             if let Some((_, s)) = &self.card {
                 let from = filter.map_or(0.0, |(s, at)| (at.0 + s.w) as f32);
                 let from = if from < wf / 2.0 { from } else { 0.0 };
                 let at = card_place(u.1, (s.w as f32, s.h as f32), (wf, hf), from, k);
                 self.painted.push(s.lay(px, area, at));
             }
-        } else if self.under.is_none() {
-            self.card = None;
+        } else {
+            points_at(None);
+            if self.under.is_none() {
+                self.card = None;
+            }
         }
         if let Some((s, at)) = filter {
             self.painted.push(s.lay(px, area, at));
         }
+        self.show_details(px, area, now_changes, kt);
         count
+    }
+
+    /// The details of a place, where they are open, on the rest made darker.
+    fn show_details(&mut self, px: &mut [u32], area: (i32, i32), changes: u64, k: f32) {
+        let of = painted_of();
+        let Some(open) = of.open else {
+            self.details = None;
+            return;
+        };
+        let (w, h) = (area.0 as f32, area.1 as f32);
+        let k = k.min(h / TALL).min(w / TALL);
+        let key = (k.to_bits(), changes, of);
+        if self.details.as_ref().is_none_or(|d| d.0 != key) {
+            let card = details_card(config(), &of, open, k);
+            self.details = card.map(|(s, arrows)| (key, s, arrows));
+        }
+        let Some((_, s, arrows)) = &self.details else {
+            return;
+        };
+        darker(px);
+        let at = ((area.0 - s.w) / 2, ((area.1 - s.h) / 2).max(0));
+        s.lay(px, area, at);
+        details_put(at, (s.w, s.h), *arrows);
+        self.painted.push((0, 0, area.0, area.1));
     }
 
     /// Clears what was put there last; false: nothing was.
@@ -789,6 +850,9 @@ mod tests {
         assert!(!is(960.0, 540.0, 1.0) && !is(50.0, 800.0, 1.0));
         // Its buttons at its largest texts.
         assert!(!is(1500.0, 850.0, 1.0) && is(1500.0, 850.0, 1.5));
+        // Its longest words (German) and the money are free of icons.
+        assert!(is(1540.0, 960.0, 1.0) && is(1650.0, 200.0, 1.0));
+        assert!(!is(1500.0, 960.0, 1.0) && !is(1540.0, 700.0, 1.0));
         assert!(!is(220.0, 985.0, 1.0) && is(220.0, 985.0, 1.5));
         // Its buttons are at the bottom on a 16:10 as well.
         let is = |x: f32, y: f32| taken((x, y), (1920.0, 1200.0), 1.0);

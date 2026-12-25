@@ -34,6 +34,7 @@ static KEPT: Mutex<Option<(Of, Arc<Tour>)>> = Mutex::new(None);
 pub(super) fn let_go() {
     *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = None;
     *NEWS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *NEWEST.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// The pictures of what is new, and what they are painted for.
@@ -63,6 +64,72 @@ pub(crate) fn news(c: &Config, sizes: [(u32, u32); 2]) -> Option<Arc<[Vec<u32>; 
     ]);
     *kept = Some((sizes, c.lang, device, shown.clone()));
     Some(shown)
+}
+
+/// The pictures of what is newest, and what they are painted for.
+type Newest = ((u32, u32), Lang, Device, Arc<[Vec<u32>; 2]>);
+static NEWEST: Mutex<Option<Newest>> = Mutex::new(None);
+
+/// A place pointed at on the game's map, with its buttons, and its details
+/// there, both `size` large.
+pub(crate) fn news_newest(c: &Config, size: (u32, u32)) -> Option<Arc<[Vec<u32>; 2]>> {
+    let device = crate::device_now();
+    let mut kept = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((s, l, d, shown)) = &*kept
+        && (*s, *l, *d) == (size, c.lang, device)
+    {
+        return Some(shown.clone());
+    }
+    let shown = Arc::new([
+        over_the_map(c, size, false)?.words().to_vec(),
+        over_the_map(c, size, true)?.words().to_vec(),
+    ]);
+    *kept = Some((size, c.lang, device, shown.clone()));
+    Some(shown)
+}
+
+/// A place's card on the game's map under its sign, or its details over it.
+fn over_the_map(c: &Config, (w, h): (u32, u32), details: bool) -> Option<Canvas> {
+    let mut cv = Canvas::new(w, h)?;
+    let place = chosen()?;
+    let p = &map::data().places[place];
+    let of = super::details::painted_card();
+    let room = (w as f32, h as f32);
+    let k = room.1 / 600.0;
+    let area = (w as i32, h as i32);
+    let look = look_at(
+        &mut cv,
+        (p.x, p.y + if details { 0.0 } else { -170.0 }),
+        0.75 / k,
+    );
+    signs_on(&mut cv, &look, 17.0 * k, 0.0);
+    if details {
+        super::details::darker(cv.words());
+        let k = (room.0 - 24.0 * k) / 900.0;
+        let (card, _) = super::details::details_card(c, &of, (place, 0), k)?;
+        let at = ((area.0 - card.w) / 2, (area.1 - card.h) / 2);
+        card.lay(cv.words(), area, at);
+        return Some(cv);
+    }
+    let (x, y) = look.at(p.x, p.y);
+    let around = 30.0 * k;
+    cv.disc(x, y, around, DARK);
+    for (t, rgb) in [(8.0, DARK), (4.0, [0xff; 3])] {
+        cv.ring(x, y, around, t * k, rgb);
+    }
+    let layer = &map::data().layers[p.layer];
+    sign(
+        &mut cv,
+        (x, y),
+        20.0 * k,
+        layer.icon,
+        Style::of(place),
+        false,
+    );
+    let card = card_about(c, &of, place, k)?;
+    let at = ((area.0 - card.w) / 2, (y + around + 14.0 * k) as i32);
+    card.lay(cv.words(), area, at);
+    Some(cv)
 }
 
 /// The cross on its way to a place's sign: where it was, and where it is.
@@ -214,7 +281,7 @@ fn tour_map(c: &Config, (w, h): (u32, u32), k: f32, with: bool) -> Option<Canvas
         Style::of(place),
         false,
     );
-    let card = card_about(c, place, k * 1.25)?;
+    let card = card_about(c, &super::details::painted_of(), place, k * 1.25)?;
     let at = (
         (mx + around + 28.0 * k).round() as i32,
         (my - card.h as f32 / 2.0).round() as i32,

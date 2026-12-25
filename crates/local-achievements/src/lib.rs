@@ -22,6 +22,7 @@ mod input;
 mod leap;
 mod mark;
 mod mouse;
+mod native;
 mod overlay;
 mod pause;
 #[cfg(feature = "pilot")]
@@ -172,6 +173,13 @@ fn start() {
     };
     if built_in() {
         tracing::info!("this build has the achievements built in; the mod stands aside");
+        return;
+    }
+    if native::is(stub) {
+        here::found(stub);
+        native::begin(stub);
+        ps::run();
+        overlay::run();
         return;
     }
     match hook::install(stub) {

@@ -76,12 +76,22 @@ fn read(at: usize, len: usize) -> Option<Vec<u8>> {
     (ok != 0 && got == len).then_some(buf)
 }
 
+/// Whether a stub begins so: as it was, or with a jump somebody put over it
+/// (where the game is a program of its own, `native`).
+fn begins(bytes: &[u8], first: &[u8]) -> bool {
+    bytes[..DISPLACED] == *first || bytes[0] == 0xE9
+}
+
 /// The stubs found in executable memory, by their address.
 pub fn find() -> Vec<usize> {
     let pattern = pattern();
     let first: Vec<u8> = pattern
         .iter()
         .take(DISPLACED)
+        .map(|b| b.unwrap_or(0))
+        .collect();
+    // (The instruction after them, whole.)
+    let second: Vec<u8> = (pattern.iter().skip(DISPLACED).take(8))
         .map(|b| b.unwrap_or(0))
         .collect();
     let mut found = Vec::new();
@@ -122,10 +132,10 @@ pub fn find() -> Vec<usize> {
             };
             let mut i = 0;
             while i + pattern.len() <= bytes.len() {
-                if bytes[i..i + DISPLACED] == first[..]
-                    && pattern
-                        .iter()
-                        .zip(&bytes[i..])
+                if bytes[i + DISPLACED..i + DISPLACED + second.len()] == second[..]
+                    && begins(&bytes[i..], &first)
+                    && (pattern.iter().zip(&bytes[i..]))
+                        .skip(DISPLACED)
                         .all(|(p, b)| p.is_none_or(|p| p == *b))
                 {
                     found.push(base + offset + i);
@@ -275,7 +285,7 @@ unsafe extern "system" fn token(
 }
 
 /// A page of ours within reach of a 32-bit jump from `near`.
-fn page_near(near: usize) -> Option<usize> {
+pub(crate) fn page_near(near: usize) -> Option<usize> {
     const GRAIN: usize = 0x10000;
     let start = near & !(GRAIN - 1);
     for step in 1..(0x7000_0000 / GRAIN) {
@@ -303,7 +313,7 @@ fn page_near(near: usize) -> Option<usize> {
     None
 }
 
-fn jump_to(target: usize) -> [u8; 14] {
+pub(crate) fn jump_to(target: usize) -> [u8; 14] {
     let mut j = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     j[6..].copy_from_slice(&(target as u64).to_le_bytes());
     j

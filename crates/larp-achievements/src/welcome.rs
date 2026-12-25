@@ -15,9 +15,9 @@ use super::{
     Lang, NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_MENU,
     NAV_PAGE_DOWN, NAV_PAGE_UP, NAV_RIGHT, NAV_UP, Notice, NoticeData, NoticeTheme, Press, Prompts,
     ROWS, Row, Settings, accent_of, change_config, choose_theme, config, end_capture, gear, glyph,
-    glyphs, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal, pattern, press,
-    pressed_prompt, rounded_mask, sample_data, scale, settings_choose, settings_step, small_top,
-    use_list_look, words,
+    glyphs_own, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal, pattern, press,
+    pressed_prompt, rounded_mask, sample_data, scale, settings_step, small_top, use_list_look,
+    words,
 };
 
 /// What is chosen in the window.
@@ -348,13 +348,17 @@ pub(crate) fn open(b: &mut Board, again: bool) {
 /// The window is closed: it does not greet again.
 pub(crate) fn closed(b: &mut Board) {
     SHOWS.store(false, Ordering::Release);
-    if b.welcome.take().is_none() {
+    let Some(w) = b.welcome.take() else {
         return;
-    }
+    };
     if config().tutorial {
         change_config(|c| c.tutorial = false, "tutorial", "off");
     }
-    news::seen();
+    if matches!(w.spot, Spot::News(_)) {
+        news::closed();
+    } else {
+        news::seen();
+    }
 }
 
 fn leave(b: &mut Board) {
@@ -494,16 +498,19 @@ fn moved(spot: Spot, nav: u32, theme: usize, accent: usize) -> Spot {
 fn choose(b: &mut Board, spot: Spot) {
     let to = match spot {
         Spot::Key | Spot::Pad => {
-            let row = if spot == Spot::Key {
-                Row::Key
+            let now = std::time::Instant::now();
+            b.settings = Some(Settings::default());
+            let wait = if spot == Spot::Key {
+                Capture::Key
             } else {
-                Row::Pad
+                Capture::Pad {
+                    armed: false,
+                    held: 0,
+                    since: now,
+                    started: now,
+                }
             };
-            b.settings = Some(Settings {
-                row: ROWS.iter().position(|&r| r == row).unwrap_or(0),
-                ..Settings::default()
-            });
-            return settings_choose(b);
+            return super::wait_for(b, wait);
         }
         Spot::Theme(i) => return set_theme(i),
         Spot::Accent(i) => return set_accent(i),
@@ -524,6 +531,10 @@ fn choose(b: &mut Board, spot: Spot) {
         Spot::Back(p) => back_button(p.saturating_sub(1)),
         Spot::Tab(p) => first(p, theme_now(config()).unwrap_or(0)),
         Spot::Arrange => return super::open_arrange(b),
+        Spot::News(false) if news::go_on() => {
+            b.refresh();
+            Spot::News(false)
+        }
         Spot::Go | Spot::News(false) => return leave(b),
         Spot::News(true) => {
             news::seen();
@@ -543,7 +554,7 @@ pub(crate) fn input(b: &mut Board, acts: u32, pressed: u32) {
     match b.settings.and_then(|s| s.capture) {
         // The pad's buttons are what is waited for (`pad_buttons`).
         Some(Capture::Pad { .. }) => return,
-        Some(Capture::Key) => {
+        Some(_) => {
             if pressed & NAV_BACK != 0 {
                 end_capture(b);
             }
@@ -965,7 +976,7 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
     s.c.trophy(x, y, 43.0 * k, accent, pal().badge);
     let page = page_of(w.spot);
     let (title, about) = if page == NEWS_PAGE {
-        news::title(lang)
+        news::title(&d.config)
     } else {
         let title = word(lang, "@w_title").replace("{}", host().name());
         (title, word(lang, ABOUT[page]))
@@ -993,7 +1004,7 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
     // The buttons, then the prompts.
     let cy = TALL - 43.0;
     let pad = d.device != Device::Keys;
-    let Prompts { filter, done, .. } = glyphs(d.device, &d.config);
+    let Prompts { filter, done, .. } = glyphs_own(d.device, &d.config);
     let ahead = forward_button(page);
     let (label, g) = if ahead == Spot::Go {
         // A pad's Start (Menu, Options) in front: it is the button's.
@@ -1119,6 +1130,13 @@ fn start_page(
     let size = (rows.w, rows.h);
     s.c.lay(x * k, (y + 32.0) * k, size, rows.words(), 9.0 * k);
     let at = |i: f32| [x0, y1 - 56.0 - i * (56.0 + GAP), x1, y1 - i * (56.0 + GAP)];
+    of_the_gear(
+        s,
+        lang,
+        "@w_binds",
+        checklist::text(lang, "@binds").0,
+        at(2.0),
+    );
     of_the_gear(s, lang, "@w_copy", words(lang).set_backup, at(1.0));
     of_the_gear(s, lang, "@w_again", word(lang, "@tutorial"), at(0.0));
     Some(())
@@ -1336,7 +1354,7 @@ fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<H
     }
     let y = top + MAP.len() as f32 * (high + 10.0) + 2.0;
     let pad = d.device != Device::Keys;
-    let confirm = glyphs(d.device, c).confirm;
+    let confirm = glyphs_own(d.device, c).confirm;
     let tips = [
         ("@wm_card", None),
         ("@wm_route", confirm.into_iter().next().filter(|_| pad)),
@@ -1468,7 +1486,7 @@ fn arrange_row(
     ) / k;
     // Chosen: the button that opens it, before it.
     let button = on
-        .then(|| glyphs(d.device, &d.config).confirm.into_iter().next())
+        .then(|| glyphs_own(d.device, &d.config).confirm.into_iter().next())
         .flatten();
     let left = match &button {
         Some(g) => {
@@ -1770,7 +1788,11 @@ fn opener(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, on: bool) -> Optio
         (Row::Pad, words.set_pad, word(lang, "@w_pad"))
     };
     let set = d.settings.unwrap_or_default();
-    let waits = set.capture.is_some() && ROWS.get(set.row) == Some(&row);
+    let waits = match set.capture {
+        Some(Capture::Key) => row == Row::Key,
+        Some(Capture::Pad { .. }) => row == Row::Pad,
+        _ => false,
+    };
     let k = s.k;
     let place = ((x1 - 24.0) * k, cy * k);
     let value = key_or_pad(&mut s.c, d, &set, row, waits, under, place, k)? / k;
@@ -1778,7 +1800,7 @@ fn opener(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, on: bool) -> Optio
     if !waits {
         // The button, a pad's own for it in front when it is chosen.
         let button = (on && d.device != Device::Keys)
-            .then(|| glyphs(d.device, &d.config).confirm.into_iter().next())
+            .then(|| glyphs_own(d.device, &d.config).confirm.into_iter().next())
             .flatten();
         let label = large(words.change);
         let pen = (15.0, 600);
@@ -1864,7 +1886,7 @@ fn setting(s: &mut Sheet, d: &BoardData, row: Row, at: Area, spot: Spot, spots: 
         start
     };
     if on && switch(c, row).is_some() {
-        let confirm = glyphs(d.device, c).confirm;
+        let confirm = glyphs_own(d.device, c).confirm;
         if let Some(g) = confirm.first() {
             let gw = s.glyph_wide(g, 1.0).unwrap_or(26.0);
             let x = start - 12.0 - gw;
@@ -2075,7 +2097,7 @@ fn footer(
         filter,
         done,
         ..
-    } = glyphs(d.device, &d.config);
+    } = glyphs_own(d.device, &d.config);
     let keys = d.device == Device::Keys;
     if keys {
         choose.splice(2..2, [Glyph::Key("←".into()), Glyph::Key("→".into())]);
@@ -2099,6 +2121,7 @@ fn footer(
         Spot::Next(_) => &next,
         Spot::Back(_) => words.back,
         Spot::Arrange | Spot::News(true) => word(lang, "@enter"),
+        Spot::News(false) if news::more(&d.config) => &next,
         Spot::News(false) => words.close,
         _ => word(lang, "@w_pick"),
     };
@@ -2115,7 +2138,7 @@ fn footer(
         prompts.push((&done[..], word(lang, "@w_go"), lit(&[Press::Gear], 1)));
     }
     // (On the button that closes too, once is enough.)
-    if w.spot != Spot::News(false) {
+    if w.spot != Spot::News(false) || news::more(&d.config) {
         prompts.push((&back[..1], words.close, lit(&[Press::Back], 1)));
     }
     let mut x = x;
@@ -2237,7 +2260,7 @@ mod tests {
         for (i, row) in here.iter().enumerate() {
             assert!(!here[..i].contains(row), "{row:?} twice");
         }
-        let told = [Row::Backup, Row::Restore, Row::Tutorial];
+        let told = [Row::Binds, Row::Backup, Row::Restore, Row::Tutorial];
         for row in ROWS.iter().filter(|r| !r.is_head()) {
             assert!(here.contains(row) != told.contains(row), "{row:?}");
         }

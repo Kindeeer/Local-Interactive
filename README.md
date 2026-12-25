@@ -9,7 +9,7 @@ A 100% checklist that ticks itself, a full map with thousands of photos and GPS,
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-[What's new](#whats-new-in-500) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
+[What's new](#whats-new-in-510) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
 
 Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
 
@@ -33,7 +33,24 @@ Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while 
 
 No account, no internet, no ads. Your saves are never touched.
 
-## What's new in 5.0.0
+## What's new in 5.1.0
+
+- **Your own keys and buttons.** Settings → **Keybinds** has a page for the keyboard and mouse and one for the controller, and it sees by itself whether yours is an Xbox or a PlayStation one. They are sorted by where they work (menu and lists, the map in the menu, the map in the game, on-screen typing), so one button can do different things in different places. A button that is taken already changes places with the other one, and everything can be put back.
+- **Mark as complete on the game's own map.** Not every place is noticed by itself. Point at an icon and press **Square / X** (or **C**): it is marked. Press it again to take the mark back.
+- **Details on the game's own map.** **Triangle / Y** (or **E**) opens the big photo and the whole description over the map. You can mark the place or set the destination from there.
+- **A filter for each map.** What you choose on the game's map (and its minimap) and what you choose on the mod's map are kept apart now. Both begin with what you had.
+- **The game's buttons and money are easy to read**: no icon of the mod is under them any more, and the *Map filter* sign is at the bottom left, away from the game's own menu.
+- **It runs in more places.** The game did not start with the mod where it runs as a Windows program of its own (native). Now it does, with everything the mod can do.
+- **The large photo in the menu** has the whole description too.
+- **The photo pack is almost half the size**: about 380 MB instead of 710, with the photos as large as before.
+
+Coming from 5.0.0 the small update file is enough: the pack you have still works, and you can keep it. See [How to update](#how-to-update).
+
+| | |
+|---|---|
+| ![Your own keys and buttons](assets/gallery-19-keybinds.png) | ![Marking on the game's own map](assets/gallery-20-game-map-mark.png) |
+
+## What came in 5.0.0
 
 > 🎄 **Merry Christmas, everyone!** I finished this version remotely, away from my PC, so a bug or two may have slipped through. If something is wrong, or you simply have an idea, please write in the [issues](../../issues). I am waiting for your feedback. Have fun, and happy holidays! ~ Kindeeer
 
@@ -45,7 +62,7 @@ No account, no internet, no ads. Your saves are never touched.
 - **Point at an icon** and its card shows the photo, the name and the description.
 - **The cursor finds them**: it is drawn to an icon, and one button sets the route there.
 - **On the minimap too**: the nearest places you still need, while you drive or walk.
-- **A filter on the game's map**: choose there which kinds of places show. **F7** or the pad's button opens it, and Arrange on screen moves it.
+- **A filter on the game's map**: choose there which kinds of places show. The minimap goes by it too, and the mod's own map has a choice of its own. **F7** or the pad's button opens it, and Arrange on screen moves it.
 - **You choose the map**: the mod's map, the game's map or both (**Places on the map** in the settings). It starts on both.
 - **It fits your game**: the icons, cards and texts follow the sizes set in the game, and wide screens (21:9, 32:9) are supported.
 - **Your game files stay as they are.** Nothing is written into them.
@@ -77,19 +94,6 @@ No account, no internet, no ads. Your saves are never touched.
 - The mod's files are written more safely, so a power cut should not cost you your progress.
 
 **Works best with GTA VI 1.0.2.1.** The places on the game's map and minimap need it; on other versions the mod's own map has them as before.
-
-### How to update
-
-**This time both files are new.** The photo pack has new photos, and the old `local_achievements.pak` does not work with 5.0.0.
-
-1. Close the game.
-2. Download **both** files from the [latest release](../../releases/latest): `local-interactive-5.0.0.zip` and `local_achievements.pak` (about 700 MB).
-3. Unzip `local-interactive-5.0.0.zip` into the folder you start the game from (the one with the `mods` folder) and let it replace `mods\local_achievements.dll`.
-4. Put the new `local_achievements.pak` where the old one is (`mods\` or `mods\Local-interactives\`) and let it replace the old one.
-5. Start the game. The *What's new* window shows once, and that's it.
-
-Do not delete the folder `mods\Local-interactives`: your progress, settings and ticks are in it, and they stay.
-**The photos are gone, or the page says *Photo pack not found*?** Then the old `.pak` is still there: replace it with the one from this release.
 
 <details>
 <summary><b>What came in earlier versions</b> (4.2.0, 4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
@@ -203,15 +207,33 @@ The styles are the mod's own drawings: no logos or console artwork.
 
 ## Install
 
-1. Close the game.
-2. Download `local-interactive-<version>.zip` from [Releases](../../releases) and unzip it into the folder you start the game from
-   (the one with the `mods` folder), so that you have `mods\local_achievements.dll`.
-3. Download `local_achievements.pak` from the same release and put it beside the DLL: `mods\local_achievements.pak`
-   (or in `mods\Local-interactives\`). Without it the places have no photos; everything else works. See [Photos on the map](#photos-on-the-map).
-4. Start the game, load a save and press **F7**.
+Each [release](../../releases/latest) has two files:
 
-**Updating:** the pack changes only when the map or its photos do. Its SHA-256 is in each release's notes: if it is the same as
-the one you have, download only the zip.
+| File | For whom | Size |
+|---|---|---|
+| `local-interactive-<version>-full.zip` | You install the mod **for the first time** | about 410 MB |
+| `local-interactive-<version>-update.zip` | You **have the mod already** and want the new version | about 25 MB |
+
+The full one has the photos of the places in it, the update one only the mod itself.
+
+### First time
+
+1. Close the game.
+2. Download `local-interactive-<version>-full.zip` and unzip it into the folder you start the game from (the one with the `mods` folder),
+   so that you have `mods\local_achievements.dll` and `mods\local_achievements.pak`.
+3. Start the game, load a save and press **F7**.
+
+### How to update
+
+1. Close the game.
+2. Download `local-interactive-<version>-update.zip`, unzip it into the same folder and let it replace `mods\local_achievements.dll`.
+3. Start the game. The *What's new* window shows once, and that's it.
+
+The photo pack of **5.0.0** works with the new versions too. To save about 330 MB on the disk, take the full one once and let it replace both files.
+Coming from **4.2.0 or older**, take the full one: the photo pack of those versions does not work with the new ones.
+If your old `local_achievements.pak` is in `mods\Local-interactives\`, delete that one file.
+
+Do not delete the folder `mods\Local-interactives`: your progress, settings and ticks are in it, and they stay.
 
 Play in **borderless window** mode: the overlay is a window over the game and may not show in exclusive fullscreen.
 
@@ -219,20 +241,18 @@ To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pa
 
 ## Photos on the map
 
-The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 700 MB).
-Without it everything works, the map too; only the places have no photos. To get them:
+The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 380 MB).
+It is in the full download and belongs in the same `mods` folder as the DLL (`mods\Local-interactives\` works too):
 
-1. Open the [latest release](../../releases/latest) and download **`local_achievements.pak`** (under *Assets*).
-2. Put it in the same `mods` folder as `local_achievements.dll`:
-   ```
-   mods\local_achievements.dll
-   mods\local_achievements.pak
-   ```
-   (`mods\Local-interactives\local_achievements.pak` works too.)
-3. Start the game, open the **Map** tab and choose a place: its photo is there.
+```
+mods\local_achievements.dll
+mods\local_achievements.pak
+```
+
+Without it everything works, the map too; only the places have no photos.
 
 **Still no photos?** The page's header shows *Photo pack not found*. Check that the file is named exactly `local_achievements.pak`
-(Windows may hide the `.pak`), that it is in the folder named above, and that it comes from the same release as the DLL.
+(Windows may hide the `.pak`), that it is in the folder named above, and that it is not the one of 4.2.0 or older.
 The log `mods\Local-interactives\local_achievements.log` says where the mod looked and why it did not use a pack.
 
 ## Controls
@@ -248,7 +268,7 @@ The log `mods\Local-interactives\local_achievements.log` says where the mod look
 | Settings | the gear | X | Square |
 | Back | Esc | B | Circle |
 
-**On the game's own map**: point at an icon for its card, and the game's own button for a destination sets the route there. F7 or the pad's button opens the filter.
+**On the game's own map**: point at an icon for its card, and the game's own button for a destination sets the route there. **Square / X / C** marks the place as complete or takes the mark back, **Triangle / Y / E** opens its details. F7 or the pad's button opens the filter.
 
 On the mod's map the sticks move and the triggers zoom; the prompts at the bottom of the page show every key and button.
 In the search box letters type; elsewhere they are the page's keys. A click anywhere outside the box leaves it.
@@ -257,7 +277,7 @@ In the search box letters type; elsewhere they are the page's keys. A click anyw
 
 **Arrange on screen** (in the settings): drag with the mouse, or Tab to pick and the arrows to move; Del puts the chosen one back, Esc is done. On a pad: the shoulder buttons pick, the d-pad or the left stick moves.
 
-Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key and the pad button that open the page can be changed.
+Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. Nearly every key and button can be changed under **Keybinds** in the settings; choosing, confirming and going back stay as they are.
 
 ## The 100% checklist
 
@@ -287,8 +307,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. The key
 
 Open the page and choose the gear. The settings are in groups: Controls, Window, Customization, Sound, General, Hints & progress and Other.
 
-- **Open with a key**: a key alone, or with Ctrl, Shift or Alt.
-- **Open with the pad**: the Xbox / PS button, or 2-3 buttons held together. A Default button puts either back.
+- **Keybinds**: what each key and button does, with a page for the keyboard and mouse and one for the controller. The page opens with a key alone or with Ctrl, Shift or Alt, and on the pad with the Xbox / PS button or 2-3 buttons held together.
 - **Window size and position**, and **Arrange on screen**: the notices, Nearby, the summary, the guide arrow, the map filter and the list window, where you put them.
 - **Monitor**: which of your screens the list is on, by its name. On another than the game's it stays while you play and never stops the game, and Arrange on screen is there too.
 - **Where notices show**: the four corners, or the middle at the top or the bottom.
@@ -349,6 +368,7 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `language` | `auto` (the game's), `windows`, or a code from the table above |
 | `key` | `F7`, or a combination such as `Ctrl+Shift+A` |
 | `pad_button` | `on`, `off`, or buttons such as `LB+RB+Down` |
+| `key_menu_search`, `pad_map_mark`, `pad_game_details`, ... | what each action is on, only where it was changed: a key such as `Ctrl+F`, or a button such as `RS` or `Triangle` (the Keybinds page sets them) |
 | `popup`, `sound` | `on`, `off` |
 | `sound_style` | `chime`, `xbox`, `ps4`, `ps5`, `steam`, `steam2` |
 | `popup_position` | `top-right`, `top-left`, `bottom-right`, `bottom-left`, `top`, `bottom` |
@@ -416,6 +436,7 @@ The DLL is `target\release\local_achievements.dll`. GitHub Actions builds it on 
 - **zorde23**: reading the progress from the game's report.
 - **Lucy (Amzi-01)**: the notice, list and chime design.
 - [libopus](https://opus-codec.org) by Xiph.Org and others (BSD-3-Clause, `third-party/opus-1.5.2/COPYING`).
+- [rav1d](https://github.com/memorysafety/rav1d) by VideoLAN, the dav1d authors and the Internet Security Research Group (BSD-2-Clause, `third-party/rav1d-1.1.0/COPYING`).
 - [gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) by **NotHGM** (MIT): the numbers of the game's own labels for the standout vehicles and the weapons' unique variants.
 
 Not affiliated with Rockstar Games, Take-Two, Microsoft or Sony. Grand Theft Auto VI, its names, pictures and map belong to Rockstar Games / Take-Two Interactive.

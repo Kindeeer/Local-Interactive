@@ -43,6 +43,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use welcome::Welcome;
 
+mod av1;
+mod binds;
+mod binds_page;
 mod checklist;
 mod checklist_page;
 mod corner;
@@ -60,6 +63,7 @@ mod stats_page;
 mod store;
 mod welcome;
 
+pub use binds::{actions_held, map_zoom};
 pub use checklist::{
     Counts, Missions, Single, Wanted, counts_gone, counts_of_before, counts_read, counts_read_as,
 };
@@ -69,8 +73,9 @@ use host::host;
 pub use host::{Here, Host, Image, LastInput, Painter, SLIDE_GONE, Screen, set_host};
 pub use map::{map_focused, map_moves};
 pub use map_page::{
-    Close, GameMap, MiniMap, OverMap, Shown, Sign, Signs, minimap_place, over_filter_input,
-    over_filter_open, over_filter_pointer, over_filter_wheel, over_map_shown,
+    Close, GameMap, MiniMap, OverMap, Shown, Sign, Signs, minimap_place, over_buttons,
+    over_filter_open, over_filter_pointer, over_filter_wheel, over_input, over_key, over_map_shown,
+    over_open, over_place, over_shown, over_tick,
 };
 pub use pack::{PACK_FILE, open_pack};
 pub use sizes::{Sizes, game_sizes};
@@ -845,6 +850,12 @@ pub fn noted_update(body: &[u8]) {
         );
         return;
     };
+    noted(update);
+}
+
+/// The title says how far some achievements are, by their number, in
+/// percent: merged and shown as an update's.
+pub fn noted(update: BTreeMap<u32, u8>) {
     checklist::follow(config(), &update);
     if update.is_empty() {
         return;
@@ -1255,6 +1266,8 @@ pub(crate) struct Config {
     pub(crate) key_mods: u8,
     /// What on the pad shows the page.
     pub(crate) pad_open: PadOpen,
+    /// What the buttons and the keys do on the page and on the map.
+    pub(crate) binds: binds::Binds,
     /// On the page, the key that shows the hidden achievements.
     pub(crate) reveal_key: Option<u8>,
     /// Where the checklist takes its counts from.
@@ -1368,6 +1381,7 @@ impl Default for Config {
             key: Some(host().default_key()),
             key_mods: 0,
             pad_open: PadOpen::Guide,
+            binds: binds::OWN,
             reveal_key: None,
             checklist: checklist::Source::Auto,
             veil: true,
@@ -1524,7 +1538,7 @@ news_seen = none
 notice_place = auto
 ; The \"nearby\" mark (auto: at the right, a third down):
 nearby_place = auto
-; The filter on the game's own map (auto: beside the game's, at the left):
+; The filter on the game's own map (auto: at the bottom, on the left):
 filter_place = auto
 ; The last session's summary (auto: in the middle of the screen):
 summary_place = auto
@@ -1622,6 +1636,7 @@ fn key_text(key: u8, mods: u8) -> String {
 /// understood.
 pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
     let mut c = Config::default();
+    let mut binds = binds::Read::default();
     let mut bad = Vec::new();
     for line in text.trim_start_matches('\u{FEFF}').lines() {
         let t = line.trim();
@@ -1826,7 +1841,7 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
                 .filter(|(_, mods)| *mods == 0)
                 .map(|(k, _)| c.reveal_key = k)
                 .is_some(),
-            _ => false,
+            name => binds.line(name, value).unwrap_or(false),
         };
         if !ok {
             bad.push(t.to_owned());
@@ -1834,6 +1849,10 @@ pub(crate) fn parse_config(text: &str) -> (Config, Vec<String>) {
     }
     if c.custom {
         c.theme = c.custom_layout;
+    }
+    c.binds = binds.done();
+    if let Some(vk) = c.key {
+        c.binds.without(vk, c.key_mods);
     }
     (c, bad)
 }
@@ -7309,10 +7328,15 @@ struct Prompts {
     back: Vec<Glyph>,
     /// The filters before and after (or the next one).
     filter: Vec<Glyph>,
-    /// The search's on-screen keyboard (a pad's only), and on it: the
-    /// space (the same button), erasing, the cursor left and right, the
-    /// symbols, the accents, capitals and done.
+    /// The search's on-screen keyboard (a pad's only), and its key.
     search: Vec<Glyph>,
+    find: Vec<Glyph>,
+    /// The arrow over the game to a place, and a place's code.
+    guide: Vec<Glyph>,
+    code: Vec<Glyph>,
+    /// On the on-screen keyboard: the space, erasing, the cursor left and
+    /// right, the symbols, the accents, capitals and done.
+    space: Vec<Glyph>,
     erase: Vec<Glyph>,
     cursor: [Vec<Glyph>; 2],
     symbols: Vec<Glyph>,
@@ -7321,59 +7345,119 @@ struct Prompts {
     done: Vec<Glyph>,
 }
 
+/// Those of the menu, and of its on-screen keyboard.
 fn glyphs(device: Device, config: &Config) -> Prompts {
-    match device {
-        Device::Xbox => Prompts {
-            menu: vec![Glyph::Face('X', [0x3c, 0x8c, 0xf0])],
-            choose: vec![Glyph::Dpad(false)],
-            confirm: vec![Glyph::Face('A', [0x6c, 0xc2, 0x3a])],
-            page: vec![Glyph::Shoulder("LT"), Glyph::Shoulder("RT")],
-            back: vec![Glyph::Face('B', [0xf0, 0x4c, 0x3e])],
-            filter: vec![Glyph::Shoulder("LB"), Glyph::Shoulder("RB")],
-            search: vec![Glyph::Face('Y', [0xf5, 0xc5, 0x18])],
-            erase: vec![Glyph::Face('X', [0x3c, 0x8c, 0xf0])],
-            cursor: [vec![Glyph::Shoulder("LB")], vec![Glyph::Shoulder("RB")]],
-            symbols: vec![Glyph::Shoulder("LT")],
-            accents: vec![Glyph::Shoulder("RT")],
-            caps: vec![Glyph::Shoulder("LS")],
-            done: vec![Glyph::Shoulder("MENU")],
-        },
-        Device::PlayStation => Prompts {
-            menu: vec![Glyph::Square],
-            choose: vec![Glyph::Dpad(true)],
-            confirm: vec![Glyph::Cross],
-            page: vec![Glyph::Shoulder("L2"), Glyph::Shoulder("R2")],
-            back: vec![Glyph::Circle],
-            filter: vec![Glyph::Shoulder("L1"), Glyph::Shoulder("R1")],
-            search: vec![Glyph::Triangle],
-            erase: vec![Glyph::Square],
-            cursor: [vec![Glyph::Shoulder("L1")], vec![Glyph::Shoulder("R1")]],
-            symbols: vec![Glyph::Shoulder("L2")],
-            accents: vec![Glyph::Shoulder("R2")],
-            caps: vec![Glyph::Shoulder("L3")],
-            done: vec![Glyph::Shoulder("OPTIONS")],
-        },
-        Device::Keys => {
-            let mut back = vec![Glyph::Key("Esc".into())];
-            if let Some(key) = config.key {
-                back.push(Glyph::Key(key_text(key, config.key_mods)));
+    glyphs_of(device, config, &config.binds)
+}
+
+/// Those that are always the same: of the welcome window, the editor of the
+/// places and the filter over the game's map.
+fn glyphs_own(device: Device, config: &Config) -> Prompts {
+    glyphs_of(device, config, &binds::OWN)
+}
+
+/// Those of the menu's map, while it has the pad.
+fn glyphs_map(device: Device, config: &Config) -> Prompts {
+    use binds::{
+        MAP_CODE, MAP_GUIDE, MAP_MARK, MAP_ME, MAP_PHOTO, MAP_TAB_BACK, MAP_TAB_NEXT, ZOOM_IN,
+        ZOOM_OUT,
+    };
+    let on = |i: usize| bound(device, &config.binds, i);
+    let (own, pad) = (glyphs(device, config), device != Device::Keys);
+    let menu = own.menu.clone().into_iter();
+    let mut page = on(ZOOM_OUT);
+    page.extend(on(ZOOM_IN));
+    Prompts {
+        confirm: on(MAP_MARK),
+        page,
+        search: on(MAP_PHOTO),
+        guide: on(MAP_GUIDE),
+        code: on(MAP_CODE),
+        caps: on(MAP_ME),
+        filter: {
+            let mut tabs = on(MAP_TAB_BACK);
+            if device == Device::Keys {
+                tabs.clear();
             }
-            Prompts {
-                menu: Vec::new(),
-                choose: vec![Glyph::Key("↑".into()), Glyph::Key("↓".into()), Glyph::Mouse],
-                confirm: vec![Glyph::Key("Enter".into()), Glyph::Mouse],
-                page: vec![Glyph::Key("PgUp".into()), Glyph::Key("PgDn".into())],
-                back,
-                filter: vec![Glyph::Key("Tab".into())],
-                search: Vec::new(),
-                erase: vec![Glyph::Key("⌫".into())],
-                cursor: [vec![Glyph::Key("←".into())], vec![Glyph::Key("→".into())]],
-                symbols: Vec::new(),
-                accents: Vec::new(),
-                caps: Vec::new(),
-                done: vec![Glyph::Key("Enter".into())],
-            }
+            tabs.extend(on(MAP_TAB_NEXT));
+            tabs
+        },
+        // (The settings' button may be another thing's here.)
+        menu: menu.filter(|_| config.binds.opens_settings(pad)).collect(),
+        ..own
+    }
+}
+
+/// Those of the page as it is now.
+fn glyphs_now(d: &BoardData) -> Prompts {
+    if d.on_map {
+        glyphs_map(d.device, &d.config)
+    } else {
+        glyphs(d.device, &d.config)
+    }
+}
+
+/// What the action `i` (of `binds::ACTS`) is on; nothing where on none.
+fn bound(device: Device, binds: &binds::Binds, i: usize) -> Vec<Glyph> {
+    (binds.of(i, device != Device::Keys))
+        .glyph(device == Device::PlayStation)
+        .into_iter()
+        .collect()
+}
+
+fn glyphs_of(device: Device, config: &Config, binds: &binds::Binds) -> Prompts {
+    use binds::{CODE, ERASE, GUIDE, PAGE_DOWN, PAGE_UP, SEARCH, SETTINGS, TAB_BACK, TAB_NEXT};
+    let on = |i: usize| bound(device, binds, i);
+    let mut page = on(PAGE_UP);
+    page.extend(on(PAGE_DOWN));
+    let keys = device == Device::Keys;
+    if keys {
+        let mut back = vec![Glyph::Key("Esc".into())];
+        if let Some(key) = config.key {
+            back.push(Glyph::Key(key_text(key, config.key_mods)));
         }
+        return Prompts {
+            menu: on(SETTINGS),
+            choose: vec![Glyph::Key("↑".into()), Glyph::Key("↓".into()), Glyph::Mouse],
+            confirm: vec![Glyph::Key("Enter".into()), Glyph::Mouse],
+            page,
+            back,
+            filter: on(TAB_NEXT),
+            search: Vec::new(),
+            find: on(SEARCH),
+            guide: on(GUIDE),
+            code: on(CODE),
+            space: Vec::new(),
+            erase: vec![Glyph::Key("⌫".into())],
+            cursor: [vec![Glyph::Key("←".into())], vec![Glyph::Key("→".into())]],
+            symbols: Vec::new(),
+            accents: Vec::new(),
+            caps: Vec::new(),
+            done: vec![Glyph::Key("Enter".into())],
+        };
+    }
+    let playstation = device == Device::PlayStation;
+    let mut filter = on(TAB_BACK);
+    filter.extend(on(TAB_NEXT));
+    Prompts {
+        menu: on(SETTINGS),
+        choose: vec![Glyph::Dpad(playstation)],
+        confirm: vec![pad_glyph(0x1000, playstation)],
+        page,
+        back: vec![pad_glyph(0x2000, playstation)],
+        filter,
+        search: on(SEARCH),
+        find: Vec::new(),
+        guide: on(GUIDE),
+        // (The settings' button, as long as there is one to tell.)
+        code: on(SETTINGS),
+        space: on(ERASE + 1),
+        erase: on(ERASE),
+        cursor: [on(ERASE + 2), on(ERASE + 3)],
+        symbols: on(ERASE + 4),
+        accents: on(ERASE + 5),
+        caps: on(ERASE + 6),
+        done: on(ERASE + 7),
     }
 }
 
@@ -7790,7 +7874,8 @@ fn paint_tabs(c: &mut paint::Canvas, d: &BoardData, done: usize, bw: f32, k: f32
     let lang = d.config.lang;
     let pad = PAD * k;
     let (tabs_y, tab_h) = (TABS_Y * k, TAB_H * k);
-    let filter_glyphs = glyphs(d.device, &d.config).filter;
+    let prompts = glyphs_now(d);
+    let filter_glyphs = prompts.filter;
     let mut x = pad;
     for (i, g) in filter_glyphs.iter().enumerate() {
         // The one before is first when there are two.
@@ -7825,7 +7910,7 @@ fn paint_tabs(c: &mut paint::Canvas, d: &BoardData, done: usize, bw: f32, k: f32
         if gear_on { accent } else { pal().track },
     );
     // A pad's button for the gear (X, the square), before it.
-    let gear_glyph = glyphs(d.device, &d.config).menu.into_iter().next();
+    let gear_glyph = prompts.menu.into_iter().next();
     let gear_glyph_w = match &gear_glyph {
         Some(g) => {
             let mut scratch = paint::Canvas::new(1, 1)?;
@@ -8009,13 +8094,13 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     let (x, search_end) = (head.end, head.search_end);
     // A pad's button for the keyboard, beside the search.
     let mut opener = glyphs(d.device, &d.config).search;
-    if d.photo {
+    if d.photo || d.on_map {
         // (It is the photo's now.)
         opener.clear();
     }
     if d.device == Device::Keys {
         // The keyboard's: Ctrl+F chooses the box to type into.
-        opener = vec![Glyph::Key(SEARCH_KEY_TEXT.into())];
+        opener = glyphs(d.device, &d.config).find;
     }
     let opener_w = match opener.first() {
         None => 0.0,
@@ -8174,8 +8259,11 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
         page,
         back,
         search,
+        find,
+        guide,
+        caps,
         ..
-    } = glyphs(d.device, &d.config);
+    } = glyphs_now(d);
     // The glyphs to show pressed, of a prompt for `what`.
     let on = |what: Press, glyphs: &[Glyph]| -> Vec<usize> {
         if d.pressed == Some(what) {
@@ -8221,7 +8309,8 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             _ => Vec::new(),
         };
         let word = d.on_map.then(map::tick_word).flatten();
-        let tick = if word.is_some() { &confirm[..1] } else { &[] };
+        let tick = confirm.get(..1).filter(|_| word.is_some());
+        let tick = tick.unwrap_or_default();
         let hints = [
             (&sides[..], "@turn_photo", lit, 1),
             (tick, word.unwrap_or_default(), on(Press::Confirm, tick), 2),
@@ -8256,19 +8345,14 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
             _ => &choose[..],
         };
         // To where the player is, when that is known.
-        let me = [match d.device {
-            Device::Xbox => Glyph::Shoulder("LS"),
-            Device::PlayStation => Glyph::Shoulder("L3"),
-            Device::Keys => Glyph::Key("Home".into()),
-        }];
-        let me = if d.here { &me[..] } else { &[] };
+        let me = if d.here { &caps[..] } else { &[] };
         // The arrow over the game to the chosen place.
-        let arrow = [map_page::guide_glyph(d.device)];
         let chosen = map::scene().chosen;
         let can = chosen.is_some_and(guide::can);
-        let arrow = if can { &arrow[..] } else { &[] };
+        let arrow = if can { &guide[..] } else { &[] };
         let word = map::tick_word();
-        let tick = if word.is_some() { &confirm[..1] } else { &[] };
+        let tick = confirm.get(..1).filter(|_| word.is_some());
+        let tick = tick.unwrap_or_default();
         let hints = [
             (jump, "@jump", choose_pressed(d.pressed, jump), 2),
             (&[stick][..], "@move", Vec::new(), 1),
@@ -8362,7 +8446,7 @@ fn paint_board(d: &BoardData, w: u32, h: u32) -> Option<Image> {
     }
     // The keyboard's: Ctrl+F into the search box (unless in it already).
     let search = if d.device == Device::Keys && !d.focus {
-        vec![Glyph::Key(SEARCH_KEY_TEXT.into())]
+        find
     } else {
         search
     };
@@ -8776,7 +8860,7 @@ fn paint_keyboard(
                 OskKey::Accents => (words.accents.into(), &prompts.accents),
                 OskKey::Caps => (words.caps.into(), &prompts.caps),
                 OskKey::Backspace => (words.backspace.into(), &prompts.erase),
-                OskKey::Space => (words.space.into(), &prompts.search),
+                OskKey::Space => (words.space.into(), &prompts.space),
                 OskKey::Done => (words.done.into(), &prompts.done),
             };
             let lw = c.width(&label, label_f);
@@ -9552,6 +9636,8 @@ pub const NAV_GEAR: u32 = 16384;
 pub const NAV_GUIDE: u32 = 32768;
 /// The chosen place's code, kept back until then (C; the gear's button).
 pub const NAV_CODE: u32 = 65536;
+/// Into the search box, to type there (Ctrl+F).
+pub const NAV_FIND: u32 = 131072;
 
 /// The d-pad is on the gear (up from the first card).
 static GEAR_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -9652,8 +9738,20 @@ pub fn board_input(held: u32) {
             show_board();
             return;
         }
-        // The chosen place's code, before the gear has its button.
-        if pressed & (NAV_CODE | NAV_GEAR) != 0
+        if pressed & NAV_FIND != 0 && b.settings.is_none() {
+            into_search(&mut b);
+            drop(b);
+            show_board();
+            return;
+        }
+        // The chosen place's code, before the gear has its button (on the
+        // map the code has its own).
+        let tells = if map_focused() {
+            NAV_CODE
+        } else {
+            NAV_CODE | NAV_GEAR
+        };
+        if pressed & tells != 0
             && b.settings.is_none()
             && b.keyboard.is_none()
             && !map::large_open()
@@ -10417,11 +10515,16 @@ fn board_pointer(nx: f32, ny: f32, click: bool) {
 /// The longest search.
 const SEARCH_CHARS: usize = 40;
 
-/// Ctrl+F's character: it chooses the search box.
-const SEARCH_KEY_CHAR: char = '\u{6}';
-
-/// What shows Ctrl+F on the keyboard's prompts.
-const SEARCH_KEY_TEXT: &str = "Ctrl+F";
+/// Into the search box (out of the map), to type there.
+fn into_search(b: &mut Board) {
+    map::focus(false, false);
+    GEAR_FOCUS.store(false, Ordering::Relaxed);
+    b.focus = true;
+    b.all = false;
+    b.cursor = usize::MAX;
+    host().note_input(LastInput::KeyboardMouse);
+    b.device = Device::Keys;
+}
 
 /// A character typed while the page shows: in a chosen search box it goes
 /// into the search (a backspace takes the last one out), which lists what
@@ -10442,17 +10545,8 @@ fn board_char(code: u32) {
         if !b.open || b.settings.is_some() {
             return;
         }
-        // Ctrl+F: into the search box (out of the map), to type there.
-        if ch == SEARCH_KEY_CHAR {
-            map::focus(false, false);
-            GEAR_FOCUS.store(false, Ordering::Relaxed);
-            b.focus = true;
-            b.all = false;
-            b.cursor = usize::MAX;
-            drop(b);
-            host().note_input(LastInput::KeyboardMouse);
-            board().device = Device::Keys;
-            show_board();
+        // (The key that chose the search box, still held, types nothing.)
+        if binds::finds() {
             return;
         }
         // The map is brought nearer and further.
@@ -10543,6 +10637,13 @@ fn board_wheel(delta: i16) {
         }
         if let Some(mut s) = b.settings {
             let by = -f32::from(delta) / 120.0 * ROW_STEP;
+            if let Some(p) = &mut s.binds {
+                p.wheel(by, b.layout().view);
+                b.settings = Some(s);
+                drop(b);
+                show_board();
+                return;
+            }
             let far = s.furthest(b.layout().view);
             s.scroll = (f32::from(s.scroll) + by).clamp(0.0, far).ceil() as u16;
             b.settings = Some(s);
@@ -10876,10 +10977,11 @@ fn auto_place(e: Element, c: &Config, (iw, ih): (u32, u32), (w, h): (u32, u32)) 
             w.saturating_sub(iw) / 2,
             guide_top_inset(h).min(h.saturating_sub(ih)),
         ),
-        // (Beside the game's own, and as far down.)
+        // (Under the game's own strip: beside it, the list the game opens
+        // there would be under ours.)
         Element::Filter => (
-            ((106.0 * sizes::unit((w, h))).ceil() as u32).min(w.saturating_sub(iw)),
-            ((110.0 * sizes::unit((w, h))).ceil() as u32).min(h.saturating_sub(ih)),
+            ((24.0 * sizes::unit((w, h))).ceil() as u32).min(w.saturating_sub(iw)),
+            h.saturating_sub(ih + (28.0 * sizes::unit((w, h))).ceil() as u32),
         ),
         Element::List => (
             side_offset(w as f32, iw as f32, c.list_side).round() as u32,
@@ -11729,7 +11831,7 @@ fn arrange_bar(
         search,
         choose,
         ..
-    } = glyphs(d.device, c);
+    } = glyphs_own(d.device, c);
     let keys = d.device == Device::Keys;
     let button_f = paint::font(16.0 * k, 600);
     let mut buttons = Vec::new();
@@ -11860,6 +11962,10 @@ enum Row {
     HeadData,
     HeadPlay,
     HeadWindow,
+    /// The page where the buttons are changed (`binds_page`).
+    Binds,
+    /// What opens the page: a key, the pad's buttons (on that page, and in
+    /// the tutorial).
     Key,
     Pad,
     Position,
@@ -11919,10 +12025,9 @@ fn theme_row() -> usize {
     ROWS.iter().position(|&r| r == Row::Theme).unwrap_or(0)
 }
 
-const ROWS: [Row; 34] = [
+const ROWS: [Row; 33] = [
     Row::HeadControls,
-    Row::Key,
-    Row::Pad,
+    Row::Binds,
     Row::HeadWindow,
     Row::WindowSize,
     Row::WindowSide,
@@ -12026,6 +12131,14 @@ enum Capture {
         since: std::time::Instant,
         started: std::time::Instant,
     },
+    /// A button of the pad, or a key, for an action (of `binds::ACTS`):
+    /// `armed` once the pad's are let go; waiting since `started`.
+    Act {
+        act: usize,
+        pad: bool,
+        armed: bool,
+        started: std::time::Instant,
+    },
 }
 
 /// The gear's page.
@@ -12042,6 +12155,8 @@ struct Settings {
     done: Option<Row>,
     /// The custom style's editor shows (its rows, `EDIT_ROWS`).
     editor: bool,
+    /// The page of the buttons shows.
+    binds: Option<binds_page::Page>,
     /// How far the rows are scrolled, where there is no room for them all.
     scroll: u16,
 }
@@ -12056,6 +12171,7 @@ impl Default for Settings {
             confirm: None,
             done: None,
             editor: false,
+            binds: None,
             scroll: 0,
         }
     }
@@ -12165,14 +12281,21 @@ pub fn key_captured(vk: u8, mods: u8) {
                 s.refused = false;
                 b.settings = Some(s);
                 end_capture(&mut b);
-                change_config(
-                    |c| {
-                        c.key = Some(vk);
-                        c.key_mods = mods;
-                    },
-                    "key",
-                    &key_text(vk, mods),
-                );
+                set_page_key(vk, mods);
+            }
+        } else if let Capture::Act {
+            act, pad: false, ..
+        } = capture
+        {
+            if is_modifier(vk) {
+                return;
+            }
+            let button = binds::Button::Key(vk, mods);
+            s.refused = !binds_page::can(act, button);
+            b.settings = Some(s);
+            if !s.refused {
+                end_capture(&mut b);
+                binds_page::put(&mut b, act, button);
             }
         } else {
             return;
@@ -12202,6 +12325,19 @@ pub fn pad_buttons(buttons: u32) {
         let Some(mut s) = b.settings else {
             return;
         };
+        if let Some(Capture::Act {
+            act,
+            pad: true,
+            armed,
+            started,
+        }) = s.capture
+        {
+            if act_captured(&mut b, s, (act, armed, started), buttons) {
+                drop(b);
+                show_board();
+            }
+            return;
+        }
         let Some(Capture::Pad {
             mut armed,
             mut held,
@@ -12263,6 +12399,55 @@ pub fn pad_buttons(buttons: u32) {
     show_board();
 }
 
+/// The pad's `buttons` while one is waited for, for the action `act`: the
+/// first one pressed is its, where it can be; going back stops the wait.
+/// Whether the page is to be shown again.
+fn act_captured(
+    b: &mut Board,
+    mut s: Settings,
+    (act, armed, started): (usize, bool, std::time::Instant),
+    buttons: u32,
+) -> bool {
+    if !armed {
+        if buttons == 0 {
+            s.capture = Some(Capture::Act {
+                act,
+                pad: true,
+                armed: true,
+                started,
+            });
+            b.settings = Some(s);
+        }
+        return false;
+    }
+    let button = binds::Button::Pad(buttons);
+    if buttons == 0 {
+        if started.elapsed() < WAIT {
+            return false;
+        }
+    } else if buttons & 0x2000 == 0 {
+        if !binds_page::can(act, button) {
+            // (Told once, and what is pressed next is looked at.)
+            s.refused = true;
+            s.capture = Some(Capture::Act {
+                act,
+                pad: true,
+                armed: false,
+                started: std::time::Instant::now(),
+            });
+            b.settings = Some(s);
+            return true;
+        }
+        end_capture(b);
+        QUIET_PAD.store(true, Ordering::Relaxed);
+        binds_page::put(b, act, button);
+        return true;
+    }
+    end_capture(b);
+    QUIET_PAD.store(true, Ordering::Relaxed);
+    true
+}
+
 /// The gear's page's input (moves, confirming, going back).
 fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
     let Some(mut s) = b.settings else {
@@ -12270,8 +12455,8 @@ fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
     };
     match s.capture {
         // The pad's buttons are what is waited for (`pad_buttons`).
-        Some(Capture::Pad { .. }) => return,
-        Some(Capture::Key) => {
+        Some(Capture::Pad { .. } | Capture::Act { pad: true, .. }) => return,
+        Some(Capture::Key | Capture::Act { .. }) => {
             if pressed & NAV_BACK != 0 {
                 s.refused = false;
                 b.settings = Some(s);
@@ -12281,12 +12466,20 @@ fn settings_input(b: &mut Board, acts: u32, pressed: u32) {
         }
         None => {}
     }
+    const LEAVES: u32 = NAV_MENU | NAV_GEAR | NAV_FILTER | NAV_FILTER_BACK;
     // Back from the editor: to the gear's Theme row.
     if s.editor && pressed & NAV_BACK != 0 {
         s.editor = false;
         s.row = theme_row();
         s.follow(b.layout().view);
         b.settings = Some(s);
+        return;
+    }
+    if let Some(p) = s.binds.filter(|_| pressed & LEAVES == 0) {
+        if !binds_page::input(b, p, acts, pressed) {
+            s.binds = None;
+            b.settings = Some(s);
+        }
         return;
     }
     if pressed & (NAV_BACK | NAV_MENU | NAV_GEAR) != 0 {
@@ -12361,13 +12554,10 @@ fn settings_choose(b: &mut Board) {
     let now = std::time::Instant::now();
     s.refused = false;
     s.capture = match rows_of(&s)[s.row.min(rows_of(&s).len() - 1)] {
-        Row::Key => Some(Capture::Key),
-        Row::Pad => Some(Capture::Pad {
-            armed: false,
-            held: 0,
-            since: now,
-            started: now,
-        }),
+        Row::Binds => {
+            s.binds = Some(binds_page::Page::new(b.device));
+            None
+        }
         Row::Tutorial => {
             welcome::open(b, true);
             return;
@@ -12400,11 +12590,20 @@ fn settings_choose(b: &mut Board) {
             None
         }
     };
-    if s.capture.is_some() && only_shows() {
+    b.settings = Some(s);
+}
+
+/// Waits for a key or the pad.
+fn wait_for(b: &mut Board, capture: Capture) {
+    let Some(mut s) = b.settings else {
+        return;
+    };
+    (s.refused, s.capture) = (false, Some(capture));
+    if only_shows() {
         // (Clicked while the game is played: what is pressed next is ours.)
         take_over(b);
     }
-    CAPTURING.store(s.capture.is_some(), Ordering::Relaxed);
+    CAPTURING.store(true, Ordering::Relaxed);
     b.settings = Some(s);
 }
 
@@ -12533,7 +12732,7 @@ fn settings_step(row: Row, forward: bool) {
             let next = all[(at + if forward { 1 } else { all.len() - 1 }) % all.len()].clone();
             choose_theme(&next);
         }
-        Row::Backup | Row::Restore | Row::Tutorial | Row::Arrange => {}
+        Row::Backup | Row::Restore | Row::Tutorial | Row::Arrange | Row::Binds => {}
         Row::Checklist => {
             let all = checklist::Source::ALL;
             let at = all.iter().position(|&s| s == c.checklist).unwrap_or(0);
@@ -12988,18 +13187,27 @@ fn open_editor(b: &mut Board) {
 }
 
 /// A row's default back: the Key row's key, the Pad row's button.
+/// The page's key is this one now, and nothing else's.
+fn set_page_key(vk: u8, mods: u8) {
+    let was = config().binds;
+    let mut binds = was;
+    binds.without(vk, mods);
+    let mut set = binds.lines(&was);
+    set.push(("key".into(), key_text(vk, mods)));
+    let set: Vec<(&str, &str)> = set.iter().map(|(n, v)| (&n[..], &v[..])).collect();
+    change_settings(
+        |c| {
+            (c.key, c.key_mods) = (Some(vk), mods);
+            c.binds = binds;
+        },
+        &set,
+    );
+}
+
 fn settings_default(row: Row) {
     match row {
         Row::Key => {
-            let key = host().default_key();
-            change_config(
-                |c| {
-                    c.key = Some(key);
-                    c.key_mods = 0;
-                },
-                "key",
-                &key_text(key, 0),
-            );
+            set_page_key(host().default_key(), 0);
         }
         Row::Pad => change_config(|c| c.pad_open = PadOpen::Guide, "pad_button", "on"),
         _ => {}
@@ -13020,6 +13228,9 @@ fn settings_pointer(b: &mut Board, x: f32, y: f32, click: bool, right: f32) -> b
             end_capture(b);
         }
         return click;
+    }
+    if let Some(p) = s.binds {
+        return binds_page::pointer(b, p, x, y, click);
     }
     let rows = rows_of(&s);
     let hit = ROW_SPOTS
@@ -13047,7 +13258,7 @@ fn settings_pointer(b: &mut Board, x: f32, y: f32, click: bool, right: f32) -> b
             .get(i)
             .copied()
             .unwrap_or_default();
-        let row = rows.get(i).copied().unwrap_or(Row::Key);
+        let row = rows.get(i).copied().unwrap_or(Row::Binds);
         if default.is_some_and(|(x0, x1)| (x0..x1).contains(&x)) {
             press(b, Press::Search);
             if row == Row::Theme {
@@ -13169,6 +13380,7 @@ fn settings_footer(
         confirm,
         back,
         search,
+        page: sides,
         ..
     } = glyphs(d.device, &d.config);
     let end = match s.capture {
@@ -13202,11 +13414,13 @@ fn settings_footer(
                     Vec::new()
                 }
             };
-            let row = d
-                .settings
-                .map_or(Row::Key, |s| rows_of(&s)[s.row.min(rows_of(&s).len() - 1)]);
+            let row = d.settings.map_or(Row::Binds, |s| {
+                rows_of(&s)[s.row.min(rows_of(&s).len() - 1)]
+            });
+            let page = d.settings.and_then(|s| s.binds);
+            let (changes, puts_back) = page.as_ref().map_or((true, false), binds_page::does);
             let y_does = match row {
-                Row::Key | Row::Pad => Some(words.default),
+                Row::Binds if puts_back => Some(words.default),
                 Row::Theme if d.config.custom => Some(words.edit),
                 _ => None,
             };
@@ -13219,10 +13433,15 @@ fn settings_footer(
                 keep,
             };
             let chosen = choose_pressed(d.pressed, &choose);
-            let mut hints = vec![
-                hint(&choose[..], words.choose, chosen, 1),
-                hint(&confirm, words.change, all(Press::Confirm, &confirm), 3),
-            ];
+            let mut hints = vec![hint(&choose[..], words.choose, chosen, 1)];
+            if changes {
+                let lit = all(Press::Confirm, &confirm);
+                hints.push(hint(&confirm, words.change, lit, 3));
+            }
+            if page.is_some() {
+                let word = checklist::word(d.config.lang, "@b_sides");
+                hints.push(hint(&sides, word, Vec::new(), 1));
+            }
             if let Some(word) = &y_does {
                 hints.push(hint(&search, word, all(Press::Search, &search), 2));
             }
@@ -13259,7 +13478,7 @@ fn key_or_pad(
 ) -> Option<f32> {
     let words = words(d.config.lang);
     let accent = accent_of(&d.config);
-    let playstation = d.device == Device::PlayStation;
+    let playstation = host().pad_kind().unwrap_or(d.device == Device::PlayStation);
     let named = |bits: u32| -> Vec<Glyph> {
         (PAD_NAMES.iter())
             .filter(|(bit, _, _)| bits & bit != 0)
@@ -13308,7 +13527,7 @@ fn key_or_pad(
             }
             None => text(words.off, pal().white),
         },
-        (_, None) => match d.config.pad_open {
+        _ => match d.config.pad_open {
             PadOpen::Combo(bits) => glyphs_right(c, &named(bits), " + ", right, cy, k),
             PadOpen::Off => text(words.off, pal().white),
             PadOpen::Guide => Some(welcome::pads(c, right, cy, k, accent, under)),
@@ -13325,6 +13544,9 @@ fn paint_settings(
     top: f32,
     k: f32,
 ) -> Option<()> {
+    if let Some(p) = &s.binds {
+        return binds_page::paint(c, d, s, p, top, k);
+    }
     let words = words(d.config.lang);
     let accent = accent_of(&d.config);
     let w = c.w as f32;
@@ -13400,8 +13622,9 @@ fn paint_settings(
         }
         let source_line = source_about(d.config.lang, d.config.checklist);
         let (name, detail) = match row {
-            Row::Key => (words.set_key, words.set_key_detail),
-            Row::Pad => (words.set_pad, checklist::word(d.config.lang, "@w_pad")),
+            Row::Binds => checklist::text(d.config.lang, "@binds"),
+            // (On that page.)
+            Row::Key | Row::Pad => ("", ""),
             Row::Position => (words.set_position, words.set_position_detail),
             Row::Theme => (words.set_theme, words.set_theme_detail),
             Row::Seconds => (words.set_seconds, words.set_seconds_detail),
@@ -13455,10 +13678,6 @@ fn paint_settings(
             Row::Background => (words.set_background, words.set_background_detail),
             Row::Effect => (words.set_effect, words.set_effect_detail),
             Row::ListLook => (words.set_list_look, words.set_list_look_detail),
-        };
-        let detail = match (row, s.capture) {
-            (Row::Pad, Some(Capture::Pad { .. })) if waiting => words.pad_cancel,
-            _ => detail,
         };
         let right = w - 24.0 * k;
         let cy = y + row_h / 2.0;
@@ -13670,8 +13889,12 @@ fn paint_settings(
                 let f = paint::font(16.0 * k, 700);
                 arrange_button(c, (inner, cy), &t, (f, 34.0 * k), accent, pressed)
             }
-            (Row::Tutorial, _) => {
-                let t = welcome::large(checklist::word(d.config.lang, "@enter"));
+            (Row::Tutorial | Row::Binds, _) => {
+                let t = welcome::large(if *row == Row::Binds {
+                    words.change
+                } else {
+                    checklist::word(d.config.lang, "@enter")
+                });
                 c.text_right(inner, cy - 13.5 * k, &t, value_f, pal().white);
                 inner - c.width(&t, value_f)
             }
@@ -14297,7 +14520,7 @@ fn at_volume(wav: &[u8], volume: u8) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// As the title sends it (the user and service ids changed).
@@ -15701,10 +15924,9 @@ mod tests {
     #[test]
     fn the_settings_headings_are_passed_over() {
         let first = Settings::default().row;
-        assert_eq!(ROWS[first], Row::Key);
+        assert_eq!(ROWS[first], Row::Binds);
         assert_eq!(off_heads(&ROWS, 0, false), first);
-        let pad = ROWS.iter().position(|&r| r == Row::Pad).unwrap();
-        assert_eq!(ROWS[off_heads(&ROWS, pad + 1, true)], Row::WindowSize);
+        assert_eq!(ROWS[off_heads(&ROWS, first + 1, true)], Row::WindowSize);
         let theme = ROWS.iter().position(|&r| r == Row::Theme).unwrap();
         assert_eq!(ROWS[off_heads(&ROWS, theme - 1, false)], Row::Arrange);
         for (i, row) in ROWS.iter().enumerate() {
@@ -15760,7 +15982,7 @@ mod tests {
                     BTreeMap::new(),
                 );
                 // Each progress's line, then each switch chosen.
-                let key = ROWS.iter().position(|&r| r == Row::Key).unwrap();
+                let key = ROWS.iter().position(|&r| r == Row::Binds).unwrap();
                 for source in checklist::Source::ALL {
                     d.config.checklist = source;
                     d.settings = Some(Settings {
@@ -15775,6 +15997,15 @@ mod tests {
                         ..Settings::default()
                     });
                     paint_board(&d, 1920, 1080).expect("the gear");
+                }
+                // The page of the buttons (its own part only, once).
+                if device == Device::Keys {
+                    let mut c = paint::Canvas::new(1_016, 652).unwrap();
+                    for (_, device, set) in binds_page::tests::looks() {
+                        (d.device, d.settings) = (device, Some(set));
+                        paint_settings(&mut c, &d, &set, 170.0, 1.0).expect("the buttons");
+                    }
+                    d.device = device;
                 }
                 // The custom style's editor, its switch chosen.
                 d.config.custom = true;
@@ -15851,6 +16082,41 @@ mod tests {
                 image.height,
                 &rgb,
             );
+        }
+    }
+
+    /// The page of the buttons in `GEAR_LANG` (else English), as PNG files.
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn the_buttons_page_as_pictures() {
+        let dir = std::env::var_os("GEAR_PNG")
+            .map_or_else(|| std::env::temp_dir().join("gear"), PathBuf::from);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (got, names, config) = sample();
+        let tag = std::env::var("GEAR_LANG").unwrap_or_default();
+        let lang = Lang::ALL.into_iter().find(|l| l.code() == tag);
+        let mut config = Config {
+            lang: lang.unwrap_or(Lang::En),
+            ..config
+        };
+        config
+            .binds
+            .swap(binds::MAP_GUIDE, binds::Button::Pad(0x1000));
+        let mut d = data_for(
+            &got,
+            &config,
+            &names,
+            Hidden::Folded,
+            0,
+            Device::Xbox,
+            BTreeMap::new(),
+        );
+        for (name, device, set) in binds_page::tests::looks() {
+            (d.device, d.settings) = (device, Some(set));
+            let image = paint_board(&d, 1920, 1080).expect("the buttons");
+            let rgb = &image.pixels;
+            let path = dir.join(format!("binds-{name}.png"));
+            welcome::tests_png(&path, image.width, image.height, rgb);
         }
     }
 
@@ -17017,7 +17283,7 @@ mod tests {
         board_char(8);
         assert!(board().search.is_empty() && !board().focus);
         assert!(!board_searching());
-        board_char(SEARCH_KEY_CHAR as u32);
+        into_search(&mut board());
         assert!(board().focus && board_searching());
         typed("bank");
         assert_eq!(board().search, "bank");
@@ -17026,7 +17292,7 @@ mod tests {
         assert!(!board().focus && board().open);
         typed("g");
         assert_eq!(board().search, "bank");
-        board_char(SEARCH_KEY_CHAR as u32);
+        into_search(&mut board());
         assert!(board().focus);
         GEAR_FOCUS.store(false, Ordering::Relaxed);
         board_input(0);
@@ -17513,6 +17779,41 @@ mod tests {
         assert_eq!(rows("")[0], map::Row::Lock(false));
         assert_eq!(map::choose(&map::Row::Lock(false)), map::Did::Changed);
         assert!(kept().contains("@map/locked") && kept().contains("@layer/flamingos"));
+        // The game's map has a choice of its own, begun with the tab's.
+        let waink = d.layers.iter().position(|l| l.key == "waink").unwrap();
+        let flamingos = d.layers.iter().position(|l| l.key == "flamingos").unwrap();
+        assert!(kept().contains("@game/flamingos") && !kept().contains("@game/locked"));
+        let tab = map::layers_on(false);
+        map::over_layer(waink);
+        map::over_layer(flamingos);
+        map::over_hide();
+        map::over_lock();
+        map::over_layer(flamingos);
+        assert_eq!((map::over_for().0, map::over_for().1), (vec![waink], true));
+        assert!(kept().contains("@game/waink") && !kept().contains("@game/flamingos"));
+        assert!(!kept().contains("@layer/waink") && !kept().contains("@map/hide-done"));
+        assert_eq!(
+            (map::layers_on(false), map::layers_on(true)),
+            (tab, vec![waink])
+        );
+        // It is read again as it was kept.
+        map::choices_restored();
+        assert_eq!((map::over_for().0, map::over_for().1), (vec![waink], true));
+        assert!(map::over_locked());
+        // Kept by 5.0.0, for both maps at once: both begin with that.
+        let flags: Vec<String> = (checklist::flags().into_iter())
+            .filter(|k| !k.starts_with("@game/"))
+            .collect();
+        checklist::set_flags(&flags);
+        map::choices_restored();
+        // (The tab changed first: the game's map begins with what was.)
+        assert_eq!(map::choose(&map::Row::Lock(true)), map::Did::Changed);
+        assert!(map::over_locked() && kept().contains("@game/locked"));
+        assert_eq!(map::choose(&map::Row::Lock(false)), map::Did::Changed);
+        assert_eq!(map::over_for().0, vec![flamingos]);
+        assert!(map::over_locked());
+        map::over_lock();
+        assert!(kept().contains("@map/locked") && !kept().contains("@game/locked"));
         // Each of the list that changes what shows does nothing.
         let before = rows("");
         let mut stopped = 0;
@@ -18372,16 +18673,17 @@ mod tests {
             if let Some(what) = name.strip_prefix("page-settings") {
                 let now = std::time::Instant::now();
                 data.settings = Some(Settings {
-                    ..Settings::default()
-                });
-                data.settings = Some(Settings {
                     confirm: None,
                     done: None,
-                    row: match what {
-                        "-pad" | "-hold" => 1,
-                        "" => 3,
-                        _ => 0,
-                    },
+                    row: if what.is_empty() { 3 } else { 1 },
+                    binds: matches!(what, "-pad" | "-hold" | "-key").then(|| {
+                        let device = if what == "-key" {
+                            Device::Keys
+                        } else {
+                            Device::Xbox
+                        };
+                        binds_page::Page::new(device)
+                    }),
                     capture: match what {
                         "-hold" => Some(Capture::Pad {
                             armed: true,
@@ -19065,7 +19367,7 @@ mod tests {
         // A key to be caught, clicked for while it only shows, is the page's.
         page_key_pressed();
         board().settings = Some(Settings::default());
-        settings_choose(&mut board());
+        wait_for(&mut board(), Capture::Key);
         assert!(capturing_key() && game_held() && !game_stopped());
         end_capture(&mut board());
         board().close();

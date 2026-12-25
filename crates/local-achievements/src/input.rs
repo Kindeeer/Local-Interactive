@@ -35,7 +35,7 @@ const RELEASE: usize = 0x10 / 8;
 const KIND_KEYBOARD: u32 = 0x10;
 const KIND_GAMEPAD: u32 = 0x4_0000;
 /// A pad's state: its buttons, then two triggers and four stick axes.
-const PAD_BYTES: usize = 4 + 6 * 4;
+pub(crate) const PAD_BYTES: usize = 4 + 6 * 4;
 /// The longest the input stays held after the list closes, while something
 /// is still pressed.
 const DRAIN: Duration = Duration::from_millis(5000);
@@ -104,12 +104,11 @@ fn still_held(open: bool, held: bool, at_rest: bool, since: Duration) -> bool {
 /// Whether a kind's input is held now; `held` is that kind's flag, and
 /// `at_rest` whether the game's reading has nothing of it pressed.
 fn holding(held: &AtomicBool, at_rest: bool) -> bool {
-    let now = epoch().elapsed().as_millis() as u64;
+    let now = ms();
     // (While the destination is set on the game's map the pad is ours too.)
     // (And over the game's own map, while our filter is open there.)
-    let open = larp_achievements::game_held()
-        || larp_achievements::over_filter_open()
-        || crate::mark::runs();
+    let open =
+        larp_achievements::game_held() || larp_achievements::over_open() || crate::mark::runs();
     if open {
         OPEN_AT.store(now, Ordering::Relaxed);
         PAD_HELD.store(true, Ordering::Relaxed);
@@ -121,6 +120,135 @@ fn holding(held: &AtomicBool, at_rest: bool) -> bool {
         held.store(false, Ordering::Relaxed);
     }
     keep
+}
+
+/// The pad's buttons as GameInput has them, by what XInput calls them.
+pub(crate) const BUTTONS: [(u32, u32); 14] = [
+    (0x10, 0x1),
+    (0x20, 0x2),
+    (0x1000, 0x4),
+    (0x2000, 0x8),
+    (0x4000, 0x10),
+    (0x8000, 0x20),
+    (0x1, 0x40),
+    (0x2, 0x80),
+    (0x4, 0x100),
+    (0x8, 0x200),
+    (0x100, 0x400),
+    (0x200, 0x800),
+    (0x40, 0x1000),
+    (0x80, 0x2000),
+];
+
+/// What is held (keys by their number, buttons by their bit), and whether it
+/// is ours: pressed over a place of ours on the game's own map, and so until
+/// it is let go; the game has none of it. One held from before stays the
+/// game's.
+struct Held(Vec<(u32, u64, bool)>);
+
+/// So long, in ms, one counts as held after it was seen: the game may ask
+/// several pads or keyboards in turn, and only one of them has it.
+const STILL: u64 = 60;
+
+impl Held {
+    /// `now`, in ms, before the ones held are told with [`Held::ours`].
+    fn at(&mut self, now: u64) {
+        self.0.retain(|h| now.saturating_sub(h.1) < STILL);
+    }
+
+    /// `one` is held; whether it is ours. `over`: it is where it is pressed.
+    fn ours(&mut self, one: u32, now: u64, over: impl FnOnce() -> bool) -> bool {
+        if let Some(h) = self.0.iter_mut().find(|h| h.0 == one) {
+            h.1 = now;
+            return h.2;
+        }
+        let ours = over();
+        self.0.push((one, now, ours));
+        ours
+    }
+
+    fn none_ours(&self) -> bool {
+        !self.0.iter().any(|h| h.2)
+    }
+}
+
+/// The time, in ms, by which presses are told apart.
+fn ms() -> u64 {
+    epoch().elapsed().as_millis() as u64
+}
+
+/// The game's button that sets a destination is pressed for it: since when,
+/// in ms since `epoch()` (0: not).
+static CONFIRMS: AtomicU64 = AtomicU64::new(0);
+/// So long it is held, and so long it waits for the pad to be let go.
+const CONFIRMED: u64 = 90;
+const CONFIRM_WAITS: u64 = 1500;
+
+/// The game is to have its confirm button pressed, once the pad is let go
+/// of.
+pub fn confirm() {
+    let now = ms();
+    CONFIRM_ASKED.store(now.max(1), Ordering::Relaxed);
+}
+static CONFIRM_ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether that is to be held now, at `now` ms, the pad being the game's.
+fn confirms(now: u64) -> bool {
+    let asked = CONFIRM_ASKED.swap(0, Ordering::Relaxed);
+    if asked != 0 && now.saturating_sub(asked) < CONFIRM_WAITS {
+        CONFIRMS.store(now.max(1), Ordering::Relaxed);
+    }
+    let since = CONFIRMS.load(Ordering::Relaxed);
+    let on = since != 0 && now.saturating_sub(since) < CONFIRMED;
+    if !on {
+        CONFIRMS.store(0, Ordering::Relaxed);
+    }
+    on
+}
+
+/// A key as GameInput tells of it: its scan code, its character, its virtual
+/// key and whether it is a dead one.
+const KEY_BYTES: usize = 12;
+const KEYS: usize = 32;
+
+/// The keys held while our places are on the game's own map.
+static HELD_KEYS: Mutex<Held> = Mutex::new(Held(Vec::new()));
+
+/// The keys of a reading but ours, and how many they are; None: none of them
+/// is ours.
+///
+/// # Safety
+/// `this` is a reading of the game's.
+unsafe fn keys_without_ours(this: *const c_void) -> Option<([u8; KEY_BYTES * KEYS], u32)> {
+    let time = ms();
+    let mut held = HELD_KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    held.at(time);
+    if held.none_ours() && !larp_achievements::over_shown() {
+        held.0.clear();
+        return None;
+    }
+    let mut all = [0u8; KEY_BYTES * KEYS];
+    // SAFETY: the slot's own method, with room for so many keys.
+    let n = unsafe {
+        std::mem::transmute::<usize, KeyState>(ORIGINAL_KEYS.load(Ordering::Acquire))(
+            this,
+            KEYS as u32,
+            all.as_mut_ptr().cast(),
+        )
+    };
+    let n = (n as usize).min(KEYS);
+    let mods = crate::overlay::held_mods();
+    let mut kept = 0;
+    for i in 0..n {
+        let vk = all[i * KEY_BYTES + 8];
+        let over = || larp_achievements::over_key(vk, mods);
+        if !held.ours(vk.into(), time, over) {
+            all.copy_within(i * KEY_BYTES..(i + 1) * KEY_BYTES, kept * KEY_BYTES);
+            kept += 1;
+        }
+    }
+    // (None is ours: the reading as it is, however many keys it has.)
+    (kept < n).then_some((all, kept as u32))
 }
 
 unsafe extern "system" fn key_count(this: *const c_void) -> u32 {
@@ -135,12 +263,21 @@ unsafe extern "system" fn key_count(this: *const c_void) -> u32 {
     if holding(&KEYS_HELD, count == 0) {
         return 0;
     }
-    count
+    // SAFETY: as above.
+    unsafe { keys_without_ours(this) }.map_or(count, |k| k.1)
 }
 
 unsafe extern "system" fn key_state(this: *const c_void, count: u32, out: *mut c_void) -> u32 {
     if holding(&KEYS_HELD, false) {
         return 0;
+    }
+    // SAFETY: as above; the game passes room for `count` keys.
+    if let Some((keys, n)) = unsafe { keys_without_ours(this) }.filter(|_| !out.is_null()) {
+        let n = n.min(count);
+        unsafe {
+            std::ptr::copy_nonoverlapping(keys.as_ptr(), out.cast(), n as usize * KEY_BYTES);
+        }
+        return n;
     }
     // SAFETY: as above.
     unsafe {
@@ -156,22 +293,42 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
     let ok = unsafe {
         std::mem::transmute::<usize, PadState>(ORIGINAL_PAD.load(Ordering::Acquire))(this, out)
     };
-    #[cfg(feature = "pilot")]
-    if ok && !out.is_null() {
-        // SAFETY: as below.
-        unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) }
-            .copy_from_slice(&crate::pilot::as_the_game_reads_it());
+    if out.is_null() {
+        return ok;
     }
-    if ok && !out.is_null() {
-        // SAFETY: the game passes room for a pad's state, just written.
-        let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
+    // SAFETY: the game passes room for a pad's state.
+    let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
+    #[cfg(feature = "pilot")]
+    if ok {
+        state.copy_from_slice(&crate::pilot::as_the_game_reads_it());
+    }
+    between(state, ok)
+}
+
+/// Between what was read of a pad (`ok`: there is one) and the game: held
+/// while the list is open, without the buttons that are ours, or with what
+/// the mod does for the player. Whether the game has a pad then.
+pub(crate) fn between(state: &mut [u8], ok: bool) -> bool {
+    if ok {
         if f32::from_le_bytes(state[4..8].try_into().unwrap_or_default()) > 0.1 {
-            let now = epoch().elapsed().as_millis() as u64;
+            let now = ms();
             AIMED_AT.store(now.max(1), Ordering::Relaxed);
         }
         if !at_rest(state) {
             BY_PAD.store(true, Ordering::Relaxed);
         }
+        let now = u32::from_le_bytes(state[..4].try_into().unwrap_or_default());
+        let kept = {
+            static HELD: Mutex<Held> = Mutex::new(Held(Vec::new()));
+            let time = ms();
+            let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+            held.at(time);
+            let ours = larp_achievements::over_buttons();
+            (BUTTONS.iter())
+                .filter(|b| now & b.1 != 0)
+                .filter(|b| held.ours(b.1, time, || ours & b.0 != 0))
+                .fold(now, |all, b| all & !b.1)
+        };
         if holding(&PAD_HELD, at_rest(state)) {
             state.fill(0);
             let by_pad = BY_PAD.load(Ordering::Relaxed);
@@ -179,6 +336,8 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
                 state[20..24].copy_from_slice(&x.to_le_bytes());
             }
         } else {
+            let on = if confirms(ms()) { 0x4 } else { 0 };
+            state[..4].copy_from_slice(&(kept | on).to_le_bytes());
             let axis =
                 |i: usize| f32::from_le_bytes(state[i..i + 4].try_into().unwrap_or_default());
             if let Some((x, y)) = crate::drawn::stick((axis(12), axis(16))) {
@@ -188,19 +347,13 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
         }
     }
     let button = crate::pause::button();
-    if !out.is_null() && button != 0 {
-        // SAFETY: as above.
-        let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
+    if button != 0 {
         state.fill(0);
         state[..4].copy_from_slice(&button.to_le_bytes());
         crate::pause::read();
         return true;
     }
-    if !out.is_null()
-        && let Some(pad) = crate::mark::pad()
-    {
-        // SAFETY: as above.
-        let state = unsafe { std::slice::from_raw_parts_mut(out, PAD_BYTES) };
+    if let Some(pad) = crate::mark::pad() {
         state[..4].copy_from_slice(&pad.buttons.to_le_bytes());
         let axes = [pad.out, pad.into, pad.stick.0, pad.stick.1, 0.0, 0.0];
         for (to, v) in state[4..].chunks_exact_mut(4).zip(axes) {
@@ -211,6 +364,38 @@ unsafe extern "system" fn pad_state(this: *const c_void, out: *mut u8) -> bool {
     ok
 }
 
+/// The same for the keys, in a table with a byte for each by its virtual
+/// key; whether the table is another now.
+pub(crate) fn between_keys(table: &mut [u8; 256]) -> bool {
+    let down = |table: &[u8; 256]| table.iter().any(|&k| k != 0);
+    let any = down(table);
+    if any {
+        BY_PAD.store(false, Ordering::Relaxed);
+    }
+    if holding(&KEYS_HELD, !any) {
+        table.fill(0);
+        return any;
+    }
+    let time = ms();
+    let mut held = HELD_KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    held.at(time);
+    if held.none_ours() && !larp_achievements::over_shown() {
+        held.0.clear();
+        return false;
+    }
+    let mods = crate::overlay::held_mods();
+    let mut less = false;
+    for (vk, k) in table.iter_mut().enumerate().filter(|(_, k)| **k != 0) {
+        if held.ours(vk as u32, time, || {
+            larp_achievements::over_key(vk as u8, mods)
+        }) {
+            *k = 0;
+            less = true;
+        }
+    }
+    less
+}
+
 /// Whether the player aims a weapon, or did just now: the game opens its map
 /// only once it is lowered, up to 2 s after its button (its menu at once).
 /// (In a vehicle that goes it is the brake.)
@@ -219,7 +404,7 @@ pub fn aims() -> bool {
         return false;
     }
     let at = AIMED_AT.load(Ordering::Relaxed);
-    let now = epoch().elapsed().as_millis() as u64;
+    let now = ms();
     at != 0 && now.saturating_sub(at) < LOWERED.as_millis() as u64
 }
 
@@ -282,7 +467,7 @@ pub(crate) fn image_of(address: usize) -> Option<usize> {
 }
 
 /// Whether `address` is in committed, executable memory.
-fn executable(address: usize) -> bool {
+pub(crate) fn executable(address: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY,
     };
@@ -481,6 +666,28 @@ fn try_hold(stub: usize) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A button pressed over a place is ours until it is let go; one held
+    /// from before stays the game's.
+    #[test]
+    fn a_button_over_a_place_is_ours_till_let_go() {
+        let mut held = Held(Vec::new());
+        let mut told = |now: u64, on: &[u32], over: &[u32]| -> Vec<u32> {
+            held.at(now);
+            let game = on.iter().copied();
+            game.filter(|&one| !held.ours(one, now, || over.contains(&one)))
+                .collect()
+        };
+        assert_eq!(told(0, &[1], &[]), [1]);
+        assert_eq!(told(10, &[1], &[1, 2]), [1]);
+        assert_eq!(told(20, &[1, 2], &[1, 2]), [1]);
+        // (Another pad, with nothing held, asked in between.)
+        assert!(told(30, &[], &[1, 2]).is_empty());
+        // Off the place, held on.
+        assert_eq!(told(40, &[2, 3], &[]), [3]);
+        assert!(told(50, &[], &[]).is_empty());
+        assert_eq!(told(200, &[2], &[]), [2]);
+    }
 
     /// Tried again after a part of it was done, what was there is kept.
     #[test]

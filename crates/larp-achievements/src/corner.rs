@@ -153,7 +153,8 @@ fn timers_of(lang: Lang, near: &[Near]) -> Vec<Option<String>> {
 /// The `most` nearest places not done of the groups the settings show,
 /// within their range of `me`, nearest first.
 pub(crate) fn near(me: &Here, c: &Config, most: usize) -> Vec<Near> {
-    let wanted = (map::layers_on(), checklist::changes());
+    let on_games = c.maps == map::MapOn::Game;
+    let wanted = (map::layers_on(on_games), checklist::changes());
     let mut s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     if s.found.is_none_or(|t| t.elapsed() >= AGAIN) || s.found_for.as_ref() != Some(&wanted) {
         // (What changes it as it is looked for is looked for again.)

@@ -32,22 +32,7 @@ pub fn pad() -> XINPUT_GAMEPAD {
 pub fn as_the_game_reads_it() -> [u8; 28] {
     let g = pad();
     let b = u32::from(g.wButtons);
-    let to = [
-        (0x10, 0x1),
-        (0x20, 0x2),
-        (0x1000, 0x4),
-        (0x2000, 0x8),
-        (0x4000, 0x10),
-        (0x8000, 0x20),
-        (0x1, 0x40),
-        (0x2, 0x80),
-        (0x4, 0x100),
-        (0x8, 0x200),
-        (0x100, 0x400),
-        (0x200, 0x800),
-        (0x40, 0x1000),
-        (0x80, 0x2000),
-    ];
+    let to = crate::input::BUTTONS;
     let buttons = to
         .iter()
         .filter(|t| b & t.0 != 0)

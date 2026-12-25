@@ -13,7 +13,7 @@ use super::checklist_page::{
 use super::map::{self, CodeKind, EDGE, Row, Scene, View, cooldown};
 use super::paint::{self, Canvas, Rgb, mix};
 use super::{
-    BoardData, Device, Glyph, Item, Lang, PAD, accent_of, chevron, glyphs, guide, pal,
+    BoardData, Device, Glyph, Item, Lang, PAD, accent_of, chevron, glyphs_now, guide, pal,
     pressed_glyph, small_top,
 };
 
@@ -126,18 +126,20 @@ fn tile_file(z: u32, x: usize, y: usize) -> Result<&'static [u8], u32> {
 }
 
 mod beside;
+mod details;
 mod mini;
 mod over;
 mod signs;
 mod tour;
 pub(crate) use beside::{filter_key, filter_sample, opener, over_filter_for};
 pub use beside::{
-    over_filter_input, over_filter_open, over_filter_pointer, over_filter_wheel, over_map_shown,
+    over_filter_open, over_filter_pointer, over_filter_wheel, over_input, over_map_shown, over_open,
 };
+pub use details::{over_buttons, over_key, over_place, over_shown, over_tick};
 pub use mini::{MiniMap, Shown, minimap_place};
 pub use over::{Close, GameMap, OverMap};
 pub use signs::{Sign, Signs};
-pub(crate) use tour::{news, tour};
+pub(crate) use tour::{news, news_newest, tour};
 
 /// The tiles and pictures looked at last, let go as the page closes.
 #[derive(Default)]
@@ -819,7 +821,7 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
         (Some(place), _) => {
             let photos = map::photos_of(place);
             let name = map::place_name(lang, place);
-            Some((name, *photos.get(i)?, i + 1, photos.len()))
+            Some((name, *photos.get(i)?, i + 1, photos.len(), Some(place)))
         }
         (None, Some(met)) => {
             let of = &map::data().species[met];
@@ -828,12 +830,16 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
                 shown(of.photo)?,
                 1,
                 1,
+                None,
             ))
         }
         _ => None,
     });
-    if let Some((name, photo, i, n)) = photo {
+    if let Some((name, photo, i, n, place)) = photo {
         large(&mut c, d, name, photo, (i, n), k);
+        if let Some(place) = place {
+            said_over(&mut c, lang, place, k);
+        }
     } else {
         ground(c.words(), w as usize, &look);
         heat(c.words(), w as usize, &s.lists.heat, &look, k);
@@ -1347,7 +1353,19 @@ fn photo(i: usize) -> Option<Arc<paint::Icon>> {
     }) {
         return Some(p);
     }
-    let read = Arc::new(paint::read_picture(blob(Blob::Photo(i)))?);
+    let bytes = blob(Blob::Photo(i));
+    let read = Arc::new(if bytes.starts_with(&[0xff, 0xd8]) {
+        // Out of the pack of 5.0.0: a JPEG.
+        paint::read_picture(bytes)?
+    } else {
+        let (w, h, bgra) = super::av1::read(bytes)?;
+        paint::Icon {
+            w,
+            h,
+            bgra,
+            kept: Default::default(),
+        }
+    });
     with_kept(|k| {
         if k.photos.len() >= 4 {
             k.photos.remove(0);
@@ -1905,7 +1923,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         end -= tw + 8.0 * k;
         if s.focus
             && pressed
-            && let Some(g) = glyphs(d.device, &d.config).confirm.first()
+            && let Some(g) = glyphs_now(d).confirm.first()
         {
             let gw = pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false);
             end -= gw;
@@ -1937,9 +1955,10 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
             c.rounded(x, y0, end, y1, 13.0 * k, back);
             c.text(x + 9.0 * k, pill_top(cy, f), &text, f, pal().white);
             let button = end;
-            let g = code_glyph(d.device);
-            x -= pressed_glyph(c, &g, -1000.0, -1000.0, k * 0.9, false) + 8.0 * k;
-            pressed_glyph(c, &g, x, cy, k * 0.9, false);
+            if let Some(g) = glyphs_now(d).code.first() {
+                x -= pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false) + 8.0 * k;
+                pressed_glyph(c, g, x, cy, k * 0.9, false);
+            }
             spots[5] = unit((x, y0, button, y1));
         }
         room = x - 10.0 * k - left;
@@ -2025,7 +2044,7 @@ fn photo_prompt(
     let f = paint::font(14.5 * k, 600);
     let x = right - c.width(word, f);
     c.text(x, small_top(cy, f), word, f, pal().white);
-    if button && let Some(g) = glyphs(d.device, &d.config).search.first() {
+    if button && let Some(g) = glyphs_now(d).search.first() {
         let pressed = d.pressed == Some(super::Press::Search);
         let gw = pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false);
         let x = x - 8.0 * k - gw;
@@ -2034,25 +2053,6 @@ fn photo_prompt(
     } else {
         super::magnifier(c, x - 17.0 * k, cy, 14.0 * k, pal().white);
         x - 26.0 * k
-    }
-}
-
-/// The button that has the arrow over the game.
-pub(super) fn guide_glyph(device: Device) -> Glyph {
-    match device {
-        Device::Keys => Glyph::Key("G".into()),
-        Device::Xbox => Glyph::Shoulder("RS"),
-        Device::PlayStation => Glyph::Shoulder("R3"),
-    }
-}
-
-/// The button that tells a place's code: the gear's, as long as there is one
-/// to tell.
-fn code_glyph(device: Device) -> Glyph {
-    match device {
-        Device::Keys => Glyph::Key("C".into()),
-        Device::Xbox => Glyph::Face('X', [0x3c, 0x8c, 0xf0]),
-        Device::PlayStation => Glyph::Square,
     }
 }
 
@@ -2069,8 +2069,10 @@ fn guide_prompt(
     room: f32,
 ) -> Option<f32> {
     let f = paint::font(14.5 * k, 600);
-    let g = guide_glyph(d.device);
-    let gw = pressed_glyph(c, &g, -1000.0, -1000.0, k * 0.9, false);
+    let g = glyphs_now(d).guide.into_iter().next();
+    let gw = (g.as_ref()).map_or(0.0, |g| {
+        pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false)
+    });
     let r = 8.0 * k;
     let mut tw = c.width(word, f) + 6.0 * k;
     if 2.0 * r + tw + 8.0 * k + gw > room {
@@ -2091,8 +2093,43 @@ fn guide_prompt(
     let cx = x - r;
     guide::pointer(c, (cx, cy), r, 0.6, -0.8, rgb);
     let x = cx - r - 8.0 * k - gw;
-    pressed_glyph(c, &g, x, cy, k * 0.9, false);
+    if let Some(g) = &g {
+        pressed_glyph(c, g, x, cy, k * 0.9, false);
+    }
     Some(x)
+}
+
+/// All that is said of `place`, over its large photo's name.
+fn said_over(c: &mut Canvas, lang: Lang, place: usize, k: f32) {
+    let hint = match map::place_hint(lang, place) {
+        "" => what_is(lang, place, true),
+        hint => hint,
+    };
+    let near = map::place_near(lang, place);
+    let (f, step, m) = (paint::font(16.0 * k, 400), 21.0 * k, 14.0 * k);
+    let (w, h) = (c.w as f32, c.h as f32);
+    let room = (w - 24.0 * k).min(820.0 * k) - 2.0 * m;
+    let mut lines = Vec::new();
+    for (text, rgb) in [(hint, [0xff; 3]), (near.as_str(), [0xb8, 0xb8, 0xc0])] {
+        if !text.is_empty() {
+            let of = wrapped(c, text, f, room, 8).into_iter();
+            lines.extend(of.map(|l| (l, rgb)));
+        }
+    }
+    let wide = lines.iter().map(|l| c.width(l.0.trim_end(), f));
+    let wide = wide.fold(0.0, f32::max) + 2.0 * m;
+    let tall = step * lines.len() as f32 + 16.0 * k;
+    // (Over the name; none where the map is hardly larger than it.)
+    let y = h - 56.0 * k - tall;
+    if lines.is_empty() || tall > h * 0.55 {
+        return;
+    }
+    let x = 12.0 * k;
+    c.rounded(x, y, x + wide, y + tall, 14.0 * k, DARK);
+    for (i, (l, rgb)) in lines.iter().enumerate() {
+        let cy = y + 8.0 * k + step * (i as f32 + 0.5);
+        c.text(x + m, small_top(cy, f), l.trim_end(), f, *rgb);
+    }
 }
 
 /// The photo of a place, an animal or a vehicle as large as the map: the

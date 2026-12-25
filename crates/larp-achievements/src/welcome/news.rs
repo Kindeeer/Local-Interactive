@@ -3,9 +3,37 @@
 //! only. One page with the newest version's points, each with a picture.
 
 use super::*;
+use crate::binds::{GAME_DETAILS, GAME_MARK};
+use crate::pressed_glyph;
 
 /// The version told of. (One without anything to tell leaves this as it is.)
-const VERSION: [u16; 3] = [5, 0, 0];
+const VERSION: [u16; 3] = [5, 1, 0];
+/// The one before it with something to tell: first to one who has not had it.
+const BEFORE: [u16; 3] = [5, 0, 0];
+
+/// Which is told of now: each in its turn.
+fn told_of(c: &Config) -> [u16; 3] {
+    if c.news_seen < BEFORE {
+        BEFORE
+    } else {
+        VERSION
+    }
+}
+
+/// Whether there is another one after the one that shows.
+pub(super) fn more(c: &Config) -> bool {
+    told_of(c) < VERSION
+}
+
+/// The one that shows was seen, and the next one is to show; false: it was
+/// the last.
+pub(super) fn go_on() -> bool {
+    if !more(config()) {
+        return false;
+    }
+    change_config(|c| c.news_seen = BEFORE, "news_seen", &text(BEFORE));
+    true
+}
 
 /// Whether it is to be shown: to one who has had the tutorial, once.
 pub(crate) fn due(c: &Config) -> bool {
@@ -41,9 +69,21 @@ pub(super) fn seen() {
     }
 }
 
+/// It was closed: only what showed was seen, the next one shows as the game
+/// starts again.
+pub(super) fn closed() {
+    if !go_on() {
+        seen();
+    }
+}
+
 /// The points: each with its name and what it is. The first three stand
 /// side by side, the last two under them.
-const POINTS: [&str; 5] = ["@n_map", "@n_mini", "@n_cross", "@n_filter", "@n_pattern"];
+const POINTS_BEFORE: [&str; 5] = ["@n_map", "@n_mini", "@n_cross", "@n_filter", "@n_pattern"];
+/// The newest one's, side by side.
+const POINTS: [&str; 3] = ["@n_ticks", "@n_big", "@n_binds"];
+/// The actions shown with their own buttons.
+const BUTTONS: [usize; 7] = [1, 2, 4, 10, 11, GAME_MARK, GAME_DETAILS];
 /// The patterns shown.
 const PATTERNS: [&str; 4] = ["pink-coast", "bay-sunset", "palm-avenue", "christmas"];
 
@@ -89,6 +129,94 @@ pub(super) fn draw(
     at: Area,
     spots: &mut Vec<Hit>,
 ) -> Option<()> {
+    if more(&d.config) {
+        draw_before(s, d, at)?;
+    } else {
+        draw_newest(s, d, at)?;
+    }
+    let [_, _, x1, _] = at;
+    // The buttons: to close it (or on to the next), and to the tutorial.
+    let lang = d.config.lang;
+    let cy = TALL - 43.0;
+    let label = super::large(close_word(d));
+    let close = Spot::News(false);
+    let at = button(s, d, (x1, cy), &label, None, (true, spot == close))?;
+    spots.push((close, at, false));
+    let tour = Spot::News(true);
+    let label = word(lang, "@n_tour");
+    let at = button(s, d, (at[0] - 14.0, cy), label, None, (false, spot == tour))?;
+    spots.push((tour, at, false));
+    Some(())
+}
+
+/// What its first button does.
+pub(super) fn close_word(d: &BoardData) -> &'static str {
+    if more(&d.config) {
+        word(d.config.lang, "@w_next")
+    } else {
+        words(d.config.lang).close
+    }
+}
+
+fn draw_newest(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) -> Option<()> {
+    let c = &d.config;
+    let (lang, k) = (c.lang, s.k);
+    let gap = 16.0;
+    let wide = (x1 - x0 - 2.0 * gap) / 3.0;
+    let picture = (wide - 18.0, y1 - y0 - 168.0);
+    let size = (
+        (picture.0 * k).round() as u32,
+        (picture.1 * k).round() as u32,
+    );
+    let shown = map_page::news_newest(c, size)?;
+    use_list_look(c);
+    let (binds, _) = checklist::text(lang, "@binds");
+    for (i, key) in POINTS.into_iter().enumerate() {
+        let (name, about) = checklist::text(lang, key);
+        let x = x0 + i as f32 * (wide + gap);
+        s.area([x, y0, x + wide, y1], 9.0, pal().card);
+        if let Some(of) = shown.get(i) {
+            s.c.lay((x + 9.0) * k, (y0 + 9.0) * k, size, of, 7.0 * k);
+        } else {
+            let at = [x + 9.0, y0 + 9.0, x + 9.0 + picture.0, y0 + 9.0 + picture.1];
+            own_buttons(s, d, at);
+        }
+        let (x, y) = (x + 22.0, y0 + picture.1 + 22.0);
+        let (t, pen) = s.fit(name, NAME, wide - 44.0);
+        s.text(x, y, &t, pen, pal().white);
+        let about = about.replace("{}", binds);
+        lines(s, lang, (x, y + 33.0), &about, (wide - 44.0, 4));
+    }
+    Some(())
+}
+
+/// Some of what can be changed, each with the button it has now.
+fn own_buttons(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) {
+    let (lang, k) = (d.config.lang, s.k);
+    let pad = d.device != Device::Keys;
+    let ps = d.device == Device::PlayStation;
+    let step = (y1 - y0) / BUTTONS.len() as f32;
+    for (i, act) in BUTTONS.into_iter().enumerate() {
+        let y = y0 + i as f32 * step;
+        s.area([x0, y, x1, y + step - 6.0], 7.0, pal().page);
+        let cy = y + (step - 6.0) / 2.0;
+        let mut x = x1 - 18.0;
+        let of = d.config.binds.of(act, pad).glyph(ps);
+        for g in of.iter().rev() {
+            let wide = pressed_glyph(&mut s.c, g, -1000.0, -1000.0, k, false);
+            x -= wide / k;
+            pressed_glyph(&mut s.c, g, x * k, cy * k, k, false);
+            x -= 6.0;
+        }
+        let (name, _) = checklist::text(lang, crate::binds::ACTS[act].word);
+        let (t, pen) = s.fit(name, (18.0, 600), x - x0 - 30.0);
+        let room = x - x0 - 18.0;
+        s.line((x0 + 18.0, cy), &t, pen, pal().white, room);
+    }
+}
+
+/// The version's before.
+fn draw_before(s: &mut Sheet, d: &BoardData, at: Area) -> Option<()> {
     let c = &d.config;
     let (lang, k) = (c.lang, s.k);
     let [x0, y0, x1, y1] = at;
@@ -100,7 +228,7 @@ pub(super) fn draw(
     let sizes = [px(large.0, large.1), px(small.0, small.1)];
     let shown = map_page::news(c, sizes)?;
     use_list_look(c);
-    for (i, key) in POINTS.into_iter().enumerate() {
+    for (i, key) in POINTS_BEFORE.into_iter().enumerate() {
         let (name, about) = checklist::text(lang, key);
         // (Where the patterns are switched on, by the settings' own words.)
         let (pattern, _) = checklist::text(lang, "@pattern");
@@ -132,22 +260,13 @@ pub(super) fn draw(
         s.text(x, y + 20.0, &t, pen, pal().white);
         lines(s, lang, (x, y + 56.0), about, (room, 8));
     }
-    // The buttons: to close it, and to the tutorial.
-    let cy = TALL - 43.0;
-    let label = super::large(words(lang).close);
-    let close = Spot::News(false);
-    let at = button(s, d, (x1, cy), &label, None, (true, spot == close))?;
-    spots.push((close, at, false));
-    let tour = Spot::News(true);
-    let label = word(lang, "@n_tour");
-    let at = button(s, d, (at[0] - 14.0, cy), label, None, (false, spot == tour))?;
-    spots.push((tour, at, false));
     Some(())
 }
 
 /// The version's title, and the line under it.
-pub(super) fn title(lang: Lang) -> (String, &'static str) {
-    let what = format!("Local-Interactive {}", text(VERSION));
+pub(super) fn title(c: &Config) -> (String, &'static str) {
+    let lang = c.lang;
+    let what = format!("Local-Interactive {}", text(told_of(c)));
     (
         word(lang, "@n_title").replace("{}", &what),
         word(lang, "@n_about"),
@@ -199,13 +318,23 @@ mod tests {
         let text = format!("tutorial = off\nnews_seen = {}\n", text(VERSION));
         assert!(!due(&crate::parse_config(&text).0));
         assert!(!due(&crate::parse_config(
-            "tutorial = off\nnews_seen = 5.0.1"
+            "tutorial = off\nnews_seen = 5.1.1"
         )
         .0));
         assert!(due(&crate::parse_config(
             "tutorial = off\nnews_seen = 4.2.0"
         )
         .0));
+        // Both to one who has neither, the older first; else the newest.
+        let seen = |v: &str| crate::parse_config(&format!("news_seen = {v}\n")).0;
+        for (v, of, next) in [
+            ("4.2.0", BEFORE, true),
+            ("none", BEFORE, true),
+            ("5.0.0", VERSION, false),
+            ("5.0.3", VERSION, false),
+        ] {
+            assert_eq!((told_of(&seen(v)), more(&seen(v))), (of, next), "{v}");
+        }
         assert!(due(&crate::parse_config(
             "tutorial = off\nnews_seen = none"
         )
@@ -215,31 +344,42 @@ mod tests {
         }
     }
 
-    /// In every language, on a pad and on the keys: no text is cut. Its
-    /// pictures in Polish go to `NEWS_PNG`, where that is set.
-    #[test]
-    fn it_is_painted_in_every_language() {
+    /// In every language: no text is cut. Its pictures go to `NEWS_PNG`,
+    /// where that is set.
+    fn painted(news_seen: [u16; 3], device: Device, spot: Spot) {
         let dir = std::env::var_os("NEWS_PNG").map(std::path::PathBuf::from);
         for lang in Lang::ALL {
-            for (device, spot) in [
-                (Device::Xbox, Spot::News(false)),
-                (Device::Keys, Spot::News(true)),
-            ] {
-                let config = Config {
-                    lang,
-                    tutorial: false,
-                    ..Config::default()
-                };
-                let d = super::super::tests::data(config, device, spot);
-                let w = Welcome { spot, again: false };
-                let image = super::super::paint(&d, &w, 1920, 1080).unwrap();
-                if let Some(dir) = dir.as_ref().filter(|_| device == Device::Xbox) {
-                    std::fs::create_dir_all(dir).unwrap();
-                    let to = dir.join(format!("news-{}.png", lang.code()));
-                    super::super::tests_png(&to, image.width, image.height, &image.pixels);
-                }
+            let config = Config {
+                lang,
+                tutorial: false,
+                news_seen,
+                ..Config::default()
+            };
+            let of = text(told_of(&config));
+            let d = super::super::tests::data(config, device, spot);
+            let w = Welcome { spot, again: false };
+            let image = super::super::paint(&d, &w, 1920, 1080).unwrap();
+            if let Some(dir) = &dir {
+                std::fs::create_dir_all(dir).unwrap();
+                let to = dir.join(format!("news-{}-{of}-{device:?}.png", lang.code()));
+                super::super::tests_png(&to, image.width, image.height, &image.pixels);
             }
         }
+    }
+
+    #[test]
+    fn the_one_before_is_painted_in_every_language() {
+        painted([0; 3], Device::Xbox, Spot::News(false));
+    }
+
+    #[test]
+    fn it_is_painted_in_every_language() {
+        painted(BEFORE, Device::PlayStation, Spot::News(false));
+    }
+
+    #[test]
+    fn it_is_painted_on_the_keys_in_every_language() {
+        painted(BEFORE, Device::Keys, Spot::News(true));
     }
 
     #[test]

@@ -5,6 +5,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use super::details::{
+    Painted, buttons, details_click, details_input, details_open, done_word, painted_of, points_at,
+    shut_details,
+};
 use super::*;
 use crate::{Config, Element, PadOpen, device_now, element_place, words};
 
@@ -18,7 +22,7 @@ pub(super) struct Slab {
 
 impl Slab {
     /// Of what is painted, its corners `r` round, so opaque (of 255).
-    fn of(mut c: Canvas, r: f32, opaque: f32) -> Slab {
+    pub(super) fn of(mut c: Canvas, r: f32, opaque: f32) -> Slab {
         let (w, h) = (c.w, c.h);
         let (fw, fh) = (w as f32, h as f32);
         let words = c.words().iter().enumerate();
@@ -105,7 +109,7 @@ const WIDE: f32 = 340.0;
 
 /// The card about `place`: its photo, what it is called, what and where it
 /// is, and what is said about it.
-pub(super) fn card_about(c: &Config, place: usize, k: f32) -> Option<Slab> {
+pub(super) fn card_about(c: &Config, now: &Painted, place: usize, k: f32) -> Option<Slab> {
     crate::use_list_look(c);
     let (lang, accent) = (c.lang, accent_of(c));
     let had = checklist::places_had()[place];
@@ -136,13 +140,16 @@ pub(super) fn card_about(c: &Config, place: usize, k: f32) -> Option<Slab> {
     let photo = map::photos_of(place).first().copied();
     let photo_h = if photo.is_some() { w * 9.0 / 16.0 } else { 0.0 };
     let done = had.done();
+    // (Its buttons, under a line.)
+    let foot = 6.0 * k + buttons(c, now, place, None, inner, k);
     let (name_step, step) = (25.0 * k, 19.0 * k);
     let tall = photo_h
         + m
         + name_step * name.len() as f32
         + step * (what.len() + lines.len() + usize::from(done)) as f32
         + if lines.is_empty() { 0.0 } else { 6.0 * k }
-        + m;
+        + m
+        + foot;
     let mut cv = Canvas::new(w.round() as u32, tall.round() as u32)?;
     cv.fill(pal().page);
     if let Some(i) = photo {
@@ -166,7 +173,7 @@ pub(super) fn card_about(c: &Config, place: usize, k: f32) -> Option<Slab> {
     if done {
         let size = 14.0 * k;
         tick_box(&mut cv, (m, y + step / 2.0), size, k, true, accent);
-        let word = checklist::word(lang, "@done");
+        let word = checklist::word(lang, done_word(had));
         line(&mut cv, &mut y, word, m + size + 7.0 * k, pal().white);
     }
     if !lines.is_empty() {
@@ -176,6 +183,9 @@ pub(super) fn card_about(c: &Config, place: usize, k: f32) -> Option<Slab> {
         let rgb = if *bright { accent } else { pal().muted };
         line(&mut cv, &mut y, l, m, rgb);
     }
+    y += m * 0.7;
+    cv.rect(m, y, w - m, y + k.max(1.0), pal().track);
+    buttons(c, now, place, Some((&mut cv, m, y + 5.0 * k)), inner, k);
     let r = 12.0 * k;
     cv.outline(r, 1.5 * k, pal().track);
     Some(Slab::of(cv, r, OPAQUE))
@@ -272,7 +282,7 @@ static FILTER: Mutex<Filter> = Mutex::new(Filter {
     again: None,
 });
 /// Our places are on the game's map now; the filter is open there.
-static SHOWN: AtomicBool = AtomicBool::new(false);
+pub(super) static SHOWN: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
 /// Where its rows are on the sheet, in pixels.
 type Spots = Vec<(usize, [f32; 4])>;
@@ -288,11 +298,19 @@ pub fn over_filter_open() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 
+/// Whether something of ours is open over the game's map: that filter, or a
+/// place's details.
+pub fn over_open() -> bool {
+    over_filter_open() || details_open()
+}
+
 /// The host tells whether our places are on the game's map now.
 pub fn over_map_shown(on: bool) {
     SHOWN.store(on, Ordering::SeqCst);
     if !on {
         OPEN.store(false, Ordering::SeqCst);
+        shut_details();
+        points_at(None);
     }
 }
 
@@ -301,6 +319,10 @@ pub fn over_map_shown(on: bool) {
 pub(crate) fn filter_key() -> bool {
     if !SHOWN.load(Ordering::Acquire) {
         return false;
+    }
+    if details_open() {
+        shut_details();
+        return true;
     }
     let mut f = filter();
     f.held = u32::MAX;
@@ -392,16 +414,27 @@ fn filter_input(held: u32, now: Instant) -> bool {
 
 /// The actions held now, while the filter over the game's map is open: up
 /// and down choose a row, confirm switches it, back shuts it; the search's
-/// button (or Tab) opens the page in its place.
-pub fn over_filter_input(held: u32) {
+/// button (or Tab) opens the page in its place. And of a place's details;
+/// true: they are shut for the game's own button, to be pressed for it.
+pub fn over_input(held: u32) -> bool {
+    if details_open() {
+        return details_input(held);
+    }
     if over_filter_open() && filter_input(held, Instant::now()) {
         crate::page_in_place();
     }
+    false
 }
 
 /// The mouse at `(x, y)` of the sheet, in pixels: the row there is chosen,
 /// and switched when `pressed`.
 pub fn over_filter_pointer((x, y): (f32, f32), pressed: bool) {
+    if details_open() {
+        if pressed {
+            details_click((x, y));
+        }
+        return;
+    }
     if !over_filter_open() {
         return;
     }
@@ -445,7 +478,7 @@ pub(super) struct FilterFor {
 /// What the filter shows, whatever its size: another, and it is to be
 /// painted anew.
 pub(crate) fn over_filter_for() -> impl PartialEq + use<> {
-    filter_for(1.0)
+    (filter_for(1.0), painted_of())
 }
 
 pub(super) fn filter_for(k: f32) -> FilterFor {
@@ -661,7 +694,7 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
         let (x, y) = (w - 4.0 * k, (HEAD + at) * k);
         cv.rounded(x, y, x + 2.5 * k, y + long * k, 1.2 * k, pal().subtle);
     }
-    let p = glyphs(of.device, c);
+    let p = crate::glyphs_own(of.device, c);
     let list = if p.search.is_empty() {
         &p.filter
     } else {
@@ -800,7 +833,10 @@ mod tests {
         }
         for key in ["flamingos", "murals", "landmarks", "chargers"] {
             let layer = map::data().layers.iter().find(|l| l.key == key).unwrap();
-            save(key, card_about(&c, layer.places.start, 1.0).unwrap());
+            save(
+                key,
+                card_about(&c, &painted_of(), layer.places.start, 1.0).unwrap(),
+            );
         }
     }
 }

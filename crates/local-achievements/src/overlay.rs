@@ -24,11 +24,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LMENU, VK_MENU, VK_RMENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Input::XboxController::{
-    XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_DPAD_DOWN,
-    XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP,
-    XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_SHOULDER,
-    XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y,
-    XINPUT_STATE,
+    XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_STATE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
@@ -145,7 +141,8 @@ fn game_waited_for() -> bool {
 /// held for it.
 fn board_busy() -> bool {
     page::game_held()
-        || page::over_filter_open()
+        || page::over_open()
+        || page::over_place()
         || COVERS.load(Ordering::Relaxed)
         || page::arranging()
         || crate::pause::going()
@@ -247,6 +244,13 @@ impl Host for Mod {
             1 => Some(LastInput::KeyboardMouse),
             2 => Some(LastInput::Pad),
             3 => Some(LastInput::PlayStationPad),
+            _ => None,
+        }
+    }
+    fn pad_kind(&self) -> Option<bool> {
+        match PAD_CONNECTED.load(Ordering::Relaxed) {
+            2 => Some(false),
+            3 => Some(true),
             _ => None,
         }
     }
@@ -2235,7 +2239,7 @@ fn free_the_mouse() {
         /// Where the mouse was before it was put on the page.
         static WAS_AT: std::cell::Cell<Option<POINT>> = const { std::cell::Cell::new(None) };
     }
-    let has = page::game_held() || page::over_filter_open();
+    let has = page::game_held() || page::over_open();
     if has {
         crate::mouse::let_go();
     }
@@ -2324,7 +2328,7 @@ fn let_go_of_keys() {
 }
 
 /// The modifiers held now (`page::MOD_*`).
-fn held_mods() -> u8 {
+pub(crate) fn held_mods() -> u8 {
     let either = |l: u8, r: u8| held(u16::from(l)) || held(u16::from(r));
     let mut mods = 0;
     if either(0xA2, 0xA3) {
@@ -2440,6 +2444,13 @@ fn is_ours(k: &wm::KBDLLHOOKSTRUCT, down: bool) -> bool {
     let vk = k.vkCode as u8;
     let front = in_front();
     let was = note_key(vk, down, front);
+    // The two keys of a place pointed at on the game's own map: which of
+    // them is held as ours, until it is let go.
+    static OVER_KEY: AtomicU8 = AtomicU8::new(0);
+    let over_key = vk != 0 && OVER_KEY.load(Ordering::Relaxed) == vk;
+    if over_key && !(down && was) {
+        OVER_KEY.store(0, Ordering::Relaxed);
+    }
     if !front {
         return false;
     }
@@ -2457,7 +2468,7 @@ fn is_ours(k: &wm::KBDLLHOOKSTRUCT, down: bool) -> bool {
     if down && !was && matches!(vk, 0x0D | 0x20 | 0x1B) {
         TAPPED.store(true, Ordering::Relaxed);
     }
-    let filter = page::over_filter_open();
+    let filter = page::over_open();
     let open = page::game_held() || filter;
     // The gear waits for a key: every key is its (its own key too).
     let mods = held_mods();
@@ -2497,6 +2508,14 @@ fn is_ours(k: &wm::KBDLLHOOKSTRUCT, down: bool) -> bool {
         if down && !was {
             post(&BOARD_WINDOW, REVEAL_KEY);
         }
+        return true;
+    }
+    if down && !was && !open && !alt_alone && page::over_key(vk, mods) {
+        LAST_INPUT.store(1, Ordering::Relaxed);
+        OVER_KEY.store(vk, Ordering::Relaxed);
+        return true;
+    }
+    if over_key && (was || !down) {
         return true;
     }
     // While the page shows, every key is the page's (Alt+Tab and the
@@ -2750,7 +2769,14 @@ fn tick() {
     if WAS_DOWN.swap(down, Ordering::Relaxed) != down && down && game_shown() {
         page::page_key_pressed();
     }
-    let filter = page::over_filter_open();
+    // (With Alt held (Alt+Tab) the keys are not the page's.)
+    let alt_alone = held(VK_LMENU) && !held(VK_RMENU);
+    let on_key = |vk: u8| !alt_alone && held(u16::from(vk));
+    // A place pointed at on the game's own map, not while the page is used.
+    if !page::game_held() {
+        page::over_tick(u32::from(buttons), &on_key, held_mods(), down);
+    }
+    let filter = page::over_open();
     if !page::board_open() && !filter {
         return;
     }
@@ -2764,62 +2790,30 @@ fn tick() {
         page::board_input(0);
         return page::map_moves((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
     }
-    let searching = !filter && page::board_searching();
-    let keys = [
-        (0x26u16, page::NAV_UP),
-        (0x28, page::NAV_DOWN),
-        (0x25, page::NAV_LEFT),
-        (0x27, page::NAV_RIGHT),
-        (0x21, page::NAV_PAGE_UP),
-        (0x22, page::NAV_PAGE_DOWN),
-        (0x0D, page::NAV_CONFIRM),
-        (0x20, page::NAV_CONFIRM),
-        (0x1B, page::NAV_BACK),
-        (0x09, page::NAV_FILTER),
-        (0x24, page::NAV_CAPS),
-        (0x47, page::NAV_GUIDE),
-        (0x43, page::NAV_CODE),
-    ];
-    // With Alt held (Alt+Tab) they are not the page's.
-    let alt_alone = held(VK_LMENU) && !held(VK_RMENU);
-    let mut bits = keys
-        .iter()
-        .filter(|(vk, _)| {
-            !alt_alone && !(searching && matches!(*vk, 0x20 | 0x43 | 0x47)) && held(*vk)
-        })
-        .fold(0, |all, (_, nav)| all | nav);
-    let mut moves = Default::default();
-    if let Some((g, _)) = state {
-        for (button, nav) in [
-            (XINPUT_GAMEPAD_DPAD_UP, page::NAV_UP),
-            (XINPUT_GAMEPAD_DPAD_DOWN, page::NAV_DOWN),
-            (XINPUT_GAMEPAD_DPAD_LEFT, page::NAV_LEFT),
-            (XINPUT_GAMEPAD_DPAD_RIGHT, page::NAV_RIGHT),
-            (XINPUT_GAMEPAD_LEFT_SHOULDER, page::NAV_FILTER_BACK),
-            (XINPUT_GAMEPAD_RIGHT_SHOULDER, page::NAV_FILTER),
-            (XINPUT_GAMEPAD_A, page::NAV_CONFIRM),
-            (XINPUT_GAMEPAD_B, page::NAV_BACK),
-            (XINPUT_GAMEPAD_X, page::NAV_ERASE | page::NAV_GEAR),
-            (XINPUT_GAMEPAD_Y, page::NAV_SEARCH),
-            (XINPUT_GAMEPAD_LEFT_THUMB, page::NAV_CAPS),
-            (XINPUT_GAMEPAD_START, page::NAV_MENU),
-            (XINPUT_GAMEPAD_RIGHT_THUMB, page::NAV_GUIDE),
-        ] {
-            if g.wButtons & button != 0 {
-                bits |= nav;
+    // The buttons and the keys, by what each does where the page is now.
+    let triggers = [&LEFT_TRIGGER, &RIGHT_TRIGGER].map(|t| t.pulse());
+    let on_pad = state.map_or(0, |(g, _)| {
+        let mut on = u32::from(g.wButtons);
+        for (pressed, bit) in triggers.iter().zip([page::PAD_LT, page::PAD_RT]) {
+            if *pressed {
+                on |= bit;
             }
         }
+        on
+    });
+    let mut bits = page::actions_held(on_pad, &on_key, held_mods());
+    let mut moves = Default::default();
+    if let Some((g, _)) = state {
         let stick = |v: i16| (f32::from(v) / 32767.0).max(-1.0);
         let trigger = |v: u8| f32::from(v) / 255.0;
         moves = (
             (stick(g.sThumbLX), stick(g.sThumbLY)),
             (stick(g.sThumbRX), stick(g.sThumbRY)),
-            (trigger(g.bLeftTrigger), trigger(g.bRightTrigger)),
+            page::map_zoom(on_pad, (trigger(g.bLeftTrigger), trigger(g.bRightTrigger))),
         );
-        // (The map has the sticks and the triggers as they are, and the
+        // (The map has the sticks as they are, and the
         // editor of the places the left stick.)
         let on_map = !filter && (page::map_focused() || page::arranging());
-        let triggers = [&LEFT_TRIGGER, &RIGHT_TRIGGER].map(|t| t.pulse());
         // (A large photo of several has the stick to the sides, also on
         // the map.)
         let turning = !filter && page::photo_turns();
@@ -2835,8 +2829,6 @@ fn tick() {
             (!on_map && stick(g.sThumbLY) < -0.5, page::NAV_DOWN),
             (left, page::NAV_LEFT),
             (right, page::NAV_RIGHT),
-            (!on_map && triggers[0], page::NAV_PAGE_UP),
-            (!on_map && triggers[1], page::NAV_PAGE_DOWN),
         ] {
             if on {
                 bits |= nav;
@@ -2844,7 +2836,11 @@ fn tick() {
         }
     }
     if filter {
-        return page::over_filter_input(bits);
+        if page::over_input(bits) {
+            // (The game's own button, for the place pointed at there.)
+            crate::input::confirm();
+        }
+        return;
     }
     page::board_input(bits);
     let (left, right, triggers) = moves;
@@ -3341,7 +3337,7 @@ impl ByTheGame {
         };
         let drawn = crate::icons::drawn_by_the_game();
         let mut signs = if drawn {
-            self.signs.on(map)
+            self.signs.on(map, (area.2, area.3))
         } else {
             Vec::new()
         };
@@ -3427,7 +3423,7 @@ fn over_the_games_map(hwnd: HWND) {
         };
         minimap.hide(hwnd);
         let (left, top, w, h) = area;
-        let filter = page::over_filter_open();
+        let filter = page::over_open();
         if filter != filtered {
             // (Its rows take the mouse; without it all goes through.)
             let_clicks_through(hwnd, !filter);
@@ -3637,7 +3633,7 @@ pub fn run() {
         std::thread::spawn(|| {
             let since = std::time::Instant::now();
             loop {
-                let ours = page::game_held() || page::over_filter_open();
+                let ours = page::game_held() || page::over_open() || page::over_place();
                 if ours && let Some((g, _)) = pad() {
                     SEEN_BUTTONS.fetch_or(g.wButtons, Ordering::Relaxed);
                     let now = since.elapsed().as_millis() as u64;

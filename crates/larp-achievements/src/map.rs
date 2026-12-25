@@ -1012,6 +1012,14 @@ pub(crate) struct Lists {
     pub(crate) heat: Vec<(u16, u16, u8)>,
 }
 
+/// What shows on the game's own map.
+#[derive(Clone, Default)]
+struct Choice {
+    layers: BTreeSet<usize>,
+    hide_done: bool,
+    locked: bool,
+}
+
 struct State {
     /// The tab shows, not the one beside the checklist.
     at: usize,
@@ -1029,6 +1037,9 @@ struct State {
     hide_done: bool,
     /// What the tab shows is not changed by its list, until this is off.
     locked: bool,
+    /// The same three for the game's own map and its minimap, chosen in the
+    /// filter there; None until they are read.
+    game: Option<Choice>,
     /// The place a search found while it is locked: it shows by itself,
     /// its layer left as it was.
     visit: Option<usize>,
@@ -1171,6 +1182,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     on: None,
     hide_done: false,
     locked: false,
+    game: None,
     visit: None,
     open: BTreeSet::new(),
     lists: None,
@@ -1183,9 +1195,16 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The layers the map's tab shows (as the user switched them on there).
-pub(crate) fn layers_on() -> Vec<usize> {
-    state().on().0.iter().copied().collect()
+/// The layers the map's tab shows (as the user switched them on there); the
+/// ones of the game's map where only that has the places (`on_games`).
+pub(crate) fn layers_on(on_games: bool) -> Vec<usize> {
+    let mut s = state();
+    let layers = if on_games {
+        &s.game().layers
+    } else {
+        &s.on().0
+    };
+    layers.iter().copied().collect()
 }
 
 /// The map takes the sticks, the d-pad and the keys.
@@ -1251,6 +1270,10 @@ const AT_FIRST: [&str; 8] = [
 const CHOSEN_KEY: &str = "@map/chosen";
 const HIDE_KEY: &str = "@map/hide-done";
 const LOCK_KEY: &str = "@map/locked";
+/// The same for the game's own map.
+const GAME_CHOSEN_KEY: &str = "@game/chosen";
+const GAME_HIDE_KEY: &str = "@game/hide-done";
+const GAME_LOCK_KEY: &str = "@game/locked";
 
 impl State {
     fn on(&mut self) -> &mut (BTreeSet<usize>, BTreeSet<usize>) {
@@ -1273,13 +1296,43 @@ impl State {
                 .filter(|&i| kept.contains(&format!("@heat/{}", d.species[i].key)))
                 .collect();
             self.on = Some((layers, species));
+            // (The game's map begins with this, before anything here changes.)
+            self.game();
         }
         self.on.get_or_insert_default()
+    }
+
+    /// What shows on the game's own map: till it is chosen there, what the
+    /// tab shows (both maps had one choice up to 5.0.0).
+    fn game(&mut self) -> &mut Choice {
+        if self.game.is_none() {
+            let kept = checklist::flags();
+            let d = data();
+            self.game = Some(if kept.contains(GAME_CHOSEN_KEY) {
+                Choice {
+                    layers: (0..d.layers.len())
+                        .filter(|&i| !games_own(i))
+                        .filter(|&i| kept.contains(&format!("@game/{}", d.layers[i].key)))
+                        .collect(),
+                    hide_done: kept.contains(GAME_HIDE_KEY),
+                    locked: kept.contains(GAME_LOCK_KEY),
+                }
+            } else {
+                let layers = self.on().0.clone();
+                Choice {
+                    layers: layers.into_iter().filter(|&l| !games_own(l)).collect(),
+                    hide_done: self.hide_done,
+                    locked: self.locked,
+                }
+            });
+        }
+        self.game.get_or_insert_default()
     }
 
     /// Keeps which layers are on.
     fn keep(&mut self) {
         let d = data();
+        let game = self.game().clone();
         let (layers, species) = self.on().clone();
         let mut flags: Vec<String> = vec![CHOSEN_KEY.to_owned()];
         flags.extend(self.hide_done.then(|| HIDE_KEY.to_owned()));
@@ -1294,6 +1347,11 @@ impl State {
                 .iter()
                 .map(|&i| format!("@heat/{}", d.species[i].key)),
         );
+        flags.push(GAME_CHOSEN_KEY.to_owned());
+        flags.extend(game.hide_done.then(|| GAME_HIDE_KEY.to_owned()));
+        flags.extend(game.locked.then(|| GAME_LOCK_KEY.to_owned()));
+        let on_games = game.layers.iter();
+        flags.extend(on_games.map(|&i| format!("@game/{}", d.layers[i].key)));
         checklist::set_flags(&flags);
     }
 }
@@ -1490,71 +1548,62 @@ pub(crate) fn games_places() -> &'static [usize] {
 pub(crate) fn over_for() -> (Vec<usize>, bool, u64) {
     let (layers, hide) = {
         let mut s = state();
-        let layers = s.on().0.iter().copied().filter(|&l| !games_own(l));
-        (layers.collect(), s.hide_done)
+        let on = s.game();
+        (on.layers.iter().copied().collect(), on.hide_done)
     };
     (layers, hide, checklist::changes())
 }
 
-/// Whether what shows is locked, as the map's tab has it.
+/// Whether what shows there is locked.
 pub(crate) fn over_locked() -> bool {
-    let mut s = state();
-    s.on();
-    s.locked
+    state().game().locked
 }
 
 /// The filter over the game's map: it is locked there, or let go.
 pub(crate) fn over_lock() {
     let mut s = state();
-    s.on();
-    s.locked = !s.locked;
-    s.visit = None;
+    let on = s.game();
+    on.locked = !on.locked;
     s.keep();
+}
+
+/// The filter over the game's map: `change`, unless it is locked.
+fn over_change(change: impl FnOnce(&mut Choice)) {
+    let mut s = state();
+    let on = s.game();
+    if !on.locked {
+        change(on);
+        s.keep();
+    }
 }
 
 /// The filter over the game's map: the ones done are hidden, or shown again.
 pub(crate) fn over_hide() {
-    let mut s = state();
-    s.on();
-    if s.locked {
-        return;
-    }
-    s.hide_done = !s.hide_done;
-    s.keep();
+    over_change(|on| on.hide_done = !on.hide_done);
 }
 
 /// A layer there is switched on, or off.
 pub(crate) fn over_layer(layer: usize) {
-    let mut s = state();
-    s.on();
-    if s.locked {
-        return;
-    }
-    let layers = &mut s.on().0;
-    if !layers.remove(&layer) {
-        layers.insert(layer);
-    }
-    s.keep();
+    over_change(|on| {
+        if !on.layers.remove(&layer) {
+            on.layers.insert(layer);
+        }
+    });
 }
 
 /// All the layers the game's map has not itself are switched on; if they
 /// all are, off.
 pub(crate) fn over_whole() {
-    let ours: Vec<usize> = (0..data().layers.len())
+    let ours: BTreeSet<usize> = (0..data().layers.len())
         .filter(|&l| !games_own(l))
         .collect();
-    let mut s = state();
-    s.on();
-    if s.locked {
-        return;
-    }
-    let layers = &mut s.on().0;
-    if ours.iter().all(|l| layers.contains(l)) {
-        layers.retain(|l| !ours.contains(l));
-    } else {
-        layers.extend(ours);
-    }
-    s.keep();
+    over_change(|on| {
+        on.layers = if on.layers == ours {
+            BTreeSet::new()
+        } else {
+            ours
+        };
+    });
 }
 
 /// The places of these layers, for the game's own map.
@@ -1683,7 +1732,7 @@ pub(crate) fn timer_of(place: usize) -> Option<bool> {
 
 /// Presses on `place`: its timer, or its tick (and with that its timer
 /// where it has one); false when nothing is done.
-fn press(place: usize) -> bool {
+pub(crate) fn press(place: usize) -> bool {
     if let Some(on) = timer_of(place) {
         cooldown::set(place, on);
         return true;
@@ -2706,6 +2755,7 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
 pub(crate) fn choices_restored() {
     let mut s = state();
     s.on = None;
+    s.game = None;
     s.visit = None;
 }
 
@@ -2862,6 +2912,11 @@ pub(crate) fn set_for_tests(open: &[&'static str], layers: &[&str], species: &[&
     s.to = None;
     s.hide_done = false;
     s.locked = false;
+    let all = s.on().0.iter().copied();
+    s.game = Some(Choice {
+        layers: all.filter(|&l| !games_own(l)).collect(),
+        ..Choice::default()
+    });
     s.visit = None;
     s.large = None;
     FOCUS.store(false, Ordering::Relaxed);

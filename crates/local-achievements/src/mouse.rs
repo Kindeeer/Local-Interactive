@@ -57,7 +57,7 @@ static ASKED: Mutex<Option<Option<[i32; 4]>>> = Mutex::new(None);
 
 /// Whether the mouse is the page's, or the filter's.
 fn the_pages() -> bool {
-    larp_achievements::game_held() || larp_achievements::over_filter_open()
+    larp_achievements::game_held() || larp_achievements::over_open()
 }
 
 unsafe extern "system" fn clip<const N: usize>(area: *const RECT) -> i32 {

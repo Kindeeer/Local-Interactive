@@ -58,6 +58,9 @@ const LOOK_SPRITE: usize = 0x1cc_3750;
 const LOOK_STYLE: usize = 0x13c_ac80;
 /// So much of each is looked at, and what `sum` makes of it.
 const LONG: usize = 0x40;
+/// There the first of the two asks for its thread's own memory, in nine
+/// bytes that builds of the game change each in its way: not looked at.
+const THREADS: std::ops::Range<usize> = 0x12..0x1b;
 const CODE: [(usize, u64); 17] = [
     (MAKE, 0xec13_da9c_b440_2043),
     (FIND, 0xaea2_a951_b4b0_7b9a),
@@ -72,7 +75,7 @@ const CODE: [(usize, u64); 17] = [
     (INTO, 0x081d_3cbf_5ebb_6a8c),
     (IS_THERE, 0x120e_868a_9dc0_9927),
     (KEEP, 0x9f4f_31a6_f820_eee7),
-    (LOCK, 0x536b_90eb_88c9_9b1a),
+    (LOCK, 0x1bcb_fa1f_2c90_83d2),
     (UNLOCK, 0x1512_f5f7_4941_012a),
     (LOOK_SPRITE, 0x93e4_8519_fa64_7be8),
     (LOOK_STYLE, 0xab5c_b49f_61ca_84b4),
@@ -197,7 +200,11 @@ pub fn can() -> bool {
             }
             let can = CODE.iter().all(|&(at, is)| {
                 let mut code = [0u8; LONG];
-                read_into(image + at, &mut code) && sum(&code) == is
+                let read = read_into(image + at, &mut code);
+                if at == LOCK {
+                    code[THREADS].fill(0);
+                }
+                read && sum(&code) == is
             });
             CAN.store(if can { 1 } else { 2 }, Ordering::Release);
             tracing::info!(can, "asking the game for icons");

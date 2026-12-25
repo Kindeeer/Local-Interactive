@@ -3058,6 +3058,21 @@ mod tests {
 
     #[test]
     fn every_language_has_every_text() {
+        // (Of the page of the buttons, those without a sentence.)
+        const PLAIN: [&str; 12] = [
+            "@b_sure",
+            "@b_keys",
+            "@b_pad",
+            "@b_found",
+            "@b_no_pad",
+            "@b_reset",
+            "@b_swapped",
+            "@b_refused",
+            "@b_press",
+            "@b_sides",
+            "@b_always",
+            "@b_games",
+        ];
         let keys = |text: &str| -> Vec<String> {
             text.lines()
                 .filter_map(|l| l.split_once('='))
@@ -3117,7 +3132,12 @@ mod tests {
                             | "@n_cross"
                             | "@n_filter"
                             | "@n_pattern"
-                    );
+                            | "@n_ticks"
+                            | "@n_big"
+                            | "@n_binds"
+                            | "@binds"
+                    )
+                    || key.starts_with("@b_") && !PLAIN.contains(&&key[..]);
                 assert_eq!(wants, !about.is_empty(), "{lang:?} {key}");
             }
             assert!(word(lang, "@chapter").contains("{}"), "{lang:?}");

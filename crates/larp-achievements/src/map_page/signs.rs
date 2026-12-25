@@ -104,8 +104,9 @@ pub struct Signs {
 }
 
 impl Signs {
-    /// Those for the open map, as it shows.
-    pub fn on(&mut self, map: &GameMap) -> Vec<Sign> {
+    /// Those for the open map, as it shows on the game's window, `size`
+    /// large; none is under the game's words there.
+    pub fn on(&mut self, map: &GameMap, size: (u32, u32)) -> Vec<Sign> {
         self.found.look_on(map);
         let mut signs: Vec<Sign> = (self.found.bunches.1.iter())
             .map(|g| Sign::new(g.place, self.found.looks_of(g), g.count))
@@ -113,6 +114,7 @@ impl Signs {
         let [x, y, _] = map.middle();
         // (It is tilted: at its top it shows farther than to its sides.)
         nearest(&mut signs, (x, y), MAP_MOST, map.metres() * 1920.0 * 1.6);
+        signs.retain(|s| !over::under_words(map, s.at, size));
         signs
     }
 
