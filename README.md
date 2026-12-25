@@ -44,7 +44,7 @@ No account, no internet, no ads. Your saves are never touched.
 - **The large photo in the menu** has the whole description too.
 - **The photo pack is almost half the size**: about 380 MB instead of 710, with the photos as large as before.
 
-Coming from 5.0.0 the small update file is enough: the pack you have still works, and you can keep it. See [How to update](#how-to-update).
+Coming from 5.0.0 the zip with the mod is enough: the photo pack you have still works, and you can keep it. See [How to update](#how-to-update).
 
 | | |
 |---|---|
@@ -209,28 +209,26 @@ The styles are the mod's own drawings: no logos or console artwork.
 
 Each [release](../../releases/latest) has two files:
 
-| File | For whom | Size |
+| File | What it is | Size |
 |---|---|---|
-| `local-interactive-<version>-full.zip` | You install the mod **for the first time** | about 410 MB |
-| `local-interactive-<version>-update.zip` | You **have the mod already** and want the new version | about 25 MB |
-
-The full one has the photos of the places in it, the update one only the mod itself.
+| `local-interactive-<version>.zip` | **The mod** | about 25 MB |
+| `local_achievements.pak` | **The photos** of the places on the map | about 380 MB |
 
 ### First time
 
 1. Close the game.
-2. Download `local-interactive-<version>-full.zip` and unzip it into the folder you start the game from (the one with the `mods` folder),
-   so that you have `mods\local_achievements.dll` and `mods\local_achievements.pak`.
-3. Start the game, load a save and press **F7**.
+2. Unzip `local-interactive-<version>.zip` into the folder you start the game from (the one with the `mods` folder), so that you have `mods\local_achievements.dll`.
+3. For the photos, put `local_achievements.pak` next to it, in `mods`. Everything else works without it.
+4. Start the game, load a save and press **F7**.
 
 ### How to update
 
 1. Close the game.
-2. Download `local-interactive-<version>-update.zip`, unzip it into the same folder and let it replace `mods\local_achievements.dll`.
+2. Unzip the new `local-interactive-<version>.zip` into the same folder and let it replace `mods\local_achievements.dll`.
 3. Start the game. The *What's new* window shows once, and that's it.
 
-The photo pack of **5.0.0** works with the new versions too. To save about 330 MB on the disk, take the full one once and let it replace both files.
-Coming from **4.2.0 or older**, take the full one: the photo pack of those versions does not work with the new ones.
+You need `local_achievements.pak` again only when the release notes say so. The one of **5.0.0** works with 5.1.0 and has the same photos. The new one only saves about 330 MB on the disk.
+Coming from **4.2.0 or older**, take both files: the photo pack of those versions does not work with the new ones.
 If your old `local_achievements.pak` is in `mods\Local-interactives\`, delete that one file.
 
 Do not delete the folder `mods\Local-interactives`: your progress, settings and ticks are in it, and they stay.
@@ -242,7 +240,7 @@ To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pa
 ## Photos on the map
 
 The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 380 MB).
-It is in the full download and belongs in the same `mods` folder as the DLL (`mods\Local-interactives\` works too):
+It is a file of its own on the release page and belongs in the same `mods` folder as the DLL (`mods\Local-interactives\` works too):
 
 ```
 mods\local_achievements.dll
