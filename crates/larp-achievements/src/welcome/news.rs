@@ -8,7 +8,7 @@ use crate::pressed_glyph;
 
 /// The versions with something to tell, the oldest first: each is shown in
 /// its turn to one who has not had it.
-const TOLD: [[u16; 3]; 3] = [[5, 0, 0], [5, 1, 0], [5, 1, 1]];
+const TOLD: [[u16; 3]; 4] = [[5, 0, 0], [5, 1, 0], [5, 1, 1], [5, 2, 0]];
 /// The newest one told of.
 const VERSION: [u16; 3] = TOLD[TOLD.len() - 1];
 
@@ -82,8 +82,10 @@ pub(super) fn closed() {
 const POINTS_FIRST: [&str; 5] = ["@n_map", "@n_mini", "@n_cross", "@n_filter", "@n_pattern"];
 /// Those of 5.1.0, side by side.
 const POINTS_SECOND: [&str; 3] = ["@n_ticks", "@n_big", "@n_binds"];
+/// Those of 5.1.1, side by side.
+const POINTS_THIRD: [&str; 2] = ["@n_sort", "@n_fresh"];
 /// The newest one's, side by side.
-const POINTS: [&str; 2] = ["@n_sort", "@n_fresh"];
+const POINTS: [&str; 2] = ["@n_trip", "@n_skip"];
 /// The actions shown with their own buttons.
 const BUTTONS: [usize; 7] = [1, 2, 4, 10, 11, GAME_MARK, GAME_DETAILS];
 /// The patterns shown.
@@ -134,7 +136,8 @@ pub(super) fn draw(
     match TOLD.iter().position(|v| *v == told_of(&d.config)) {
         Some(0) => draw_first(s, d, at)?,
         Some(1) => draw_second(s, d, at)?,
-        _ => draw_newest(s, d, at)?,
+        Some(2) => draw_two(s, d, at, false)?,
+        _ => draw_two(s, d, at, true)?,
     }
     let [_, _, x1, _] = at;
     // The buttons: to close it (or on to the next), and to the tutorial.
@@ -160,18 +163,22 @@ pub(super) fn close_word(d: &BoardData) -> &'static str {
     }
 }
 
-/// Two points: a line's places in the order of how far they are, and some
-/// of the photos that came.
-fn draw_newest(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area) -> Option<()> {
+/// Two points side by side. The `newest`: a trip through a line's places
+/// about to begin, and one under way. Of 5.1.1: a line's places in the order
+/// of how far they are, and some of the photos that came.
+fn draw_two(s: &mut Sheet, d: &BoardData, [x0, y0, x1, y1]: Area, newest: bool) -> Option<()> {
     let (lang, k) = (d.config.lang, s.k);
     let gap = 16.0;
     let wide = (x1 - x0 - gap) / 2.0;
     let picture = (wide - 18.0, y1 - y0 - 144.0);
     let size = ((picture.0 * k).round(), (picture.1 * k).round());
-    for (i, key) in POINTS.into_iter().enumerate() {
+    let points = if newest { POINTS } else { POINTS_THIRD };
+    for (i, key) in points.into_iter().enumerate() {
         let x = x0 + i as f32 * (wide + gap);
         s.area([x, y0, x + wide, y1], 9.0, pal().card);
-        let mut shown = if i == 0 {
+        let mut shown = if newest {
+            crate::checklist_page::sample_trip(d, size, k * 1.35, i == 1)?
+        } else if i == 0 {
             crate::checklist_page::sample_order(d, size, k * 1.35)?
         } else {
             map_page::newer_photos(size, k)?
@@ -349,7 +356,7 @@ mod tests {
         let text = format!("tutorial = off\nnews_seen = {}\n", text(VERSION));
         assert!(!due(&crate::parse_config(&text).0));
         assert!(!due(&crate::parse_config(
-            "tutorial = off\nnews_seen = 5.1.2"
+            "tutorial = off\nnews_seen = 5.2.1"
         )
         .0));
         assert!(due(&crate::parse_config(
@@ -363,7 +370,8 @@ mod tests {
             ("none", TOLD[0], true),
             ("5.0.0", TOLD[1], true),
             ("5.0.3", TOLD[1], true),
-            ("5.1.0", TOLD[2], false),
+            ("5.1.0", TOLD[2], true),
+            ("5.1.1", TOLD[3], false),
         ] {
             assert_eq!((told_of(&seen(v)), more(&seen(v))), (of, next), "{v}");
         }
@@ -415,8 +423,13 @@ mod tests {
     }
 
     #[test]
-    fn it_is_painted_in_every_language() {
+    fn the_third_is_painted_in_every_language() {
         painted(TOLD[1], Device::PlayStation, Spot::News(false));
+    }
+
+    #[test]
+    fn it_is_painted_in_every_language() {
+        painted(TOLD[2], Device::PlayStation, Spot::News(false));
     }
 
     #[test]

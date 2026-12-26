@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Here, Image, Lang, checklist, config, host, map, paint};
+use super::{Here, Image, Lang, checklist, config, host, map, paint, trip};
 
 /// No place.
 const NONE: usize = usize::MAX;
@@ -68,26 +68,37 @@ pub(crate) fn ticked() {
 }
 
 /// Guides to `place`, or stops if it is the one guided to; whether it
-/// guides now.
+/// guides now. A trip ends either way.
 pub(crate) fn toggle(place: usize) -> bool {
     if to() == Some(place) {
         stop("taken back");
         return false;
     }
+    trip::end();
+    go_to(place, map::me());
+    true
+}
+
+/// Guides to `place`, for a player `me`.
+pub(super) fn go_to(place: usize, me: Option<Here>) {
     ticked();
     WAS_DONE.store(checklist::place_had(place).done(), Ordering::Release);
     TO.store(place, Ordering::Release);
     let p = &map::data().places[place];
     GAME_MAP.store(WAITS, Ordering::Release);
-    host().mark(marks(place).then_some((p.x, p.y)));
+    host().mark(marks_for(place, me).then_some((p.x, p.y)));
+    TOLD.store(true, Ordering::Release);
     tracing::info!(place = p.key, "guiding to a place");
-    true
 }
 
 /// Whether `place` is set on the game's own map when it is guided to.
 pub(crate) fn marks(place: usize) -> bool {
+    marks_for(place, map::me())
+}
+
+fn marks_for(place: usize, me: Option<Here>) -> bool {
     let p = &map::data().places[place];
-    config().mark && map::me().is_some_and(|me| (p.x - me.x).hypot(p.y - me.y) >= MARKED_FROM)
+    config().mark && me.is_some_and(|me| (p.x - me.x).hypot(p.y - me.y) >= MARKED_FROM)
 }
 
 /// The place guided to was set as the destination on the game's map
@@ -125,8 +136,9 @@ pub(crate) fn said(place: usize) -> &'static str {
     }
 }
 
-/// No more arrow.
+/// No more arrow, and no trip.
 pub(crate) fn stop(why: &str) {
+    trip::end();
     if TO.swap(NONE, Ordering::AcqRel) != NONE {
         GAME_MAP.store(WAITS, Ordering::Release);
         host().mark(None);
@@ -216,7 +228,8 @@ pub(crate) fn far_line(
 
 /// The arrow for a player `me` (none when where they are is not known);
 /// none when there is nothing to draw. Ends the guiding at the place, and
-/// once the place is done (one done already as it began goes on).
+/// once the place is done (one done already as it began goes on); a trip
+/// goes on to its next place.
 pub fn guide_now(me: Option<Here>) -> Option<Arrow> {
     let place = to()?;
     {
@@ -230,16 +243,26 @@ pub fn guide_now(me: Option<Here>) -> Option<Arrow> {
                 WAS_DONE.store(false, Ordering::Release);
             } else if !WAS_DONE.load(Ordering::Acquire) {
                 drop(asked);
-                stop("the place is done");
+                // (Another one may be guided to by now.)
+                if !trip::had(me, place) && to() == Some(place) {
+                    stop("the place is done");
+                }
+                return None;
+            }
+            drop(asked);
+            if me.is_some_and(|me| trip::later(me, place)) {
                 return None;
             }
         }
     }
     let p = &map::data().places[place];
     let me = me?;
+    if trip::passed(me, place, Instant::now()) {
+        return None;
+    }
     let (turn, far) = bearing(&me, (p.x, p.y));
     let rise = rise(&me, place);
-    if far < THERE && rise.is_none() {
+    if far < THERE && rise.is_none() && !trip::on() {
         stop("the player is there");
         return None;
     }

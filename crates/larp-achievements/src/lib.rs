@@ -61,6 +61,7 @@ mod round_button;
 mod sizes;
 mod stats_page;
 mod store;
+mod trip;
 mod welcome;
 
 pub use binds::{actions_held, map_zoom};
@@ -5473,6 +5474,8 @@ enum Action {
     View,
     /// Puts a line's places in the other order.
     Order,
+    /// A trip from place to place: it begins, ends, or leaves one out.
+    Trip(trip::Act),
 }
 
 /// One line of the page.
@@ -5518,6 +5521,8 @@ enum Item {
     View(bool),
     /// Over a line's places: the nearest first (on), or by name.
     Order(bool),
+    /// Over a line's places, or the map's list: a trip through them.
+    Trip(trip::Row),
     /// The heading of the lines near their end: unfolded or not.
     AimHead(bool),
     /// The heading of the places nearby: unfolded or not.
@@ -5560,7 +5565,7 @@ impl Item {
             Item::Aim(_) => 58.0,
             Item::View(_) | Item::Order(_) => 48.0,
             Item::AimHead(_) | Item::NearHead(_) => 40.0,
-            Item::Near(_) => 54.0,
+            Item::Near(_) | Item::Trip(_) => 54.0,
             Item::NearNone(_) => 34.0,
             Item::Count(_) => 70.0,
             Item::Dots { all, .. } => {
@@ -5594,9 +5599,10 @@ impl Item {
             Item::Aim(a) => format!("aim {}", a.goal.line.key),
             Item::View(_) => "view".into(),
             Item::Order(_) => "order".into(),
-            Item::Map(map::Row::Place { place, .. }) => {
-                format!("place {}", map::data().places[*place].key)
-            }
+            Item::Trip(trip::Row::Go(kind) | trip::Row::Not(kind)) => format!("trip {kind:?}"),
+            Item::Trip(trip::Row::Stop { .. }) => "trip stop".into(),
+            Item::Trip(trip::Row::Skip { .. }) => "trip skip".into(),
+            Item::Map(row) => row.ident(),
             Item::AimHead(_) => "aims".into(),
             Item::NearHead(_) => "nearby".into(),
             Item::Near(n) => format!("near {}", map::data().places[n.place].key),
@@ -5632,6 +5638,7 @@ impl Item {
             Item::Aim(_) | Item::Near(_) => Some(Action::Guide),
             Item::View(_) => Some(Action::View),
             Item::Order(_) => Some(Action::Order),
+            Item::Trip(row) => row.act().map(Action::Trip),
             Item::AimHead(true) | Item::NearHead(true) => Some(Action::Collapse),
             Item::AimHead(false) | Item::NearHead(false) => Some(Action::Expand),
             Item::Goal(_) | Item::StatGroup(_) => Some(Action::Enter),
@@ -6608,6 +6615,27 @@ impl Board {
                 self.refresh();
                 self.settle(true);
             }
+            Some(Action::Trip(act)) => {
+                match act {
+                    trip::Act::Go(kind) => {
+                        let of = match self.filter {
+                            Filter::Map => trip::Of::Page,
+                            _ => trip::Of::Line(self.line),
+                        };
+                        trip::go(kind, of);
+                    }
+                    trip::Act::Stop => guide::stop("the trip was ended"),
+                    trip::Act::Skip => trip::skip(),
+                }
+                self.refresh();
+                // (It began or ended: its first row is chosen.)
+                if act != trip::Act::Skip || !trip::on() {
+                    let first = self.items.iter().position(|i| matches!(i, Item::Trip(_)));
+                    self.selected = first.unwrap_or(self.selected);
+                }
+                self.selected = self.selected.min(self.items.len().saturating_sub(1));
+                self.settle(true);
+            }
             Some(Action::Show(_) | Action::Lock(_)) => return false,
             Some(Action::Unveil) => {
                 if let Some(Item::Step(step)) = self.items.get(self.selected) {
@@ -6758,6 +6786,10 @@ impl Board {
         map::relist(filter, self.line);
         map::follow(None, true);
         self.deep = false;
+        if filter == Filter::Map {
+            // (Its rows go by where the player is.)
+            map::me_now();
+        }
         self.refresh();
         self.selected = 0;
         self.scroll = 0.0;
@@ -6794,6 +6826,9 @@ impl Board {
             }
         }
         if filter == Filter::Map {
+            // (The first under the trips.)
+            let trip = |i: &Item| matches!(i, Item::Trip(_));
+            self.selected = self.items.iter().position(|i| !trip(i)).unwrap_or(0);
             map::arrive();
         }
         self.settle(true);
@@ -7515,6 +7550,9 @@ fn action_word(lang: Lang, action: Action) -> &'static str {
         Action::Guide => checklist::word(lang, "@guide"),
         Action::View => checklist::word(lang, "@view"),
         Action::Order => checklist::word(lang, "@order"),
+        Action::Trip(trip::Act::Go(_)) => checklist::word(lang, "@trip_go"),
+        Action::Trip(trip::Act::Stop) => checklist::word(lang, "@trip_stop"),
+        Action::Trip(trip::Act::Skip) => checklist::word(lang, "@trip_skip"),
     }
 }
 
@@ -9259,6 +9297,28 @@ fn near_moved() {
     };
     let shown: Vec<corner::Near> = {
         let b = board();
+        // (How far a trip's next place is.)
+        let skip = |i: &Item| match i {
+            Item::Trip(trip::Row::Skip { place, far }) => {
+                let p = &map::data().places[*place];
+                let now = guide::shown_metres((p.x - me.x).hypot(p.y - me.y));
+                Some(guide::to() != Some(*place) || *far != Some(now))
+            }
+            _ => None,
+        };
+        let rows = b.items.iter().chain(&b.other.items);
+        // (The trips over the map's rows, as what shows and is done now.)
+        let trips = |i: &&Item| matches!(i, Item::Trip(_));
+        let anew = b.open && b.filter == Filter::Map && {
+            let shown: Vec<&Item> = b.items.iter().filter(trips).collect();
+            let now = trip::rows(trip::Of::Page).into_iter().map(Item::Trip);
+            !shown.is_empty() && !now.eq(shown.into_iter().cloned())
+        };
+        if anew || b.open && rows.filter_map(skip).any(|anew| anew) {
+            drop(b);
+            refresh_board();
+            return;
+        }
         if !b.open || b.filter != Filter::Checklist || !b.search.trim().is_empty() {
             return;
         }
@@ -15416,6 +15476,7 @@ pub(crate) mod tests {
                 Item::Aim(a) => format!("aim {}", a.goal.line.key),
                 Item::View(simple) => format!("view {simple}"),
                 Item::Order(near) => format!("order {near}"),
+                Item::Trip(row) => format!("trip {row:?}"),
                 Item::AimHead(open) => format!("aims {open}"),
                 Item::NearHead(open) => format!("nearby {open}"),
                 Item::Near(n) => format!("near {}", n.place),
@@ -17578,6 +17639,280 @@ pub(crate) mod tests {
         assert!(!read(""));
     }
 
+    /// A trip goes on by itself: to the nearest thing not had, then the next
+    /// one, past one skipped; a tour has ten and ends; another place guided
+    /// to, or the guide stopped, ends it.
+    #[test]
+    fn a_trip_goes_from_one_place_to_the_next() {
+        use trip::{Act, Kind, Of, Row};
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        guide::stop("another test");
+        let d = map::data();
+        let layer = d.layers.iter().find(|l| l.key == "flamingos").unwrap();
+        let of = Of::Line("flamingos");
+        let there = |place: usize, off: f32| Here {
+            x: d.places[place].x + off,
+            y: d.places[place].y,
+            z: d.places[place].z.unwrap_or(0) as f32,
+            ahead: (0.0, 1.0),
+        };
+        let far = |a: usize, b: usize| {
+            (d.places[a].x - d.places[b].x).hypot(d.places[a].y - d.places[b].y)
+        };
+        let near = |from: usize, not: &[usize]| {
+            (layer.places.clone())
+                .filter(|p| !not.contains(p))
+                .min_by(|&a, &b| far(from, a).total_cmp(&far(from, b)))
+        };
+        // Nobody knows where the player is: none can begin.
+        map::me_for_tests(None);
+        let not = [Row::Not(Kind::Route), Row::Not(Kind::Tour)];
+        assert!(trip::rows(of) == not && !trip::go(Kind::Route, of));
+        assert_eq!(Item::Trip(not[0].clone()).action(), None);
+        let first = layer.places.start + 9;
+        let at = there(first, 3.0);
+        map::me_for_tests(Some(at));
+        let go = [Row::Go(Kind::Route), Row::Go(Kind::Tour)];
+        assert_eq!(trip::rows(of), go);
+        assert!(trip::go(Kind::Route, of) && guide::to() == Some(first));
+        let all = layer.places.len();
+        let rows = trip::rows(of);
+        let stop = |kind, at, of| Row::Stop { kind, at, of };
+        assert_eq!(rows[0], stop(Kind::Route, all, all));
+        let skip = Row::Skip {
+            place: first,
+            far: Some(3),
+        };
+        assert_eq!(rows[1..], [skip]);
+        // (Another line's list can begin its own.)
+        assert_eq!(trip::rows(Of::Line("murals"))[0], Row::Go(Kind::Route));
+        // There, and not had: it waits, and goes on once it is had.
+        assert!(guide_now(Some(there(first, 0.2))).is_some());
+        checklist::place_ticked(first, true);
+        // (Not while nobody knows where the player is.)
+        assert!(guide_now(None).is_none() && guide::to() == Some(first));
+        guide::ticked();
+        assert!(guide_now(Some(at)).is_none());
+        let second = near(first, &[first]).unwrap();
+        assert_eq!(guide::to(), Some(second));
+        assert_eq!(trip::rows(of)[0], stop(Kind::Route, all - 1, all));
+        // Been to, and not had: the game would tell, it stays. (Not where it
+        // was never read.)
+        assert!(!map::by_hand(second));
+        let begun = std::time::Instant::now();
+        let pass = |place: usize, way: &[(f32, f32)]| {
+            for &(off, secs) in way {
+                let now = begun + Duration::from_secs_f32(secs);
+                trip::passed(there(place, off), place, now);
+            }
+        };
+        let been = [(9.0, 0.0), (5.0, 1.9), (5.0, 3.8), (30.0, 5.0), (65.0, 6.5)];
+        let counts = || Some(checklist::Counts::default());
+        checklist::set_for_tests(counts(), &[], checklist::Reading::Done);
+        checklist::place_ticked(first, true);
+        pass(second, &been);
+        assert_eq!(guide::to(), Some(second));
+        // An earlier save: the first is to be had again.
+        checklist::place_ticked(first, false);
+        assert_eq!(trip::rows(of)[0], stop(Kind::Route, all, all));
+        checklist::place_ticked(first, true);
+        assert_eq!(trip::rows(of)[0], stop(Kind::Route, all - 1, all));
+        // Skipped, it is not come back to.
+        trip::skip();
+        let third = near(first, &[first, second]).unwrap();
+        assert_eq!(guide::to(), Some(third));
+        trip::skip();
+        assert!(![Some(first), Some(second), Some(third)].contains(&guide::to()));
+        // Another place guided to by hand ends it.
+        guide::toggle(second);
+        assert!(!trip::on() && guide::to() == Some(second));
+        guide::toggle(second);
+        assert!(!guiding());
+
+        // The tour: ten, each once, then it is over.
+        assert!(trip::go(Kind::Tour, of));
+        for n in 1..=10 {
+            assert_eq!(trip::rows(of)[0], stop(Kind::Tour, n, 10));
+            let place = guide::to().unwrap();
+            checklist::place_ticked(place, true);
+            guide::ticked();
+            guide_now(Some(there(place, 1.0)));
+        }
+        assert!(!guiding() && !trip::on());
+        let done = |p: &usize| checklist::place_had(*p).done();
+        assert_eq!(layer.places.clone().filter(done).count(), 11);
+
+        // What nobody tells of: there, then gone, and it goes on; flown over
+        // it does not.
+        // (One whose tick counts for something: to the others none goes.)
+        let open = checklist::places_open();
+        let known = |&p: &usize| {
+            open[p] && map::by_hand(p) && d.places[p].z.is_some() && !d.places[p].about
+        };
+        let quiet: Vec<usize> = (0..d.places.len()).filter(known).collect();
+        println!("{} places nobody tells of", quiet.len());
+        let start = quiet[0];
+        map::set_for_tests(&[], &[d.layers[d.places[start].layer].key], &[]);
+        map::me_for_tests(Some(there(start, 0.0)));
+        assert!(trip::go(Kind::Route, Of::Page));
+        assert_eq!(guide::to(), Some(start));
+        // Flown over, driven by, or gone at once (a save loaded): it stays.
+        let high = Here {
+            z: there(start, 0.0).z + 80.0,
+            ..there(start, 0.0)
+        };
+        for (me, secs) in [
+            (high, 0.0),
+            (high, 1.9),
+            (high, 3.8),
+            (there(start, 70.0), 5.0),
+        ] {
+            trip::passed(me, start, begun + Duration::from_secs_f32(secs));
+        }
+        pass(start, &[(20.0, 6.0), (0.0, 7.0), (20.0, 8.0), (65.0, 9.0)]);
+        pass(
+            start,
+            &[(9.0, 20.0), (5.0, 21.9), (5.0, 23.8), (900.0, 24.0)],
+        );
+        pass(
+            start,
+            &[(9.0, 30.0), (5.0, 31.9), (5.0, 33.8), (65.0, 60.0)],
+        );
+        assert_eq!(guide::to(), Some(start));
+        let later = been.map(|(off, secs)| (off, secs + 100.0));
+        pass(start, &later);
+        assert!(trip::on() && guide::to() != Some(start));
+        assert!(!checklist::place_had(start).done());
+        guide::stop("the test is over");
+        assert!(!trip::on());
+
+        // On the page: chosen, it begins, and its first row stays chosen.
+        {
+            let mut b = board();
+            let was = (b.filter, b.line, b.deep, b.open);
+            b.open = true;
+            b.filter = Filter::Checklist;
+            b.line = "flamingos";
+            b.deep = true;
+            map::me_for_tests(Some(at));
+            b.refresh();
+            let row = |b: &Board| b.items[b.selected].clone();
+            let go = |i: &Item| *i == Item::Trip(Row::Go(Kind::Tour));
+            b.selected = b.items.iter().position(go).unwrap();
+            assert_eq!(
+                b.items[b.selected].action(),
+                Some(Action::Trip(Act::Go(Kind::Tour)))
+            );
+            assert!(b.choose() && trip::on());
+            assert_eq!(row(&b), Item::Trip(stop(Kind::Tour, 1, 10)));
+            b.selected += 1;
+            let to = guide::to();
+            assert!(b.choose() && guide::to() != to);
+            assert!(matches!(row(&b), Item::Trip(Row::Skip { .. })));
+            b.selected -= 1;
+            assert!(b.choose() && !trip::on() && !guiding());
+            assert_eq!(row(&b), Item::Trip(Row::Go(Kind::Route)));
+            // On the map's tab both always stand, over the first row chosen,
+            // which stays the one chosen as its layers go on and off.
+            map::set_for_tests(&[], &[], &[]);
+            b.narrow(Filter::Map);
+            let not = [Row::Not(Kind::Route), Row::Not(Kind::Tour)].map(Item::Trip);
+            assert_eq!((&b.items[..2], b.selected), (&not[..], 2));
+            let whole = |i: &Item| matches!(i, Item::Map(map::Row::Whole { on: true, .. }));
+            b.selected = b.items.iter().position(whole).unwrap();
+            let chosen = row(&b);
+            assert!(b.choose() && row(&b) == chosen);
+            assert_eq!(b.items[0], Item::Trip(Row::Go(Kind::Route)));
+            (b.filter, b.line, b.deep, b.open) = was;
+            b.refresh();
+        }
+        // A store just robbed, which does not count yet: another one first,
+        // and it is come back to once nothing else is left.
+        map::cooldown::forget_for_tests();
+        let stores = d.layers.iter().find(|l| l.key == "stickups").unwrap();
+        let store = stores.places.start;
+        map::me_for_tests(Some(there(store, 1.0)));
+        assert!(trip::go(Kind::Route, Of::Line("stickups")));
+        let robbed = guide::to().unwrap();
+        map::me_for_tests(Some(there(robbed, 1.0)));
+        assert!(!trip::later(there(robbed, 1.0), robbed));
+        map::cooldown::set(robbed, true);
+        guide::ticked();
+        assert!(guide_now(Some(there(robbed, 1.0))).is_none());
+        let other = guide::to().unwrap();
+        assert!(trip::on() && other != robbed);
+        for p in stores.places.clone() {
+            map::cooldown::set(p, true);
+        }
+        assert!(!trip::later(there(other, 1.0), other));
+        guide::stop("the test is over");
+        map::cooldown::forget_for_tests();
+        // Nothing tells of most arcade machines, whose ticks count for
+        // nothing: none is gone to.
+        assert!(trip::go(Kind::Route, Of::Line("arcade")));
+        let machine = &d.places[guide::to().unwrap()];
+        assert!(!machine.step.is_empty() || !machine.game.is_empty());
+        guide::stop("the test is over");
+        // The story and its people have none.
+        for line in ["story", "tasks", "strangers"] {
+            assert!(trip::rows(Of::Line(line)).is_empty(), "{line}");
+        }
+        map::me_for_tests(None);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+    }
+
+    /// All of a line driven through, 20 m at a time as the game tells where
+    /// the player is: each thing is gone to once, the nearest one next, and
+    /// the trip ends with the last.
+    #[test]
+    fn a_route_is_driven_to_its_end() {
+        use trip::{Kind, Of};
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let counts = Some(checklist::Counts::default());
+        checklist::set_for_tests(counts, &[], checklist::Reading::Done);
+        guide::stop("another test");
+        let d = map::data();
+        let layer = d.layers.iter().find(|l| l.key == "flamingos").unwrap();
+        let start = &d.places[layer.places.start];
+        let mut me = Here {
+            x: start.x + 500.0,
+            y: start.y - 800.0,
+            z: 0.0,
+            ahead: (0.0, 1.0),
+        };
+        map::me_for_tests(Some(me));
+        assert!(trip::go(Kind::Route, Of::Line("flamingos")));
+        let (mut been, mut steps) = (Vec::new(), 0);
+        while let Some(to) = guide::to() {
+            let p = &d.places[to];
+            assert!(!been.contains(&to), "{} again", p.key);
+            let far = |q: &map::Place| (q.x - me.x).hypot(q.y - me.y);
+            let left = layer.places.clone().filter(|i| !been.contains(i));
+            let nearest = left.map(|i| far(&d.places[i])).fold(f32::MAX, f32::min);
+            assert!(far(p) <= nearest + 0.5, "{}: not the nearest", p.key);
+            while (p.x - me.x).hypot(p.y - me.y) > 1.0 {
+                let (dx, dy) = (p.x - me.x, p.y - me.y);
+                let part = (20.0 / dx.hypot(dy)).min(1.0);
+                (me.x, me.y) = (me.x + dx * part, me.y + dy * part);
+                me.z = p.z.unwrap_or(0) as f32;
+                map::me_for_tests(Some(me));
+                guide_now(Some(me));
+                steps += 1;
+                assert_eq!(guide::to(), Some(to), "it stays the one gone to");
+            }
+            been.push(to);
+            checklist::place_ticked(to, true);
+            guide::ticked();
+            guide_now(Some(me));
+        }
+        println!("{} things in {steps} steps", been.len());
+        assert_eq!(been.len(), layer.places.len());
+        assert!(!trip::on() && !guiding());
+        map::me_for_tests(None);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+    }
+
     /// The lines of named things too: by name under their headings, by how
     /// far they are one after the other, those without a place last. The
     /// story and its people stay as they go.
@@ -17646,10 +17981,92 @@ pub(crate) mod tests {
 
     /// Writes the map's pages as PNG files into
     /// `VODKA_ACHIEVEMENTS_PREVIEW_MAP` (a folder), as its buttons show them.
+    /// The statistics' page in English on a PlayStation pad, with made-up
+    /// figures, two of its groups, as `stats-<group>.png` in `STATS_PNG` (a
+    /// folder; with `cargo test -- --ignored`).
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn the_statistics_as_a_picture() {
+        let Some(dir) = std::env::var_os("STATS_PNG").map(PathBuf::from) else {
+            return;
+        };
+        static SHOWN: Mutex<Option<Painter>> = Mutex::new(None);
+        struct Shots(PathBuf);
+        impl Host for Shots {
+            fn title_id(&self) -> u32 {
+                0x7952_987A
+            }
+            fn file(&self, name: &str) -> Option<PathBuf> {
+                Some(self.0.join(name))
+            }
+            fn key(&self, name: &str) -> Option<u8> {
+                keys::key(name)
+            }
+            fn key_name(&self, vk: u8) -> String {
+                keys::key_name(vk)
+            }
+            fn last_input(&self) -> Option<LastInput> {
+                Some(LastInput::PlayStationPad)
+            }
+            fn profile(&self) -> [Option<f32>; 2] {
+                [Some(-52.5), Some(-24.0)]
+            }
+            fn set_toast_anchor(&self, _: u8) {}
+            fn show_toast(&self, _: Painter) {}
+            fn slide_toast(&self, _: u32) {}
+            fn hide_toast(&self) {}
+            fn show_board(&self, painter: Painter) {
+                *SHOWN.lock().unwrap() = Some(painter);
+            }
+            fn hide_board(&self) {}
+        }
+        let data = std::env::temp_dir().join("stats-picture-data");
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let got: String = (1..=24)
+            .map(|id| format!("{id} 100 1766000000\n"))
+            .collect();
+        std::fs::write(data.join(FILE), got).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        set_host(Box::leak(Box::new(Shots(data))));
+        change_config(|c| c.lang = Lang::En, "language", "en");
+        let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        let counts = checklist::Counts {
+            stats: stats_page::sample_for_tests(),
+            ..checklist::Counts::default()
+        };
+        checklist::set_for_tests(Some(counts), &[], checklist::Reading::Done);
+        page_key_pressed();
+        board_input(0);
+        for group in ["people", "travel"] {
+            {
+                let mut b = board();
+                b.device = Device::PlayStation;
+                b.narrow(Filter::Stats);
+                let at = |i: &Item| matches!(i, Item::StatGroup(g) if g.key == group);
+                b.selected = b.items.iter().position(at).unwrap();
+                b.group = group;
+                b.refresh();
+                b.settle(true);
+            }
+            show_board();
+            let painter = SHOWN.lock().unwrap().clone().unwrap();
+            let image = painter(1920, 1080).unwrap();
+            png(
+                &dir.join(format!("stats-{group}.png")),
+                image.width,
+                image.height,
+                &shown(&image),
+            );
+        }
+        board().close();
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+    }
+
     /// The checklist's page in Polish at 1920x1080 on a PlayStation pad,
     /// with what is nearby over the lines near their end, a place of it
     /// chosen (its photo on the map), as `poblizu.png` in `NEARBY_PNG` (a
-    /// folder; with `cargo test -- --ignored`).
+    /// folder; `NEARBY_LANG=en`: in English; with `cargo test -- --ignored`).
     #[test]
     #[ignore = "writes a picture to look at"]
     fn nearby_in_the_checklist_as_a_picture() {
@@ -17692,7 +18109,10 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         set_host(Box::leak(Box::new(Shots(data))));
-        change_config(|c| c.lang = Lang::Pl, "language", "pl");
+        match std::env::var("NEARBY_LANG").as_deref() {
+            Ok("en") => change_config(|c| c.lang = Lang::En, "language", "en"),
+            _ => change_config(|c| c.lang = Lang::Pl, "language", "pl"),
+        }
         let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
         // Where the most is nearby, of the places with a photo.
         let d = map::data();
@@ -17745,19 +18165,34 @@ pub(crate) mod tests {
             &shown(&image),
         );
         // A line's places by name, then with the nearest first.
-        for (near, name) in [(false, "nazwa.png"), (true, "odleglosc.png")] {
+        for (near, name) in [
+            (false, "nazwa.png"),
+            (true, "odleglosc.png"),
+            (true, "trasa.png"),
+            (true, "objazd.png"),
+        ] {
             {
                 let mut b = board();
+                if name == "trasa.png" {
+                    trip::go(trip::Kind::Route, trip::Of::Line("flamingos"));
+                }
+                if name == "objazd.png" {
+                    trip::go(trip::Kind::Tour, trip::Of::Line("flamingos"));
+                    trip::skip();
+                }
                 b.line = "flamingos";
                 b.deep = false;
                 b.refresh();
                 b.go_in();
                 let at = |b: &Board| b.items.iter().position(|i| matches!(i, Item::Order(_)));
                 b.selected = at(&b).unwrap();
-                if near {
+                if near && !trip::on() {
                     assert!(b.choose());
                 }
                 assert_eq!(b.items[b.selected], Item::Order(near));
+                if trip::on() {
+                    b.selected += if name == "trasa.png" { 1 } else { 2 };
+                }
                 b.settle(true);
             }
             show_board();

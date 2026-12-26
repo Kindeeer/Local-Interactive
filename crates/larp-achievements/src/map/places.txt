@@ -2772,7 +2772,7 @@ P|standout_raul_coquette_classic|1459|-131||native_vehicle_spawns|4021||standout
 P|standout_citrus_ganado_capri|-5673|-97||native_vehicle_spawns|4022||standout/citrus-ganado||f13a3748
 P|standout_wyman_dominator_buggy|-3989|-3002||native_vehicle_spawns|4023||standout/vapid-dominator-buggy||fbc312fd
 P|standout_blazin_phoenix|-3082|-6636||native_vehicle_spawns|4024||standout/blazin-phoenix||2ef0fa20
-P|standout_kd_sfb_1000|-1117|1211||native_vehicle_spawns|||standout/kds-sfb-1000||de08b098
+P|standout_kd_sfb_1000|-1117|1211||native_vehicle_spawns|8867||standout/kds-sfb-1000||de08b098
 P|standout_moses_sultan|-6435|3276||native_vehicle_spawns|4025||standout/moses-sultan||94c11633
 P|standout_tropical_manchez|-1703|-1829||native_vehicle_spawns|4026||standout/tropical-manchez||de18c1db
 P|m.standout/axanthic-transgressor|-5984|-169||standout_vehicles|4027||standout/axanthic-transgressor|2|0e5cef56
@@ -2792,7 +2792,7 @@ P|wyman_riata_03|-2585|-4508|||4041,4042|||4|6c6cab75
 P|wyman_mamba_gt_01|-4982|2400|||4043,4044|||27|e821aa64
 P|wyman_mamba_gt_02|-2631|4094|||4045,4046|||24|33c441b0
 P|wyman_mamba_gt_03|-3412|8356|||4047,4048||||d2637ee8
-P|wyman_mamba_gt_04|-3878|4667|||4049|||24|a0159a4d
+P|wyman_mamba_gt_04|-3878|4667|||8868|||24|a0159a4d
 P|wyman_kit_car_01|-1428|-552|||4050,4051|||3|abd9fea9
 P|wyman_kit_car_02|831|1387|||4052,4053|||4|0860b7b9
 P|wyman_kit_car_03|-7755|3186|||4054,4055|||1|19bdda73

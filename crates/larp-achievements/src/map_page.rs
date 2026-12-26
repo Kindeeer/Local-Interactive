@@ -14,7 +14,7 @@ use super::map::{self, CodeKind, EDGE, Row, Scene, View, cooldown};
 use super::paint::{self, Canvas, Rgb, mix};
 use super::{
     BoardData, Device, Glyph, Item, Lang, PAD, accent_of, chevron, glyphs_now, guide, pal,
-    pressed_glyph, small_top,
+    pressed_glyph, small_top, trip,
 };
 
 /// A part of the page, in units: left, top, right, bottom.

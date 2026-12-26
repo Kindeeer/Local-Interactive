@@ -9,7 +9,7 @@ A 100% checklist that ticks itself, a full map with thousands of photos and GPS,
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-[What's new](#whats-new-in-510) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
+[What's new](#whats-new-in-520) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
 
 Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
 
@@ -33,15 +33,27 @@ Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while 
 
 No account, no internet, no ads. Your saves are never touched.
 
-## What's new in 5.1.1
+## What's new in 5.2.0
+
+> **⚠️ NOT TESTED IN THE GAME YET.** Because of technical problems on my PC I could not test 5.2.0 in the game itself. The automatic tests of the mod passed, but Route and Tour have not been tried in real play. If something does not work, please tell me in the [issues](https://github.com/Kindeeer/Local-Interactive/issues), any feedback is welcome! The version that was tested in the game is [5.1.1](https://github.com/Kindeeer/Local-Interactive/releases/tag/v5.1.1).
+
+- **Route.** Start it once and just drive: the way to the nearest thing you still need is set by itself, and once you have it, the way to the next one. Until nothing is left, or until you stop it.
+- **Tour.** The same, for the 10 nearest ones. Good for an evening.
+- **Start it where you like**: on a line of the checklist (flamingos, murals, stores to rob and so on), on the mod's map for what shows there, or in the filter of the game's own map.
+- **Skip** leaves out a place you cannot get yet, and the trip goes on to the next one. A store you have just robbed waits for the end.
+- **New descriptions** for 465 places (random encounters, SCOOP containers, fishing spots, safes and garages) and **2 new photos**.
+
+![A route through what is still missing](assets/gallery-22-route.png)
+
+Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack you have stays as it is. See [How to update](#how-to-update).
+
+## What came in 5.1.1
 
 - **Sort places by name or by distance.** Open a line of the checklist (collectibles, vehicles, weapons, robberies, races and more) and choose the order of its places. With *Distance* the nearest one is first, and every row says how far it is.
 - **New photos** for ten places, animals and vehicles, most of them in place of ones that were wrong or hard to read.
 - **New descriptions** for 35 places: where the standout vehicles are parked, how to find the effigies, which back room has the safe.
 
 ![Vehicles sorted by distance](assets/gallery-21-sort.png)
-
-Coming from 5.0.0 or 5.1.0 the zip with the mod is enough: the new photos are inside it, and the photo pack you have stays as it is. See [How to update](#how-to-update).
 
 ## What came in 5.1.0
 
@@ -233,7 +245,7 @@ Each [release](../../releases/latest) has two files:
 2. Unzip the new `local-interactive-<version>.zip` into the same folder and let it replace `mods\local_achievements.dll`.
 3. Start the game. The *What's new* window shows once, and that's it.
 
-You need `local_achievements.pak` again only when the release notes say so. The ones of **5.0.0** and **5.1.0** work with 5.1.1. The one of 5.1.0 only saves about 330 MB on the disk.
+You need `local_achievements.pak` again only when the release notes say so. The ones of **5.0.0** and **5.1.0** work with 5.2.0. The one of 5.1.0 only saves about 330 MB on the disk.
 Coming from **4.2.0 or older**, take both files: the photo pack of those versions does not work with the new ones.
 If your old `local_achievements.pak` is in `mods\Local-interactives\`, delete that one file.
 
@@ -291,6 +303,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. Nearly 
 - A few things the game does not keep track of; those say **Mark it yourself** and are ticked by hand.
 - **Simple** view: one section at a time, with bars and milestones. **Full**: every line, with "Expand all".
 - **Sort by name or distance**: over the places of a line, so the nearest one still missing is on top, with how far it is.
+- **Route** and **Tour**, over the places of a line: the way to the nearest one still missing is set by itself, then to the next one, until nothing is left (Route) or for the 10 nearest (Tour). **Skip** leaves one out.
 - **Closest to done** and **Nearby** over the lists: what is nearest its end, and what is close to you, with a button that guides there.
 
 ## The map
@@ -304,6 +317,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. Nearly 
 - Hints for places in all 14 languages.
 - Choose a line in the checklist and the map shows where it is.
 - **Guide here** on a place sets it as the destination on the game's own map, and the game shows the way. In a vehicle the route is on the minimap too.
+- **Route** and **Tour** go through what the map shows, one place after another. They are in the filter of the game's own map too.
 - **On the game's map and minimap** the same places show, by the same layers. The nearest ones not done yet are on the minimap.
 - **Lock selections**: the layers cannot be changed by accident while it is on. Moving the map, a place's card and guiding work as before.
 - Everything is inside the DLL: nothing is loaded from the internet.

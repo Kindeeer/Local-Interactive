@@ -8,7 +8,7 @@ use super::checklist::{self, Goal, Had, Reading};
 use super::{
     BAR_GAP, Board, BoardData, Column, Filter, GAP, GEAR_FOCUS, Item, PAD, PLATINUM, Place, Press,
     accent_of, arc, chevron, inner_place, layout, magnifier, map, map_page, paint, pal, press,
-    progress_bar, scroll_bar, small_top, words,
+    progress_bar, scroll_bar, small_top, trip, words,
 };
 
 /// Where the columns' lists start on the page, under a card of each column's
@@ -481,7 +481,7 @@ fn aim_row(c: &mut paint::Canvas, aim: &checklist::Aim, at: &Row, d: &BoardData)
         } else {
             (right - bw, at.cy() - 13.0 * k, 26.0 * k)
         };
-        let text = c.fitted(word, f, bw - 24.0 * k);
+        let text = c.fitted(word, f, bw - 23.0 * k);
         c.rounded(bx, by, bx + bw, by + bh, bh / 2.0, bg);
         c.text(bx + 12.0 * k, small_top(by + bh / 2.0, f), &text, f, fg);
         if glyph_w > 0.0 {
@@ -539,7 +539,7 @@ fn near_row(c: &mut paint::Canvas, near: &super::corner::Near, at: &Row, d: &Boa
         } else {
             (accent, [0x10, 0x10, 0x12])
         };
-        let text = c.fitted(word, f, bw - 24.0 * k);
+        let text = c.fitted(word, f, bw - 23.0 * k);
         c.rounded(bx, by, bx + bw, by + bh, bh / 2.0, bg);
         c.text(bx + 12.0 * k, small_top(cy, f), &text, f, fg);
         if glyph_w > 0.0 {
@@ -669,6 +669,126 @@ fn view_row(c: &mut paint::Canvas, words: [&str; 3], first: bool, at: &Row, d: &
         let tw = c.width(&word, f);
         let rgb = if on { [0x10, 0x10, 0x12] } else { pal().white };
         c.text(x + (half - tw) / 2.0, small_top(cy, f), &word, f, rgb);
+    }
+}
+
+/// A trip from place to place: what it is, how far it is, and the button
+/// that begins it, ends it, or leaves the next place out.
+fn trip_row(c: &mut paint::Canvas, trip: &trip::Row, at: &Row, d: &BoardData) {
+    let (w, k, cy) = (at.w, at.k, at.cy());
+    let lang = d.config.lang;
+    let accent = accent_of(&d.config);
+    card(c, at, 0.0, pal().card, accent);
+    let right = w - 14.0 * k;
+    let (cx, r) = (14.0 * k + 15.0 * k, 15.0 * k);
+    let (name, about) = trip_words(lang, trip);
+    let word = (trip.act()).map(|act| super::action_word(lang, super::Action::Trip(act)));
+    if let trip::Row::Skip { place, .. } = trip {
+        let p = &map::data().places[*place];
+        map_page::sign(c, (cx, cy), r, p.icon, map_page::Style::of(*place), false);
+    } else {
+        let on = matches!(trip, trip::Row::Stop { .. });
+        let tour = matches!(
+            trip,
+            trip::Row::Go(trip::Kind::Tour)
+                | trip::Row::Not(trip::Kind::Tour)
+                | trip::Row::Stop {
+                    kind: trip::Kind::Tour,
+                    ..
+                }
+        );
+        way_sign(c, (cx, cy), r, tour, if on { accent } else { pal().muted });
+    }
+    let x = cx + r + 12.0 * k;
+    let f = paint::font(14.0 * k, 700);
+    let mut end = right;
+    if let Some(word) = word {
+        let bw = (c.width(word, f) + 24.0 * k).min(w * 0.4);
+        let (bx, by, bh) = (right - bw, cy - 13.0 * k, 26.0 * k);
+        let (bg, fg) = if matches!(trip, trip::Row::Go(_)) {
+            (accent, [0x10, 0x10, 0x12])
+        } else {
+            (pal().track, pal().white)
+        };
+        let text = c.fitted(word, f, bw - 23.0 * k);
+        c.rounded(bx, by, bx + bw, by + bh, bh / 2.0, bg);
+        c.text(bx + 12.0 * k, small_top(cy, f), &text, f, fg);
+        end = bx - 10.0 * k;
+        if at.chosen {
+            confirm_glyph(c, d, bx - 8.0 * k, cy, k);
+            end -= confirm_width(c, d.device, &d.config, k) + 8.0 * k;
+        }
+    }
+    let room = end - x;
+    let lit = if word.is_some() {
+        pal().white
+    } else {
+        pal().muted
+    };
+    let name_f = paint::font(15.5 * k, 600);
+    let name = c.fitted(&name, name_f, room);
+    let top = small_top(cy - 9.0 * k, name_f);
+    c.text(x, top, &name, name_f, lit);
+    let sub_f = paint::font(13.0 * k, 400);
+    let sub = c.fitted(&about, sub_f, room);
+    c.text(x, small_top(cy + 10.0 * k, sub_f), &sub, sub_f, pal().muted);
+}
+
+/// What a trip's row says: its name, and the line under it.
+pub(crate) fn trip_words(lang: super::Lang, trip: &trip::Row) -> (String, String) {
+    let of = |kind: trip::Kind| {
+        checklist::text(
+            lang,
+            match kind {
+                trip::Kind::Route => "@trip_route",
+                trip::Kind::Tour => "@trip_tour",
+            },
+        )
+    };
+    match trip {
+        trip::Row::Go(kind) | trip::Row::Not(kind) => {
+            let (name, about) = of(*kind);
+            (name.to_owned(), about.to_owned())
+        }
+        trip::Row::Stop { kind, at, of: all } => {
+            let about = match kind {
+                trip::Kind::Route => {
+                    checklist::word(lang, "@aim_left").replacen("{}", &at.to_string(), 1)
+                }
+                trip::Kind::Tour => format!("{at} / {all}"),
+            };
+            (of(*kind).0.to_owned(), about)
+        }
+        trip::Row::Skip { place, far } => {
+            let now = checklist::word(lang, "@trip_now");
+            let about = match far {
+                Some(m) => format!("{now} · {}", super::guide::far_text(lang, *m)),
+                None => now.to_owned(),
+            };
+            (map::place_name(lang, *place), about)
+        }
+    }
+}
+
+/// The sign of a trip: a line between dots, on to the next (the route), or
+/// around to where it began (the tour).
+fn way_sign(c: &mut paint::Canvas, (cx, cy): (f32, f32), r: f32, around: bool, rgb: paint::Rgb) {
+    let t = r * 0.17;
+    let dots: &[(f32, f32)] = if around {
+        &[(0.0, -0.72), (0.72, 0.0), (0.0, 0.72), (-0.72, 0.0)]
+    } else {
+        &[(-0.75, 0.55), (-0.2, -0.45), (0.25, 0.45), (0.78, -0.55)]
+    };
+    let at = |(x, y): (f32, f32)| (cx + x * r, cy + y * r);
+    for two in dots.windows(2) {
+        c.line(at(two[0]), at(two[1]), t, rgb);
+    }
+    if around {
+        c.line(at(dots[3]), at(dots[0]), t, rgb);
+    }
+    for &dot in dots {
+        let (x, y) = at(dot);
+        c.disc(x, y, r * 0.24, rgb);
     }
 }
 
@@ -1015,6 +1135,7 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
         Item::View(simple) => {
             view_row(c, ["@view", "@view_simple", "@view_full"], *simple, at, d);
         }
+        Item::Trip(trip) => trip_row(c, trip, at, d),
         Item::Order(near) => {
             view_row(c, ["@order", "@order_name", "@order_far"], !near, at, d);
         }
@@ -1396,7 +1517,35 @@ pub(crate) fn sample_rows(d: &BoardData, w: f32, k: f32) -> Option<paint::Canvas
 
 /// A line's places in the order of how far they are, under what chooses it,
 /// `w` by `h`: made up, for what is new.
-pub(crate) fn sample_order(d: &BoardData, (w, h): Span, k: f32) -> Option<paint::Canvas> {
+pub(crate) fn sample_order(d: &BoardData, size: Span, k: f32) -> Option<paint::Canvas> {
+    sample_list(d, size, k, vec![Item::Order(true)])
+}
+
+/// The same under a trip through them, about to begin, or under way (`on`).
+pub(crate) fn sample_trip(d: &BoardData, size: Span, k: f32, on: bool) -> Option<paint::Canvas> {
+    use trip::{Kind, Row};
+    let layers = &map::data().layers;
+    let place = layers.iter().find(|l| l.key == "flamingos")?.places.start;
+    let rows = if on {
+        [
+            Row::Stop {
+                kind: Kind::Tour,
+                at: 3,
+                of: 10,
+            },
+            Row::Skip {
+                place,
+                far: Some(45),
+            },
+        ]
+    } else {
+        [Row::Go(Kind::Route), Row::Go(Kind::Tour)]
+    };
+    sample_list(d, size, k, rows.into_iter().map(Item::Trip).collect())
+}
+
+/// A line's places, made up, with `over` over them, the first of it chosen.
+fn sample_list(d: &BoardData, (w, h): Span, k: f32, over: Vec<Item>) -> Option<paint::Canvas> {
     let mut cv = paint::Canvas::new(w as u32, h as u32)?;
     cv.fill(pal().page);
     let layers = &map::data().layers;
@@ -1414,7 +1563,7 @@ pub(crate) fn sample_order(d: &BoardData, (w, h): Span, k: f32) -> Option<paint:
         })
     });
     let mut y = 12.0 * k;
-    for item in std::iter::once(Item::Order(true)).chain(places) {
+    for (i, item) in over.into_iter().chain(places).enumerate() {
         let ch = (item.height() - GAP) * k;
         // (Whole rows only.)
         if y + ch > h - 8.0 * k {
@@ -1426,7 +1575,7 @@ pub(crate) fn sample_order(d: &BoardData, (w, h): Span, k: f32) -> Option<paint:
             ch,
             k,
             x0: 0.0,
-            chosen: matches!(item, Item::Order(_)),
+            chosen: i == 0,
             shown: false,
         };
         row(&mut list, &item, &at, d);

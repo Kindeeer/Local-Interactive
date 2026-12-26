@@ -815,6 +815,58 @@ fn sign_at(c: &mut paint::Canvas, sign: Sign, (cx, cy): (f32, f32), s: f32, rgb:
     }
 }
 
+/// Made-up statistics of a save (for pictures: nobody's own).
+#[cfg(test)]
+pub(crate) fn sample_for_tests() -> HashMap<Single, u32> {
+    const HOUR: u32 = 3_600_000;
+    let km = |v: f32| (v * 1000.0).to_bits();
+    // The whole save's; Jason's; Lucia's (0: only the save's).
+    let told: [(&str, u32, u32, u32); 26] = [
+        ("time", 62 * HOUR + 1_440_000, 0, 0),
+        ("complete", 47.5f32.to_bits(), 0, 0),
+        ("strength", 0, 3, 2),
+        ("cardio", 0, 2, 4),
+        ("focus", 0, 3, 3),
+        ("weight", 0, 2, 2),
+        ("levelups", 0, 6, 7),
+        ("calm", 214, 0, 0),
+        ("rough", 96, 0, 0),
+        ("together", 9 * HOUR + 2_100_000, 0, 0),
+        ("hands", 5 * HOUR / 6, 0, 0),
+        ("walked", km(88.4), km(47.3), km(41.1)),
+        ("ran", km(143.6), km(71.4), km(72.2)),
+        ("swam", km(12.7), km(4.6), km(8.1)),
+        ("dived", km(5.3), km(1.8), km(3.5)),
+        ("drove", km(1286.0), km(704.5), km(581.5)),
+        ("sailed", km(97.2), km(58.9), km(38.3)),
+        ("flew", km(164.8), km(60.2), km(104.6)),
+        ("parachuted", km(6.4), km(2.3), km(4.1)),
+        ("cars", 318, 171, 147),
+        ("bikes", 64, 23, 41),
+        ("boats", 27, 16, 11),
+        ("helis", 14, 5, 9),
+        ("planes", 8, 3, 5),
+        ("carjacks", 143, 82, 61),
+        ("hotwired", 52, 31, 21),
+    ];
+    let mut out = HashMap::new();
+    for s in groups().iter().flat_map(|g| &g.stats) {
+        let (all, j, l) =
+            (told.iter().find(|t| t.0 == s.key)).map_or((1, 0, 0), |t| (t.1, t.2, t.3));
+        let mut put = |whose: u32, v: u32| {
+            if v > 0 {
+                out.insert((s.name, s.of, whose), v);
+            }
+        };
+        put(s.whose.unwrap_or(THE_SAVE), all);
+        if s.whose.is_none() {
+            put(JASON, j);
+            put(LUCIA, l);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

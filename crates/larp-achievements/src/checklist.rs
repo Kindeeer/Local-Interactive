@@ -413,6 +413,11 @@ pub(crate) fn stat_values() -> Option<HashMap<Single, u32>> {
     state().counts.as_ref().map(|c| c.stats.clone())
 }
 
+/// Whether the counts were read, so that what is had since is known.
+pub(crate) fn known() -> bool {
+    state().counts.is_some()
+}
+
 /// How the reading of the counts went.
 pub(crate) fn reading() -> Reading {
     state().reading
@@ -2641,6 +2646,15 @@ pub(crate) fn steps(config: &Config, query: &str, key: &str) -> (Option<Goal>, V
     // (Where nobody knows the player's place there is no nearest.)
     let order = query.is_empty() && map::me().is_some();
     let order = order.then_some(Item::Order(config.near_first));
+    // (A trip through its places, over them.)
+    let trips = if order.is_some() {
+        super::trip::rows(super::trip::Of::Line(goal.line.key))
+    } else {
+        Vec::new()
+    };
+    let order: Vec<Item> = (order.into_iter())
+        .chain(trips.into_iter().map(Item::Trip))
+        .collect();
     let mut out = Vec::new();
     if goal.line.by_number() {
         out.push(Item::Count(goal.clone()));
@@ -3181,6 +3195,10 @@ mod tests {
                             | "@n_cross"
                             | "@n_filter"
                             | "@n_pattern"
+                            | "@trip_route"
+                            | "@trip_tour"
+                            | "@n_trip"
+                            | "@n_skip"
                             | "@n_ticks"
                             | "@n_big"
                             | "@n_binds"

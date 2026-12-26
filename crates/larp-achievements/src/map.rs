@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::checklist::{self, Had};
-use super::{Config, Filter, Here, Item, Lang, folded, guide};
+use super::{Config, Filter, Here, Item, Lang, folded, guide, trip};
 
 pub(crate) mod cooldown;
 
@@ -1244,6 +1244,28 @@ fn layers_of(line: &str) -> impl Iterator<Item = (usize, &'static str)> {
         .map(move |i| (i, sub))
 }
 
+/// The places a trip through `of` can go to: things to be had, and not the
+/// story and its people (where they are is not told ahead).
+pub(crate) fn to_go(of: trip::Of) -> Vec<usize> {
+    let d = data();
+    let whole = |layers: Vec<usize>| layers.into_iter().map(|l| (l, "")).collect();
+    let layers: Vec<(usize, &str)> = match of {
+        trip::Of::Line(WEAPONS) => Vec::new(),
+        trip::Of::Line(line) => layers_of(line).collect(),
+        trip::Of::Page => whole(state().on().0.iter().copied().collect()),
+        trip::Of::Game => whole(over_for().0),
+    };
+    (layers.into_iter())
+        .filter(|&(l, _)| {
+            let l = &d.layers[l];
+            (l.ticks || !l.line.is_empty()) && !matches!(l.line, "story" | "tasks" | "strangers")
+        })
+        .flat_map(|(l, sub)| d.layers[l].places.clone().map(move |p| (p, sub)))
+        .filter(|&(p, sub)| sub.is_empty() || d.places[p].sub == sub)
+        .map(|(p, _)| p)
+        .collect()
+}
+
 /// The line of the checklist with the weapons: beside it is the map of the
 /// gun shops, and the weapon chosen.
 pub(crate) const WEAPONS: &str = "weapons";
@@ -2426,6 +2448,25 @@ const ANIMALS: &str = "@heat_animals";
 const VEHICLES: &str = "@heat_vehicles";
 
 impl Row {
+    /// Which one it is, whatever it says now.
+    pub(crate) fn ident(&self) -> String {
+        match self {
+            Row::Lock(_) => "lock".into(),
+            Row::HideDone(_) => "hide done".into(),
+            Row::Whole { group, on } => format!("whole {group:?} {on}"),
+            Row::Counted => "counted".into(),
+            Row::Group { group, .. } => format!("group {group}"),
+            Row::Layer { layer, .. } => format!("layer {layer}"),
+            Row::Heats { animals, .. } => format!("heats {animals}"),
+            Row::Kind { kind, .. } => format!("kind {kind}"),
+            Row::Species { species, .. } => format!("species {species}"),
+            Row::Spot(place) => format!("spot {}", data().places[*place].key),
+            Row::Place { place, .. } => format!("place {}", data().places[*place].key),
+            Row::Under { layer, .. } => format!("under {layer}"),
+            Row::Set { sub, place, .. } => format!("set {sub} {}", data().places[*place].layer),
+        }
+    }
+
     pub(crate) fn height(&self) -> f32 {
         match self {
             Row::Lock(_) | Row::HideDone(_) | Row::Whole { .. } | Row::Counted => 38.0,
@@ -2770,6 +2811,11 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
     let mut out = Vec::new();
     if query.is_empty() {
         out.push(Item::Map(Row::Lock(s.locked)));
+        // (Over what shows on the map: the trips through it.)
+        drop(s);
+        let trips = trip::rows(trip::Of::Page);
+        s = state();
+        out.splice(0..0, trips.into_iter().map(Item::Trip));
         for on in [true, false] {
             out.push(Item::Map(Row::Whole { group: None, on }));
         }

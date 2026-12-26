@@ -225,6 +225,10 @@ enum Line {
     HideDone,
     /// All of them on, or none.
     Whole,
+    /// A trip through what shows there: on, or no more.
+    Trip(trip::Kind),
+    /// The place a trip guides to now is left out.
+    Skip,
     /// A group's name, never chosen.
     Group(usize),
     Layer(usize),
@@ -234,7 +238,14 @@ enum Line {
 fn lines() -> &'static [Line] {
     static ALL: std::sync::OnceLock<Vec<Line>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
-        let mut all = vec![Line::Lock, Line::HideDone, Line::Whole];
+        let mut all = vec![
+            Line::Lock,
+            Line::HideDone,
+            Line::Whole,
+            Line::Trip(trip::Kind::Route),
+            Line::Trip(trip::Kind::Tour),
+            Line::Skip,
+        ];
         for (i, g) in map::data().groups.iter().enumerate() {
             let ours = g.layers.clone().filter(|&l| !map::games_own(l));
             let ours: Vec<Line> = ours.map(Line::Layer).collect();
@@ -362,6 +373,11 @@ fn chosen(line: Line) {
         Line::Lock => map::over_lock(),
         Line::HideDone => map::over_hide(),
         Line::Whole => map::over_whole(),
+        Line::Trip(kind) if trip::kind() == Some(kind) => guide::stop("the trip was ended"),
+        Line::Trip(kind) => {
+            trip::go(kind, trip::Of::Game);
+        }
+        Line::Skip => trip::skip(),
         Line::Layer(l) => map::over_layer(l),
         Line::Group(_) => {}
     }
@@ -471,8 +487,19 @@ pub(super) struct FilterFor {
     scroll: f32,
     layers: (Vec<usize>, bool, u64),
     locked: bool,
+    trip: TripFor,
     device: Device,
     k: u32,
+}
+
+/// What it says of a trip: which one goes on, the place it guides to, and
+/// whether one can begin.
+type TripFor = (Option<trip::Kind>, Option<usize>, bool);
+
+fn trip_for() -> TripFor {
+    let kind = trip::kind();
+    let to = kind.and_then(|_| guide::to());
+    (kind, to, kind.is_some() || trip::can())
 }
 
 /// What the filter shows, whatever its size: another, and it is to be
@@ -490,6 +517,11 @@ pub(super) fn filter_for(k: f32) -> FilterFor {
         scroll: if open { f.scroll } else { 0.0 },
         layers: map::over_for(),
         locked: map::over_locked(),
+        trip: if open {
+            trip_for()
+        } else {
+            (None, None, false)
+        },
         device: device_now(),
         k: k.to_bits(),
     }
@@ -629,22 +661,47 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
             Line::HideDone => of.layers.1,
             Line::Whole => all_on,
             Line::Layer(l) => of.layers.0.contains(&l),
-            Line::Group(_) => false,
+            Line::Trip(kind) => of.trip.0 == Some(kind),
+            Line::Skip | Line::Group(_) => false,
         };
         // (What the lock stops is grey.)
-        let stopped = of.locked && line != Line::Lock;
+        let stopped = match line {
+            Line::Lock => false,
+            Line::Trip(_) => !of.trip.2,
+            Line::Skip => of.trip.1.is_none(),
+            _ => of.locked,
+        };
         if line == Line::Lock {
             let rgb = if on { accent } else { pal().muted };
             cv.lock(x + 8.5 * k, cy, 18.0 * k, rgb, pal().page);
+        } else if line == Line::Skip {
+            let rgb = if stopped { pal().subtle } else { accent };
+            let t = 2.0 * k;
+            for dx in [3.5, 9.0] {
+                let tip = (x + (dx + 5.0) * k, cy);
+                cv.line((x + dx * k, cy - 5.0 * k), tip, t, rgb);
+                cv.line(tip, (x + dx * k, cy + 5.0 * k), t, rgb);
+            }
         } else {
             let tick = if stopped { pal().subtle } else { accent };
             tick_box(&mut cv, (x, cy), 17.0 * k, k, on, tick);
         }
         x += 26.0 * k;
+        let skipped;
         let name = match line {
             Line::Lock => checklist::word(lang, "@lock_layers"),
             Line::HideDone => checklist::word(lang, "@hide_done"),
             Line::Whole => checklist::word(lang, "@show_all"),
+            Line::Trip(trip::Kind::Route) => checklist::word(lang, "@trip_route"),
+            Line::Trip(trip::Kind::Tour) => checklist::word(lang, "@trip_tour"),
+            Line::Skip => {
+                let skip = checklist::word(lang, "@trip_skip");
+                skipped = match of.trip.1 {
+                    Some(p) => format!("{skip}: {}", map::place_name(lang, p)),
+                    None => skip.to_owned(),
+                };
+                &skipped
+            }
             Line::Layer(l) => {
                 let layer = &data.layers[l];
                 let style = Style::of_layer(layer);
@@ -732,6 +789,7 @@ pub(crate) fn filter_sample(c: &Config, k: f32) -> Option<(Canvas, f32)> {
         scroll: 0.0,
         layers: map::over_for(),
         locked: map::over_locked(),
+        trip: (None, None, true),
         device: device_now(),
         k: k.to_bits(),
     };
@@ -826,6 +884,7 @@ mod tests {
                 scroll: scrolled(lines(), at, 0.0),
                 layers: map::over_for(),
                 locked: false,
+                trip: (Some(trip::Kind::Tour), Some(700), true),
                 device,
                 k: 1f32.to_bits(),
             };
