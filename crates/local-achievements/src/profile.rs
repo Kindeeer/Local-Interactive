@@ -13,11 +13,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::Threading::{
-    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-};
-
-use crate::stats::{copy, regions};
+use crate::mem::{behind_the_game, copy, regions};
 
 /// The record's words that are the same always, by their place.
 const FIXED: [(usize, u32); 3] = [(5, 1), (11, 2), (12, 99)];
@@ -119,8 +115,7 @@ pub fn scores() -> [Option<f32>; 2] {
     if out.iter().any(Option::is_none) && !kept.looking && due {
         kept.looking = true;
         std::thread::spawn(|| {
-            // SAFETY: this thread's own priority.
-            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+            behind_the_game();
             let took = Instant::now();
             let at = look();
             tracing::info!(

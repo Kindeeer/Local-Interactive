@@ -13,6 +13,9 @@ larp-formats.workspace = true
 larp-opus.workspace = true
 rav1d.workspace = true
 tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+miniz_oxide = { version = "0.8.9", optional = true }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -25,6 +28,13 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(not(windows))'.dependencies]
+miniz_oxide = "0.8.9"
+
+[features]
+# Painted, on Windows too, as it is where there is no Windows: to be tried.
+portable = ["dep:miniz_oxide"]
 
 [lints]
 workspace = true

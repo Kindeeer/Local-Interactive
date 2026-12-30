@@ -10,7 +10,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::stats::copy;
+use crate::mem::copy;
 
 /// Where in the image the list is: room for so many, how many there are, and
 /// where they are.

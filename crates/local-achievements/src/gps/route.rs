@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use larp_achievements::Gps;
 
+use crate::mem::game;
+
 use super::way::{LEADS_TO, OWN, place_of};
 use super::{HAS_WAY, LOOKS_FOR_WAY, ask, known, read_into, read_u64};
 
@@ -185,16 +187,20 @@ impl Asked {
         };
         let mut request = self.request;
         request.to = &raw const to as usize;
-        type One = unsafe extern "system" fn(usize);
-        type Begin = unsafe extern "system" fn(usize, *const Request);
+        type One = unsafe extern "win64" fn(usize);
+        type Begin = unsafe extern "win64" fn(usize, *const Request);
         // SAFETY: as the caller has it; the game copies what it is given.
         unsafe {
             let lock: One = std::mem::transmute(image + LOCK);
             let unlock: One = std::mem::transmute(image + UNLOCK);
             let begin: Begin = std::mem::transmute(image + BEGIN);
-            lock(image + LOCKED);
-            begin(image + KEEPER, &raw const request);
-            unlock(image + LOCKED);
+            // (Nothing is asked where it could not be held.)
+            if game(image + LOCK, || lock(image + LOCKED)).is_some() {
+                game(image + BEGIN, || {
+                    begin(image + KEEPER, &raw const request);
+                });
+                game(image + UNLOCK, || unlock(image + LOCKED));
+            }
         }
     }
 }

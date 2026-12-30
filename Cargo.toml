@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# (Without the Linux mod, which has the letters and pictures read in another
+# way: `cargo build -p local-interactive-linux`.)
+default-members = [
+    "crates/larp-achievements",
+    "crates/larp-formats",
+    "crates/larp-opus",
+    "crates/local-achievements",
+]
 
 [workspace.package]
 version = "0.1.0"

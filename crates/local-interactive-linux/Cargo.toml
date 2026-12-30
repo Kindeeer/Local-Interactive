@@ -1,0 +1,36 @@
+[package]
+name = "local-interactive-linux"
+description = "Local-Interactive for PengVIn, the native Linux build: the same mod as local-achievements, on the host's own interface instead of Windows'. By Kindeeer."
+version = "6.0.0"
+authors = ["Kindeeer <https://github.com/Kindeeer>"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "local_interactive"
+crate-type = ["cdylib"]
+
+[features]
+# (The modules shared with the Windows mod know it.)
+pilot = []
+
+[dependencies]
+# (On Windows only the tests are built, with the letters and pictures read
+# as they are on Linux.)
+larp-achievements = { workspace = true, features = ["portable"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

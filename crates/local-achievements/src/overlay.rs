@@ -28,6 +28,9 @@ use windows_sys::Win32::UI::Input::XboxController::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+use crate::place::{bgra, guide_top, premultiplied, toast_place};
+use crate::trigger::Trigger;
+
 /// What the achievements asked to show.
 struct Shown {
     anchor: u8,
@@ -891,28 +894,6 @@ fn put(hwnd: HWND, x: i32, y: i32, w: u32, h: u32, pixels: &[u32]) {
     }
 }
 
-/// An image's pixel at `i` as premultiplied BGRA: where its mask has it,
-/// as opaque as its alpha says (wholly, without one); clear elsewhere.
-fn bgra(image: &Image, i: usize) -> u32 {
-    if image.mask.as_ref().is_some_and(|m| !m[i]) {
-        return 0;
-    }
-    let [r, g, b] = image.pixels[i];
-    let px = 0xFF00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
-    match image.alpha.as_ref().map(|a| u32::from(a[i])) {
-        Some(a) if a < 255 => premultiplied(px, a),
-        _ => px,
-    }
-}
-
-/// `px` (opaque or empty) at `alpha` of 255, premultiplied as the layered
-/// window wants it.
-fn premultiplied(px: u32, alpha: u32) -> u32 {
-    let a = (px >> 24) * alpha / 255;
-    let ch = |shift: u32| ((px >> shift) & 0xFF) * alpha / 255;
-    a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
-}
-
 /// Black, a little more than half opaque (premultiplied): the game under the
 /// editor of the places, as under a tool for screenshots.
 const DIM: u32 = 0x9C00_0000;
@@ -1382,75 +1363,6 @@ impl Drop for Sheet {
     }
 }
 
-/// Where the notice's window goes in a game of `w` x `h`: its place and
-/// size (as far as the game's edge it slides to, the same all along), and
-/// where the notice is in it at `slide`.
-struct Place {
-    window: (u32, u32, u32, u32),
-    at: (i64, i64),
-}
-
-/// At the corner or side `anchor`, or at the player's own `spot` (from
-/// where it slides in from the nearer side, left or right).
-fn toast_place(
-    anchor: u8,
-    spot: Option<(u16, u16)>,
-    slide: u32,
-    (iw, ih): (u32, u32),
-    (w, h): (u32, u32),
-) -> Option<Place> {
-    let inset = (28 * h).div_ceil(1080);
-    if iw + inset > w || ih + inset > h {
-        return None;
-    }
-    let gone = i64::from(page::SLIDE_GONE);
-    let slide = i64::from(slide).min(gone);
-    // Rounded up, so that gone is gone.
-    let off = |span: u32| (i64::from(span) * slide + gone - 1) / gone;
-    if let Some(spot) = spot {
-        let (x, y) = page::spot_place(spot, (iw, ih), (w, h));
-        return Some(if x + iw / 2 >= w / 2 {
-            let wide = w - x;
-            Place {
-                window: (x, y, wide, ih),
-                at: (off(wide), 0),
-            }
-        } else {
-            let wide = x + iw;
-            Place {
-                window: (0, y, wide, ih),
-                at: (i64::from(x) - off(wide), 0),
-            }
-        });
-    }
-    // From the edge it is nearest to; in the middle, from the top or bottom.
-    let (x, y) = page::notice_place((iw, ih), (w, h), anchor);
-    let (wide, down, up) = (x + iw, y + ih, h - y);
-    Some(if x == (w - iw) / 2 {
-        if y < h / 2 {
-            Place {
-                window: (x, 0, iw, down),
-                at: (0, i64::from(y) - off(down)),
-            }
-        } else {
-            Place {
-                window: (x, y, iw, up),
-                at: (0, off(up)),
-            }
-        }
-    } else if x < w / 2 {
-        Place {
-            window: (0, y, wide, ih),
-            at: (i64::from(x) - off(wide), 0),
-        }
-    } else {
-        Place {
-            window: (x, y, w - x, ih),
-            at: (off(w - x), 0),
-        }
-    })
-}
-
 /// Puts `image` on a sheet `w` wide at `at`, the rest of it clear.
 fn lay(sheet: &mut [u32], w: u32, image: &Image, at: (i64, i64), alpha: u32) {
     sheet.fill(0);
@@ -1718,17 +1630,6 @@ fn repaint_guide(hwnd: HWND) {
             spot,
         }));
     });
-}
-
-/// Where the arrow's top goes: `top` from the top, or `gap` under a notice
-/// reaching `low` down, while that leaves it on the game's upper half.
-fn guide_top(top: u32, gap: u32, low: u32, ih: u32, h: u32) -> u32 {
-    let under = low + gap;
-    if low > 0 && under + ih <= h / 2 {
-        under.max(top)
-    } else {
-        top
-    }
 }
 
 /// A button, key or click went down since the last look, with the game
@@ -2857,103 +2758,6 @@ fn tick() {
     }
 }
 
-/// A trigger's presses, as the page takes them: one press each time it
-/// goes down, also when it was let go only part of the way. A change must
-/// last a moment, and presses come at most so often: a trigger that shakes
-/// (DualSense's adaptive triggers) does not press again and again.
-struct Trigger {
-    state: Mutex<TriggerState>,
-    /// Presses not yet given to the page.
-    presses: std::sync::atomic::AtomicU32,
-    /// The last tick gave one (so the next gives none: the page sees each
-    /// press as down, then up).
-    pulsed: AtomicBool,
-}
-
-#[derive(Clone, Copy)]
-struct TriggerState {
-    down: bool,
-    /// The lowest (while up) or highest (while down) it went.
-    extreme: u8,
-    /// Since when it looks to have changed (down while up, up while down).
-    changing_since: Option<u64>,
-    /// When it last pressed, in ms.
-    pressed_at: Option<u64>,
-}
-
-/// How long a press or a let-go must last, and the least time between two
-/// presses, in ms.
-const TRIGGER_PRESS_MS: u64 = 16;
-const TRIGGER_RELEASE_MS: u64 = 40;
-const TRIGGER_EVERY_MS: u64 = 120;
-
-impl Trigger {
-    const fn new() -> Trigger {
-        Trigger {
-            state: Mutex::new(TriggerState {
-                down: false,
-                extreme: 0,
-                changing_since: None,
-                pressed_at: None,
-            }),
-            presses: std::sync::atomic::AtomicU32::new(0),
-            pulsed: AtomicBool::new(false),
-        }
-    }
-
-    /// A reading (0 up, 255 down) at `now` ms, as often as the pad is read.
-    fn sample(&self, value: u8, now: u64) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let st = &mut *state;
-        if st.down {
-            st.extreme = st.extreme.max(value);
-            // Up past a fifth, or back a quarter of the way from where it got.
-            let up = value < 48 || value.saturating_add(64) <= st.extreme;
-            match (up, st.changing_since) {
-                (false, _) => st.changing_since = None,
-                (true, None) => st.changing_since = Some(now),
-                (true, Some(since)) if now - since >= TRIGGER_RELEASE_MS => {
-                    st.down = false;
-                    st.extreme = value;
-                    st.changing_since = None;
-                }
-                (true, Some(_)) => {}
-            }
-        } else {
-            st.extreme = st.extreme.min(value);
-            // Down past a third, and a quarter of the way past where it
-            // rested.
-            let down = value > 84 && value >= st.extreme.saturating_add(64);
-            match (down, st.changing_since) {
-                (false, _) => st.changing_since = None,
-                (true, None) => st.changing_since = Some(now),
-                (true, Some(since)) if now - since >= TRIGGER_PRESS_MS => {
-                    st.down = true;
-                    st.extreme = value;
-                    st.changing_since = None;
-                    if st.pressed_at.is_none_or(|at| now - at >= TRIGGER_EVERY_MS) {
-                        st.pressed_at = Some(now);
-                        self.presses.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-                (true, Some(_)) => {}
-            }
-        }
-    }
-
-    /// Whether this tick shows a press.
-    fn pulse(&self) -> bool {
-        let was = self.pulsed.load(Ordering::Relaxed);
-        let now = !was
-            && self
-                .presses
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-                .is_ok();
-        self.pulsed.store(now, Ordering::Relaxed);
-        now
-    }
-}
-
 static LEFT_TRIGGER: Trigger = Trigger::new();
 static RIGHT_TRIGGER: Trigger = Trigger::new();
 
@@ -4033,7 +3837,7 @@ mod tests {
         ];
         for (anchor, spot) in (0..6).flat_map(|a| spots.map(|s| (a, s))) {
             let at = |slide| toast_place(anchor, spot, slide, image, game).unwrap();
-            let seen = |p: &Place| {
+            let seen = |p: &crate::place::Place| {
                 let part = |at: i64, size: u32, room: u32| {
                     ((at + i64::from(size)).min(i64::from(room)) - at.max(0)).max(0)
                 };
@@ -4114,39 +3918,5 @@ mod tests {
         println!("one frame's work: {:?}", start.elapsed() / 200);
         sheet.hide(toast);
         DONE.store(true, Ordering::Relaxed);
-    }
-
-    #[test]
-    fn a_trigger_let_go_part_way_presses_again() {
-        let t = Trigger::new();
-        let mut now = 0;
-        let mut feed = |values: &[u8], ms: u64| {
-            for &v in values {
-                t.sample(v, now);
-                now += ms;
-            }
-        };
-        // Down and held, then back to the middle only for a moment, down
-        // again; then a tap.
-        feed(&[0; 5], 4);
-        feed(&[220; 30], 4);
-        feed(&[120; 15], 4);
-        feed(&[240; 30], 4);
-        feed(&[0; 15], 4);
-        feed(&[200; 10], 4);
-        feed(&[0; 15], 4);
-        assert_eq!(t.presses.load(Ordering::Relaxed), 3);
-        let shown: Vec<bool> = (0..7).map(|_| t.pulse()).collect();
-        assert_eq!(shown, [true, false, true, false, true, false, false]);
-    }
-
-    #[test]
-    fn a_shaking_trigger_presses_once() {
-        let t = Trigger::new();
-        // Held down, shaking between 150 and 255 every 12 ms.
-        for i in 0..200u64 {
-            t.sample(if i % 3 == 0 { 150 } else { 255 }, i * 4);
-        }
-        assert_eq!(t.presses.load(Ordering::Relaxed), 1);
     }
 }

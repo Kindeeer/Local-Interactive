@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use larp_achievements::Over;
 
-use crate::stats::copy;
+use crate::mem::copy;
 use crate::straight::{ask, known};
 
 const EVERY: Duration = Duration::from_secs(3);

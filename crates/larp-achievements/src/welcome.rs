@@ -2941,6 +2941,7 @@ mod tests {
     /// Each page in every language, switches on and off: no text is cut,
     /// and what it shows to choose is what moving there reaches.
     #[test]
+    #[cfg_attr(feature = "portable", ignore = "measured with Windows' own letters")]
     fn every_page_is_painted() {
         let seen = reached();
         let mut cut = Vec::new();

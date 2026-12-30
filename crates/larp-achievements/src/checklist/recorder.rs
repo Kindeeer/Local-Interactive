@@ -132,6 +132,7 @@ fn port_name(file: &Path) -> Option<String> {
     })
 }
 
+#[cfg(windows)]
 fn local_time() -> String {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -145,6 +146,12 @@ fn local_time() -> String {
         "{}-{:02}-{:02} {:02}:{:02}:{:02}",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     )
+}
+
+#[cfg(not(windows))]
+fn local_time() -> String {
+    let [y, m, d, hh, mm, ss] = crate::unix::local_now().0;
+    format!("{y}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02}")
 }
 
 /// What the checklist makes of `counts` (they are its state's now).

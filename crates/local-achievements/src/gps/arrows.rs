@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use larp_achievements::ArrowColor;
 
+use crate::mem::game;
+
 use super::way::{Way, far};
 use super::{At, GROUND, ask, known, read_into, read_u32, read_u64};
 
@@ -218,7 +220,7 @@ impl Colours {
         let write = |at: usize, what: u32| {
             // SAFETY: read there as it was found, aligned, and the game's own
             // data of a kind it has no use for; on its thread.
-            unsafe { (at as *mut u32).write_volatile(what) };
+            unsafe { crate::mem::write(at, what) };
         };
         for (&(at, was), which) in self.names.iter().zip(WHICH) {
             write(at, colour.map_or(was, |c| names(c)[which]));
@@ -229,11 +231,11 @@ impl Colours {
     }
 }
 
-type MakeIt = unsafe extern "system" fn(*const Made) -> i32;
-type SizeIt = unsafe extern "system" fn(u32, f32, u32);
-type LookIt = unsafe extern "system" fn(u32, *const Looks);
-type TakeIt = unsafe extern "system" fn(u32, u8, u32, u8);
-type FadeIt = unsafe extern "system" fn(u32, f32);
+type MakeIt = unsafe extern "win64" fn(*const Made) -> i32;
+type SizeIt = unsafe extern "win64" fn(u32, f32, u32);
+type LookIt = unsafe extern "win64" fn(u32, *const Looks);
+type TakeIt = unsafe extern "win64" fn(u32, u8, u32, u8);
+type FadeIt = unsafe extern "win64" fn(u32, f32);
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
@@ -327,8 +329,9 @@ impl Arrow {
         if self.is_ours() {
             // SAFETY: as the caller has it, and there is one there.
             unsafe {
-                let take: TakeIt = std::mem::transmute(crate::here::image() + TAKE);
-                take(self.number, 0, 0, 1);
+                let at = crate::here::image() + TAKE;
+                let take: TakeIt = std::mem::transmute(at);
+                game(at, || take(self.number, 0, 0, 1));
             }
         }
     }
@@ -368,11 +371,11 @@ impl Arrow {
             let make: MakeIt = std::mem::transmute(image + MAKE);
             let look: LookIt = std::mem::transmute(image + LOOK);
             let size: SizeIt = std::mem::transmute(image + SIZE);
-            let number = u32::try_from(make(&raw const made))
+            let number = u32::try_from(game(image + MAKE, || make(&raw const made))?)
                 .ok()
                 .filter(|&n| n < ROOM)?;
-            look(number, &raw const looks);
-            size(number, LARGE, 0);
+            game(image + LOOK, || look(number, &raw const looks));
+            game(image + SIZE, || size(number, LARGE, 0));
             number
         };
         Some(Arrow {
@@ -538,8 +541,9 @@ impl Arrows {
                     .clamp(1.0, SHADES);
                 if a.shade != shade as u8 {
                     a.shade = shade as u8;
-                    let fade: FadeIt = std::mem::transmute(crate::here::image() + FADE);
-                    fade(a.number, shade / SHADES);
+                    let at = crate::here::image() + FADE;
+                    let fade: FadeIt = std::mem::transmute(at);
+                    game(at, || fade(a.number, shade / SHADES));
                 }
                 // The ground may be there by now.
                 let tried = |at| now.saturating_duration_since(at) > TRIES;

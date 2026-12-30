@@ -4498,6 +4498,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "portable", ignore = "measured with Windows' own letters")]
     fn what_a_step_is_about_fits_its_card() {
         // The card on the right of a page 1240 wide (a 1080p game's), as
         // the page paints it: two lines, one under when it has to be done.

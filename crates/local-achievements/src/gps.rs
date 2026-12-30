@@ -8,8 +8,11 @@
 //! that asks for its pad or its keys. While all of it is switched off
 //! nothing is read or asked.
 
+#[path = "gps/arrows.rs"]
 mod arrows;
+#[path = "gps/route.rs"]
 mod route;
+#[path = "gps/way.rs"]
 mod way;
 
 use std::sync::Mutex;
@@ -212,7 +215,7 @@ impl Zoom {
 fn write(at: usize, number: f32) {
     // SAFETY: readable a moment ago, aligned, and of what the game changes
     // itself, on its own thread.
-    unsafe { (at as *mut f32).write_volatile(number) };
+    unsafe { crate::mem::write(at, number.to_bits()) };
 }
 
 /// The vehicle's turn signals.

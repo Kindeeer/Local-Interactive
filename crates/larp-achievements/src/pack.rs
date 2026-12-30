@@ -11,7 +11,9 @@
 //! Photos that came after the pack are few, and are in the program itself
 //! (`photos-new.bin`), so that nobody needs the whole pack again for them.
 
-use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// The file's name.
@@ -182,11 +184,7 @@ fn map_file(path: &Path) -> Result<&'static [u8], String> {
 }
 
 #[cfg(not(windows))]
-fn map_file(path: &Path) -> Result<&'static [u8], String> {
-    std::fs::read(path)
-        .map(|b| &*Box::leak(b.into_boxed_slice()))
-        .map_err(|e| e.to_string())
-}
+use crate::unix::map_file;
 
 /// The names of the parts' files, where the source keeps them.
 #[cfg(test)]

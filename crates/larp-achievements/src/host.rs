@@ -179,6 +179,12 @@ pub trait Host: Send + Sync {
     fn profile(&self) -> [Option<f32>; 2] {
         [None, None]
     }
+    /// Plays a WAV (16 bits, as loud as it is to be), in place of the one
+    /// that plays; false: the program has no way of its own, and Windows
+    /// plays it.
+    fn play(&self, _wav: &'static [u8]) -> bool {
+        false
+    }
     /// Opens a web page in the user's browser; nothing else goes online.
     fn open_page(&self, _url: &str) {}
     /// Where notices show: 0 top right, 1 top left, 2 bottom right, 3 bottom left.

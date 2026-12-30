@@ -190,11 +190,12 @@ pub unsafe fn ask(at: usize, arguments: &[u64]) -> [u64; 4] {
     };
     // SAFETY: as the caller has it.
     unsafe {
-        let f: unsafe extern "system" fn(*mut Call) =
-            std::mem::transmute(crate::here::image() + at);
-        f(&raw mut call);
+        let at = crate::here::image() + at;
+        let f: unsafe extern "win64" fn(*mut Call) = std::mem::transmute(at);
+        crate::mem::game(at, || f(&raw mut call));
+        // (Written by the call, by an address it was told.)
+        (&raw const returns.0).read_volatile()
     }
-    returns.0
 }
 
 /// Where the destination is, if there is one. On the game's thread.

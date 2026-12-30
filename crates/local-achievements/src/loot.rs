@@ -80,8 +80,8 @@ struct Gathered {
 #[repr(C, align(16))]
 struct Point([f32; 4]);
 
-type Gather = unsafe extern "system" fn(*mut Gathered, u32, *const Point, f32);
-type Refer = unsafe extern "system" fn(usize, *mut [u64; 2], u32);
+type Gather = unsafe extern "win64" fn(*mut Gathered, u32, *const Point, f32);
+type Refer = unsafe extern "win64" fn(usize, *mut [u64; 2], u32);
 
 fn ms_now() -> u64 {
     static AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -148,7 +148,10 @@ unsafe fn things() -> Option<([f32; 3], Vec<Thing>)> {
     // SAFETY: as the caller has it; there is room for all it gathers.
     let refer = unsafe {
         let gather: Gather = std::mem::transmute(image + GATHER);
-        gather(&raw mut *room, OBJECTS, &point, larp_achievements::AROUND);
+        let room = &raw mut *room;
+        crate::mem::game(image + GATHER, || {
+            gather(room, OBJECTS, &point, larp_achievements::AROUND);
+        })?;
         std::mem::transmute::<usize, Refer>(image + REFER)
     };
     let n = (room.n as usize).min(MOST);
@@ -157,7 +160,7 @@ unsafe fn things() -> Option<([f32; 3], Vec<Thing>)> {
         .filter_map(|&thing| {
             let mut e = [0u64; 2];
             // SAFETY: one of the game's, gathered just now on its thread.
-            unsafe { refer(thing, &raw mut e, 2) };
+            unsafe { crate::mem::game(image + REFER, || refer(thing, &raw mut e, 2)) }?;
             if !there(e) {
                 return None;
             }

@@ -13,6 +13,7 @@
 //! the temporary folder. Where the build has the achievements built in
 //! (VODKA with them), the mod stands aside.
 
+mod clocks;
 mod drawn;
 mod game_map;
 mod gps;
@@ -22,8 +23,10 @@ mod icons;
 mod input;
 mod knows;
 mod leap;
+mod list;
 mod loot;
 mod mark;
+mod mem;
 mod mouse;
 mod native;
 mod opened;
@@ -31,11 +34,13 @@ mod overlay;
 mod pause;
 #[cfg(feature = "pilot")]
 mod pilot;
+mod place;
 mod profile;
 mod ps;
 mod stats;
 mod straight;
 mod tele;
+mod trigger;
 
 /// The pictures and sounds the DLL carries (`build.rs`).
 mod bundle {

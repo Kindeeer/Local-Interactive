@@ -32,13 +32,8 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use larp_achievements::{Counts, Single, Wanted};
-use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
-};
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-};
+
+use crate::mem::{behind_the_game, copy, regions};
 
 /// The statistic whose rows are the checklist's lines, each with its share
 /// done in percent.
@@ -64,9 +59,6 @@ const YES_OR_NO: [u32; 13] = [
 ];
 /// And the one that is a number of two bytes.
 const OF_TWO_BYTES: u32 = 0x44c9_b543;
-/// Smaller memory regions are not the game's heaps, nor larger ones.
-const LEAST: usize = 1 << 16;
-const MOST: usize = 1 << 32;
 const CHUNK: usize = 1 << 20;
 /// So far to either side of what the game put together as it saved it is
 /// looked again.
@@ -1648,62 +1640,12 @@ fn nowhere() -> bool {
     false
 }
 
-/// The game's own heaps: private memory it reads and writes, what is next to
-/// each other as one.
-pub(crate) fn regions() -> Vec<(usize, usize)> {
-    let mut out: Vec<(usize, usize)> = Vec::new();
-    let mut at = 0x1_0000usize;
-    loop {
-        // SAFETY: plain numbers, filled in by the query.
-        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: a query of this process's own address space.
-        let got = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
-        if got == 0 || info.RegionSize == 0 {
-            break;
-        }
-        let base = info.BaseAddress as usize;
-        if info.State == MEM_COMMIT
-            && info.Type == MEM_PRIVATE
-            && info.Protect == PAGE_READWRITE
-            && info.RegionSize <= MOST
-        {
-            match out.last_mut() {
-                Some(last) if last.0 + last.1 == base => last.1 += info.RegionSize,
-                _ => out.push((base, info.RegionSize)),
-            }
-        }
-        let Some(next) = base.checked_add(info.RegionSize) else {
-            break;
-        };
-        at = next;
-    }
-    out.retain(|r| r.1 >= LEAST);
-    out
-}
-
 fn memory() -> Memory<'static> {
     Memory {
         regions: regions(),
         copy: &copy,
         until: None,
     }
-}
-
-/// Copies the memory at `base` into `to`: through the system, so that a
-/// region the game frees meanwhile is a failure and not a crash.
-pub(crate) fn copy(base: usize, to: &mut [u8]) -> bool {
-    let mut got = 0usize;
-    // SAFETY: this process's memory, into a buffer of its stated length.
-    let ok = unsafe {
-        ReadProcessMemory(
-            GetCurrentProcess(),
-            base as *const _,
-            to.as_mut_ptr().cast(),
-            to.len(),
-            &mut got,
-        )
-    };
-    ok != 0 && got == to.len()
 }
 
 /// What is asked of the thread that reads.
@@ -2246,8 +2188,7 @@ fn kept_regions(
 }
 
 fn run() {
-    // SAFETY: this thread's own priority.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    behind_the_game();
     let mut looks: Option<Looks> = None;
     // When the last looks began.
     let mut last: Option<Instant> = None;
@@ -3953,10 +3894,11 @@ mod tests {
     }
 
     /// The whole way, in this process's own memory.
+    #[cfg(windows)]
     #[test]
     fn it_is_found_in_the_running_process() {
         use windows_sys::Win32::System::Memory::{
-            MEM_RELEASE, MEM_RESERVE, VirtualAlloc, VirtualFree,
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
         };
         let size = 2 << 20;
         // SAFETY: memory of our own, written within its size, freed at the

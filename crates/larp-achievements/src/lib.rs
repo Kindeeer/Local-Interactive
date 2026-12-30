@@ -74,6 +74,8 @@ mod sizes;
 mod stats_page;
 mod store;
 mod trip;
+#[cfg(not(windows))]
+mod unix;
 mod welcome;
 mod went;
 
@@ -1113,12 +1115,19 @@ pub(crate) fn game_lang() -> Lang {
 }
 
 /// The Windows user's language; English for one this has no words for.
+#[cfg(windows)]
 fn windows_lang() -> Lang {
     use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
     let mut buf = [0u16; 85];
     // SAFETY: a buffer of its stated length.
     let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
     lang_of(&String::from_utf16_lossy(&buf[..(len.max(1) as usize - 1)]))
+}
+
+/// The user's language, where there is no Windows.
+#[cfg(not(windows))]
+fn windows_lang() -> Lang {
+    lang_of(&unix::locale())
 }
 
 /// A language's own name for itself.
@@ -4401,6 +4410,13 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 /// The local time's offset from UTC now, in seconds.
+#[cfg(not(windows))]
+fn local_offset() -> i64 {
+    unix::local_now().1
+}
+
+/// The local time's offset from UTC now, in seconds.
+#[cfg(windows)]
 fn local_offset() -> i64 {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
@@ -11595,6 +11611,7 @@ fn board_wheel(delta: i16) {
 /// The game window's messages while the page shows: the cursor shows as an
 /// arrow, and the mouse is the page's (the title gets none of it).
 // The window is the caller's own (its window procedure passes it on).
+#[cfg(windows)]
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn window_message(
     hwnd: *mut std::ffi::c_void,
@@ -11627,13 +11644,6 @@ pub fn window_message(
             Some(1)
         }
         wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN => {
-            if message == wm::WM_LBUTTONDOWN {
-                note_mouse();
-            } else if wparam & 1 == 0 {
-                // (MK_LBUTTON: let go where the page did not see it.)
-                map_let_go();
-                arrange_let_go();
-            }
             let mut r = RECT {
                 left: 0,
                 top: 0,
@@ -11645,7 +11655,12 @@ pub fn window_message(
             let (x, y) = (lparam as u16 as i16, (lparam >> 16) as u16 as i16);
             let nx = f32::from(x) / (r.right - r.left).max(1) as f32;
             let ny = f32::from(y) / (r.bottom - r.top).max(1) as f32;
-            board_pointer(nx, ny, message == wm::WM_LBUTTONDOWN);
+            page_mouse(if message == wm::WM_LBUTTONDOWN {
+                Mouse::Press(nx, ny)
+            } else {
+                // (MK_LBUTTON.)
+                Mouse::Move(nx, ny, wparam & 1 != 0)
+            });
             Some(0)
         }
         wm::WM_CHAR => {
@@ -11653,25 +11668,15 @@ pub fn window_message(
             Some(0)
         }
         wm::WM_MOUSEWHEEL => {
-            note_mouse();
-            board_wheel((wparam >> 16) as u16 as i16);
+            page_mouse(Mouse::Wheel((wparam >> 16) as u16 as i16));
             Some(0)
         }
         wm::WM_RBUTTONDOWN => {
-            // (Out of the editor of the places, back to what opened it.)
-            let mut b = board();
-            if b.arrange.is_some() {
-                leave_arrange(&mut b);
-                drop(b);
-                show_board();
-            } else {
-                b.close();
-            }
+            page_mouse(Mouse::Right);
             Some(0)
         }
         wm::WM_LBUTTONUP => {
-            map_let_go();
-            arrange_let_go();
+            page_mouse(Mouse::Release);
             Some(0)
         }
         wm::WM_LBUTTONDBLCLK
@@ -11682,6 +11687,61 @@ pub fn window_message(
         | wm::WM_XBUTTONUP => Some(0),
         _ => None,
     }
+}
+
+/// What the mouse did over the page; where it is in parts of the game's
+/// width and height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mouse {
+    /// It moved, its left button held or not.
+    Move(f32, f32, bool),
+    Press(f32, f32),
+    Release,
+    Right,
+    /// Its wheel turned: 120 a notch, up is more.
+    Wheel(i16),
+}
+
+/// The mouse was used while the page shows.
+pub fn page_mouse(what: Mouse) {
+    match what {
+        Mouse::Move(x, y, held) => {
+            if !held {
+                // (Let go where the page did not see it.)
+                map_let_go();
+                arrange_let_go();
+            }
+            board_pointer(x, y, false);
+        }
+        Mouse::Press(x, y) => {
+            note_mouse();
+            board_pointer(x, y, true);
+        }
+        Mouse::Release => {
+            map_let_go();
+            arrange_let_go();
+        }
+        Mouse::Right => {
+            // (Out of the editor of the places, back to what opened it.)
+            let mut b = board();
+            if b.arrange.is_some() {
+                leave_arrange(&mut b);
+                drop(b);
+                show_board();
+            } else {
+                b.close();
+            }
+        }
+        Mouse::Wheel(by) => {
+            note_mouse();
+            board_wheel(by);
+        }
+    }
+}
+
+/// A character was typed while the page shows.
+pub fn page_char(code: u32) {
+    board_char(code);
 }
 
 /// The mouse was used on the page: its prompts become the keyboard's.
@@ -15978,6 +16038,7 @@ fn platinum_chime() -> &'static [u8] {
 }
 
 // SAFETY (declaration): `PlaySoundW`'s signature as in Windows' `mmsystem.h`.
+#[cfg(windows)]
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn PlaySoundW(sound: *const u16, module: isize, flags: u32) -> i32;
@@ -16068,8 +16129,11 @@ fn play_sound(tone: Tone) {
 
 /// Plays a WAV as loud as the settings have it, in place of what plays.
 fn play(sound: &'static [u8]) {
+    #[cfg(windows)]
     const SND_ASYNC: u32 = 0x0001;
+    #[cfg(windows)]
     const SND_NODEFAULT: u32 = 0x0002;
+    #[cfg(windows)]
     const SND_MEMORY: u32 = 0x0004;
     // (The tests are not to be heard.)
     if !is_wav(sound) || cfg!(test) {
@@ -16093,7 +16157,11 @@ fn play(sound: &'static [u8]) {
             }
         }
     };
+    if host().play(sound) {
+        return;
+    }
     // SAFETY: a WAV in memory that lives as long as the process.
+    #[cfg(windows)]
     unsafe {
         PlaySoundW(
             sound.as_ptr().cast(),

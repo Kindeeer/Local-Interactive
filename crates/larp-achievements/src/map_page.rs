@@ -128,6 +128,18 @@ fn tile_file(z: u32, x: usize, y: usize) -> Result<&'static [u8], u32> {
     Err(WATER)
 }
 
+/// Some of the map's tiles and its signs, as they are in the file.
+#[cfg(all(test, any(not(windows), feature = "portable")))]
+pub(crate) fn some_pictures() -> Vec<&'static [u8]> {
+    let tiles = (0..counts()[0]).step_by(190).filter_map(|i| {
+        let at = HEAD + i * 12;
+        FILE.get(word(at + 4)..word(at + 4) + word(at + 8))
+            .filter(|b| !b.is_empty())
+    });
+    let signs = (0..counts()[2]).step_by(9).map(|i| blob(Blob::Icon(i)));
+    tiles.chain(signs).collect()
+}
+
 mod beside;
 mod details;
 mod gps;
@@ -1874,6 +1886,9 @@ pub(crate) fn no_pack(c: &mut Canvas, d: &BoardData, (x0, x1): (f32, f32), k: f3
         return;
     }
     let name = c.fitted(name, name_f, room);
+    // (Beside this mod's own file, whatever that is called here.)
+    #[cfg(not(windows))]
+    let detail = &detail.replace("local_achievements.dll", "liblocal_interactive.so");
     let lines = wrapped(c, detail, detail_f, room, 3);
     // In the middle of the header, above its bar.
     let tall = 38.0 * k + lines.len() as f32 * 17.0 * k;
