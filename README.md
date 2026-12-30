@@ -9,6 +9,8 @@ A 100% checklist that ticks itself, a full map with thousands of photos and GPS,
 
 **Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[Download](../../releases/latest)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
+> ⭐ **Enjoying the mod?** Please leave a star here on GitHub and a heart on [PortWatch](https://portwatch-vi.xyz/mods/#local-achievements). It takes a few seconds, and it shows me that somebody out there really uses it. Thank you! ~ Kindeeer
+
 [What's new](#whats-new-in-520) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
 
 Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
@@ -35,7 +37,7 @@ No account, no internet, no ads. Your saves are never touched.
 
 ## What's new in 5.2.0
 
-> **⚠️ NOT TESTED IN THE GAME YET.** Because of technical problems on my PC I could not test 5.2.0 in the game itself. The automatic tests of the mod passed, but Route and Tour have not been tried in real play. If something does not work, please tell me in the [issues](https://github.com/Kindeeer/Local-Interactive/issues), any feedback is welcome! The version that was tested in the game is [5.1.1](https://github.com/Kindeeer/Local-Interactive/releases/tag/v5.1.1).
+> Route and Tour are new. If something does not work, please tell me in the [issues](https://github.com/Kindeeer/Local-Interactive/issues), any feedback is welcome!
 
 - **Route.** Start it once and just drive: the way to the nearest thing you still need is set by itself, and once you have it, the way to the next one. Until nothing is left, or until you stop it.
 - **Tour.** The same, for the 10 nearest ones. Good for an evening.
