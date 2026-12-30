@@ -63,6 +63,12 @@ No account, no internet, no ads. Your saves are never touched.
 - **Fixed:** the mod's icons no longer cover the lists the game's map opens on its left.
 - **On Linux, too**, as a test version. See [Linux](#linux-test-version).
 
+| | |
+|---|---|
+| ![The album](assets/portwatch/gallery-24-album.png) | ![Better GPS](assets/portwatch/gallery-25-better-gps.png) |
+| ![Icon and window looks](assets/portwatch/gallery-23-themes.png) | ![Area by area](assets/portwatch/gallery-26-areas.png) |
+| ![Your own route](assets/portwatch/gallery-27-own-route.png) | ![The map at night, with your trail](assets/portwatch/gallery-28-night-map.png) |
+
 Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack you have stays as it is. See [How to update](#how-to-update).
 
 ## What came in 5.2.0
