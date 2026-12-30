@@ -19,6 +19,9 @@ const MAP: usize = 0x74f_c260;
 const OPEN: usize = 0x40d;
 /// The number of the game's own sign that is pointed at; 0: none is.
 const SIGN: usize = 0x4bc;
+/// How deep the player is in the open map's menu: 1 on the map itself, 2 in
+/// the lists the strip on its left opens to.
+const DEEP: usize = 0x98f_8054;
 /// What listens to the game's events, and among it the map's camera: by the
 /// event's number, in a table of chains.
 const LISTENERS: usize = 0x7f0_0518;
@@ -223,6 +226,11 @@ pub fn pointed_at() -> Option<u32> {
         .filter(|&sign| sign != 0)
 }
 
+/// Whether the strip on the open map's left is opened to its lists.
+fn strip_open(image: usize) -> bool {
+    read_u32(image + DEEP).is_some_and(|deep| (2..16).contains(&deep))
+}
+
 /// How it shows now; None: it does not, or a building's inside does.
 fn read((camera, on): (usize, usize)) -> Option<GameMap> {
     if byte(camera + INSIDE)? != 0 || read_u32(camera + OPENS)? != 0 {
@@ -250,6 +258,7 @@ fn read((camera, on): (usize, usize)) -> Option<GameMap> {
     let mut map = known?;
     let sign = pointed_at();
     map.on_its_sign = sign.is_some();
+    map.strip_open = strip_open(crate::here::image());
     map.of_ours = sign.and_then(crate::icons::place_of);
     Some(map)
 }

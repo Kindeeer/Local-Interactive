@@ -243,6 +243,12 @@ pub fn wait_here() {
     stand();
     crate::straight::on_the_games_thread();
     crate::icons::on_the_games_thread();
+    crate::loot::on_the_games_thread();
+    crate::gps::on_the_games_thread();
+    crate::tele::on_the_games_thread();
+    crate::knows::on_the_games_thread();
+    #[cfg(feature = "pilot")]
+    crate::pilot::on_the_games_thread();
 }
 
 /// Comes back once the game may go on.
@@ -467,6 +473,9 @@ pub fn tick() -> bool {
     }
     if was == Is::Idle && !open {
         crate::input::look();
+        crate::loot::tick();
+        crate::opened::tick();
+        crate::knows::tick();
         (s.again, s.weapon) = (false, false);
         PICTURED.store(false, Ordering::Release);
         return (GOING.swap(u8::from(dark), Ordering::AcqRel) != 0) != dark;

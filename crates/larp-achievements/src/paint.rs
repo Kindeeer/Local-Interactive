@@ -648,13 +648,15 @@ impl Canvas {
                 self.dc,
                 u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
             );
-            TextOutW(
-                self.dc,
-                x.round() as i32,
-                top.round() as i32,
-                wide.as_ptr(),
-                wide.len() as i32,
-            );
+            for _ in 0..=u8::from(super::gui::thickened([r, g, b])) {
+                TextOutW(
+                    self.dc,
+                    x.round() as i32,
+                    top.round() as i32,
+                    wide.as_ptr(),
+                    wide.len() as i32,
+                );
+            }
         }
     }
 
@@ -677,6 +679,17 @@ impl Canvas {
             }
         }
         "…".to_owned()
+    }
+
+    /// Fills this picture with what `other` has from `(x, y)` on.
+    pub(crate) fn copy(&mut self, other: &mut Canvas, x: f32, y: f32) {
+        let (w, ow) = (self.w as usize, other.w as usize);
+        let (x, y) = (x.round().max(0.0) as usize, y.round().max(0.0) as usize);
+        let n = w.min(ow.saturating_sub(x));
+        let from = other.words().chunks_exact(ow).skip(y);
+        for (to, from) in self.words().chunks_exact_mut(w).zip(from) {
+            to[..n].copy_from_slice(&from[x.min(ow)..][..n]);
+        }
     }
 
     /// `other` put on this picture with its top left at `(x, y)` (cut at

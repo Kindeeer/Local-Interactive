@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use super::checklist::{self, Single};
 use super::checklist_page::{self, Row, Span, card};
-use super::{BoardData, Item, Lang, Place, accent_of, folded, map, paint, pal, small_top};
+use super::{BoardData, Item, Lang, Place, accent_of, folded, gui, map, paint, pal, small_top};
 
 /// Whose the statistics of the whole save are, and of each of the two.
 const THE_SAVE: u32 = 0x5b5e_effe;
@@ -597,7 +597,7 @@ fn of_most_drawn(
     let (bg, rgb) = if all {
         (accent, pal().page)
     } else {
-        (paint::rgb(0x2A2A36), pal().muted)
+        (empty(), pal().muted)
     };
     c.rounded(x0, cy - tall / 2.0, end, cy + tall / 2.0, tall / 2.0, bg);
     c.text(x0 + pad, small_top(cy, f), &text, f, rgb);
@@ -645,16 +645,14 @@ fn profile_row(
         } else {
             0.0
         };
-        let fill = if i == level {
-            paint::rgb(l.1)
-        } else {
-            unreached(paint::rgb(l.1))
-        };
+        let own = gui::word(paint::rgb(l.1));
+        let fill = if i == level { own } else { unreached(own) };
         c.rounded(x0, by - bh / 2.0, x1 - gap, by + bh / 2.0, 2.0 * k, fill);
     }
     let mx = at_x(score.clamp(LEVELS_OF_PROFILE[0].0, BEST));
     c.disc(mx, by, 7.0 * k, pal().page);
-    c.disc(mx, by, 5.0 * k, [0xff; 3]);
+    let dot = if gui::worn() { pal().white } else { [0xff; 3] };
+    c.disc(mx, by, 5.0 * k, dot);
     // How far the next level is.
     if let Some(next) = LEVELS_OF_PROFILE.get(level + 1) {
         let who = usize::from(s.who == "Lucia");
@@ -672,12 +670,21 @@ fn profile_row(
 
 /// A level of the profile's colour.
 fn accent_of_level(level: usize) -> paint::Rgb {
-    paint::rgb(LEVELS_OF_PROFILE[level.min(3)].1)
+    gui::word(paint::rgb(LEVELS_OF_PROFILE[level.min(3)].1))
 }
 
-/// What is not reached yet of a level's colour: darker, so it reads as empty.
+/// What is not reached yet of a level's colour: nearer to the empty bar's.
 fn unreached(rgb: paint::Rgb) -> paint::Rgb {
-    paint::mix(paint::rgb(0x2A2A36), rgb, 0.28)
+    paint::mix(empty(), rgb, 0.28)
+}
+
+/// An empty bar's colour.
+fn empty() -> paint::Rgb {
+    if gui::worn() {
+        pal().track
+    } else {
+        paint::rgb(0x2A2A36)
+    }
 }
 
 /// A fitness level: its sign in a dark disc ringed by four quarters, its
@@ -689,6 +696,8 @@ fn level_row(c: &mut paint::Canvas, s: &Shown, at: &Row, accent: paint::Rgb) {
         return;
     };
     card(c, at, 0.0, pal().card, accent);
+    // (The sign is on a dark disc in every theme.)
+    let (on_disc, rgb) = (rgb, gui::word(rgb));
     let lit = |i: u32| {
         if i < u32::from(level) {
             rgb
@@ -701,7 +710,7 @@ fn level_row(c: &mut paint::Canvas, s: &Shown, at: &Row, accent: paint::Rgb) {
     // The disc, its sign and the quarters round it.
     let (ix, r) = (34.0 * k, 13.0 * k);
     c.disc(ix, my, r, paint::rgb(0x3B3B3F));
-    sign_at(c, sign, (ix, my), 0.95 * k, rgb);
+    sign_at(c, sign, (ix, my), 0.95 * k, on_disc);
     for i in 0..LEVELS {
         quarter(c, (ix, my), 17.0 * k, 3.0 * k, i, lit(i));
     }
@@ -714,7 +723,11 @@ fn level_row(c: &mut paint::Canvas, s: &Shown, at: &Row, accent: paint::Rgb) {
     }
     for i in 1..LEVELS {
         let x = x0 + i as f32 * seg;
-        let dark = paint::rgb(0x21212D);
+        let dark = if gui::worn() {
+            pal().card
+        } else {
+            paint::rgb(0x21212D)
+        };
         c.rect(
             x - 0.75 * k,
             my - sh / 2.0,

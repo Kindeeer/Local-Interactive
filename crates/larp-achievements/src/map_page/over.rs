@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use super::beside::{
     FilterFor, Slab, card_about, card_place, filter_for, filter_picture, filter_place, filter_put,
+    shared,
 };
 use super::details::{
-    Painted, TALL, darker, details_card, details_put, painted_card, painted_of, points_at,
+    Painted, TALL, darker, details_card, details_open, details_put, details_wide, painted_card,
+    painted_of, points_at,
 };
 use super::*;
 use crate::config;
@@ -25,6 +27,8 @@ pub struct GameMap {
     pointer: (f32, f32),
     /// The game points at a sign of its own: its card about that shows.
     pub on_its_sign: bool,
+    /// Whether the strip on its left is opened to its lists.
+    pub strip_open: bool,
     /// That sign is one of ours, of this place.
     pub of_ours: Option<usize>,
 }
@@ -68,6 +72,7 @@ impl GameMap {
             size,
             pointer: (on(pointer.0, drawn.0), on(pointer.1, drawn.1)),
             on_its_sign: false,
+            strip_open: false,
             of_ours: None,
         };
         let (x, y) = map.at(middle)?;
@@ -83,6 +88,7 @@ impl GameMap {
             size,
             pointer: (0.5, 0.5),
             on_its_sign: false,
+            strip_open: false,
             of_ours: None,
         };
         let sane = |v: f32| (100.0..=16_384.0).contains(&v);
@@ -107,6 +113,12 @@ impl GameMap {
         Some((x * self.size.0, y * self.size.1))
     }
 
+    /// Its ground, `z` high, on a picture that has `by` pixels for each of
+    /// its own from `from` on.
+    pub(super) fn ground(&self, z: f32, by: (f32, f32), from: (f32, f32)) -> rounds::Ground {
+        rounds::Ground::tilted(&self.to, z, by, from)
+    }
+
     /// Where a place is on it, 0 to 1 of its width and height (beyond that
     /// it does not show); None: behind who looks.
     fn at(&self, [x, y, z]: [f32; 3]) -> Option<(f32, f32)> {
@@ -126,6 +138,7 @@ impl GameMap {
             size: next.size,
             pointer: next.pointer,
             on_its_sign: next.on_its_sign,
+            strip_open: next.strip_open,
             of_ours: next.of_ours,
         }
     }
@@ -228,6 +241,22 @@ fn over_its_card((x, y): (f32, f32), p: (f32, f32), wide: f32, text: f32) -> boo
     (from..to).contains(&beside) && (y - p.1).abs() < high
 }
 
+/// Where that card may be, the pointer at `p`: at its right, and at its left
+/// where the longest has no room there. Of a sign of `ours` it is a name
+/// alone.
+fn its_card(p: (f32, f32), wide: f32, text: f32, ours: Option<usize>) -> [[f32; 4]; 2] {
+    let (from, to) = (ITS_CARD.0, ITS_CARD.1 * text);
+    let high = if ours.is_some() { 34.0 } else { ITS_CARD.2 } * text;
+    let (top, bottom) = (p.1 - high, p.1 + high);
+    let right = [p.0 + from, top, p.0 + to, bottom];
+    let left = [p.0 - to, top, p.0 - from, bottom];
+    if p.0 + to <= wide {
+        [right, right]
+    } else {
+        [right, left]
+    }
+}
+
 /// A pin near the pointer: its place, how far from it in units, and where in
 /// the world the map's middle has to go for the pin to be there.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -249,9 +278,11 @@ pub(super) struct Found {
     /// The places, and what they were found for: the layers and the
     /// checklist's changes.
     pub(super) lists: map::Lists,
-    of: Option<(Vec<usize>, bool, u64)>,
+    of: Option<map::Over>,
     /// Which stand for which, at so many metres a unit.
     pub(super) bunches: (f32, Vec<map::Bunch>),
+    /// How large the pins were then, in percent.
+    size: u8,
 }
 
 impl Found {
@@ -263,11 +294,13 @@ impl Found {
         let changes = now.2;
         now.1 |= only;
         if self.of.as_ref() != Some(&now) {
-            self.lists = map::over(&now.0, now.1);
+            self.lists = map::over(&now.0, now.1, &now.3);
             self.of = Some(now);
             self.bunches = (0.0, Vec::new());
         }
-        if self.bunches.0 != m {
+        let size = config().icon_size;
+        if self.bunches.0 != m || self.size != size {
+            self.size = size;
             let mut lists = self.lists.clone();
             lists
                 .pins
@@ -281,11 +314,15 @@ impl Found {
     pub(super) fn look_on(&mut self, map: &GameMap) -> (f32, u64) {
         // (In steps, for the same ones to stay together as it is zoomed.)
         let m = 2f32.powf((map.metres().log2() * 3.0).round() / 3.0);
+        if map::over_hidden() {
+            *self = Found::default();
+            return (m, checklist::changes());
+        }
         let large = crate::sizes::sizes().on_the_map();
         (m, self.look(m, apart(m, large), false))
     }
 
-    pub(super) fn looks_of(&self, g: &map::Bunch) -> Looks {
+    pub(super) fn looks_of(&self, on: &map::circles::Circles, g: &map::Bunch) -> Looks {
         let style = Style::of(g.place);
         let cooling = self.lists.cooling.contains(&g.place);
         let done = g.done && !style.service && !cooling;
@@ -296,6 +333,7 @@ impl Found {
             robbed: !done && !cooling && self.lists.robbed.contains(&g.place),
             cooling,
             chosen: true,
+            marks: marks(&self.lists, on, g.place),
         }
     }
 }
@@ -317,7 +355,9 @@ pub struct OverMap {
     /// A place's details, their arrows, and what they were painted of.
     details: Option<Large>,
     /// The filter (or how to open it), and what it was painted of.
-    filter: Option<(FilterFor, Slab)>,
+    filter: Option<(FilterFor, Slab, (i32, i32))>,
+    /// How far the kinds on it are, and what that was painted of.
+    panel: Option<(super::panel::PanelFor, Option<Slab>)>,
     /// What was painted, to be cleared: left, top, right, bottom.
     painted: Vec<(i32, i32, i32, i32)>,
 }
@@ -325,21 +365,53 @@ pub struct OverMap {
 /// Where the game's own things are over its map, its texts `text` large, in
 /// units from the left and from the top of a screen `wide` by `high`: no pin
 /// goes there.
-fn taken((x, y): (f32, f32), (wide, high): (f32, f32), text: f32) -> bool {
-    y < 104.0
-        || x < 108.0 && y < 636.0
-        || of_words((x, y), (wide, high), text)
+fn taken(at: (f32, f32), whole: (f32, f32), text: f32, strip_open: bool) -> bool {
+    taken_by(whole, text, strip_open)
+        .iter()
+        .any(|r| holds(r, at))
+}
+
+/// How far from the left the opened strip goes, as high as the screen.
+fn strip_wide(text: f32) -> f32 {
+    546.0 * text.max(1.0)
+}
+
+/// The same as what they take: left, top, right, bottom.
+fn taken_by((wide, high): (f32, f32), text: f32, strip_open: bool) -> [[f32; 4]; 5] {
+    let [buttons, money] = words_at((wide, high), text);
+    [
+        [f32::MIN, f32::MIN, f32::MAX, 104.0],
+        if strip_open {
+            [f32::MIN, f32::MIN, strip_wide(text), f32::MAX]
+        } else {
+            [f32::MIN, f32::MIN, 108.0, 636.0]
+        },
+        buttons,
+        money,
         // (The street's name, from afar.)
-        || x < 345.0 && y > high - 80.0 * text
+        [f32::MIN, high - 80.0 * text, 345.0, f32::MAX],
+    ]
+}
+
+fn holds(&[x0, y0, x1, y1]: &[f32; 4], (x, y): (f32, f32)) -> bool {
+    (x0..x1).contains(&x) && (y0..y1).contains(&y)
 }
 
 /// Where it has words with nothing under them, its buttons and the money:
 /// they cannot be read over an icon, whoever draws that.
-fn of_words((x, y): (f32, f32), (wide, high): (f32, f32), text: f32) -> bool {
-    let right = wide - x;
+fn of_words(at: (f32, f32), whole: (f32, f32), text: f32) -> bool {
+    words_at(whole, text).iter().any(|r| holds(r, at))
+}
+
+/// Where those are: left, top, right, bottom.
+fn words_at((wide, high): (f32, f32), text: f32) -> [[f32; 4]; 2] {
     // (Its buttons grow by nearly as much.)
     let grown = 1.0 + (text - 1.0) * 0.85;
-    right < 400.0 * grown && y > high - 290.0 * grown || right < 290.0 * grown && y < 215.0
+    let right = |by: f32| wide - by * grown;
+    [
+        [right(400.0), high - 290.0 * grown, f32::MAX, f32::MAX],
+        [right(290.0), f32::MIN, f32::MAX, 215.0],
+    ]
 }
 
 /// Whether a place shows under those words on the game's window, so large.
@@ -395,19 +467,21 @@ impl OverMap {
         let data = map::data();
         let accent = accent_of(config());
         let k = crate::sizes::unit((w, h));
-        let r = (RADIUS * large * k * 4.0).round() / 4.0;
+        let own = config().icons();
+        let r = (RADIUS * large * own * k * 4.0).round() / 4.0;
         // (Its texts, and ours beside them.)
         let kt = k * sizes.text;
         let (wf, hf) = (w as f32, h as f32);
         let whole = (wf / k, hf / k);
+        let on = map::circles::circles();
         let mut shown: Vec<(&map::Bunch, (f32, f32))> = (self.found.bunches.1.iter())
             .filter_map(|g| {
-                let p = &data.places[g.place];
-                let z = p.z.map_or(map.middle[2], |z| z as f32);
-                let (x, y) = map.at([p.x, p.y, z])?;
+                let (x, y, z) = on.spot(g.place);
+                let (x, y) = map.at([x, y, z.unwrap_or(map.middle[2])])?;
                 let at = (x * wf, y * hf);
                 let inside = (0.0..wf).contains(&at.0) && (0.0..hf).contains(&at.1);
-                (inside && !taken((at.0 / k, at.1 / k), whole, sizes.text)).then_some((g, at))
+                (inside && !taken((at.0 / k, at.1 / k), whole, sizes.text, map.strip_open))
+                    .then_some((g, at))
             })
             .collect();
         // (From afar the game shows few of its own.)
@@ -424,7 +498,7 @@ impl OverMap {
                 *at = clear_of(*at, r, &signs, k * large);
             }
             // (Moved so, one may be where another of the game's things is.)
-            shown.retain(|(_, at)| !taken((at.0 / k, at.1 / k), whole, sizes.text));
+            shown.retain(|(_, at)| !taken((at.0 / k, at.1 / k), whole, sizes.text, map.strip_open));
         }
         let c = config();
         let (px0, py0) = (map.pointer.0 * wf, map.pointer.1 * hf);
@@ -449,12 +523,28 @@ impl OverMap {
         shown.sort_by(|(a, p), (b, q)| under(b).cmp(&under(a)).then(p.1.total_cmp(&q.1)));
         let mut had: HashMap<Looks, Option<Arc<Pin>>> = HashMap::new();
         let area = (w as i32, h as i32);
+        // The circles, whoever draws the signs: under ours, over the game's.
+        // (None on the game's own things.)
+        let size = map.size;
+        let ground = map.ground(map.middle[2], (wf / size.0, hf / size.1), (0.0, 0.0));
+        let places = found.lists.pins.iter().map(|p| p.0);
+        let line = 1.8 * k;
+        if let Some(it) = rounds::rounds(px, area, &ground, (&on, places), (r, line, 1.0)) {
+            for [x0, y0, x1, y1] in taken_by(whole, sizes.text, map.strip_open) {
+                let to = |v: f32, most: u32| (v * k).round().clamp(0.0, most as f32) as usize;
+                let (x0, x1) = (to(x0, w), to(x1, w));
+                for y in to(y0, h)..to(y1, h) {
+                    px[y * w as usize..][x0..x1.max(x0)].fill(0);
+                }
+            }
+            self.painted.push(it);
+        }
         let mut lay = |looks: Looks, r: f32, at: (f32, f32)| {
             if let Some(p) = had.entry(looks).or_insert_with(|| pin(looks, r, k, accent)) {
                 self.painted.push(put_clear(px, area, at, p));
             }
         };
-        let looks_of = |g: &map::Bunch| found.looks_of(g);
+        let looks_of = |g: &map::Bunch| found.looks_of(&on, g);
         for (g, (x, y)) in shown.iter().filter(|_| !by_the_game) {
             lay(looks_of(g), r, (*x, *y));
             if g.count > 1 {
@@ -487,14 +577,48 @@ impl OverMap {
             was.unwrap_or_else(|| (u.0, Instant::now()))
         });
         // (With the largest texts and signs it would not fit the screen.)
-        let of = filter_for(kt.min(hf / super::beside::FILTER_TALL));
+        let room = hf / k - 112.0 - crate::filter_up();
+        let of = filter_for(kt.min(room * k / super::beside::FILTER_TALL));
         if self.filter.as_ref().is_none_or(|f| f.0 != of) {
-            self.filter = filter_picture(c, &of).map(|s| {
-                filter_put(filter_place((s.w, s.h), (w, h)));
+            self.filter = filter_picture(c, &of).map(|s| (of, s, (0, 0)));
+        }
+        let opened = map.strip_open.then(|| strip_wide(sizes.text));
+        if let Some((of, s, at)) = &mut self.filter {
+            // (It gives way to the game's strip as that opens.)
+            let to = filter_place((s.w, s.h), (w, h), of.open, opened);
+            filter_put((to.0 - at.0, to.1 - at.1));
+            *at = to;
+        }
+        let filter = self.filter.as_ref().map(|(_, s, at)| (s, *at));
+        let on = |s: &Slab, at: (i32, i32)| [at.0, at.1, at.0 + s.w, at.1 + s.h].map(|v| v as f32);
+        let mut kept: Vec<[f32; 4]> = (taken_by(whole, sizes.text, map.strip_open).iter())
+            .map(|r| r.map(|v| (v * k).clamp(0.0, wf.max(hf))))
+            .collect();
+        kept.extend(filter.map(|(s, at)| on(s, at)));
+        let of = super::panel::over_for(kt);
+        if self.panel.as_ref().map(|p| &p.0) != of.as_ref() {
+            self.panel = of.map(|of| {
+                let s = super::panel::over_picture(c, &of);
                 (of, s)
             });
         }
-        let filter = (self.filter.as_ref()).map(|(_, s)| (s, filter_place((s.w, s.h), (w, h))));
+        // (Where the game's opened strip goes nothing of ours is over it.)
+        let strip = if map.strip_open {
+            strip_wide(sizes.text) * k
+        } else {
+            0.0
+        };
+        if let Some((_, Some(s))) = &self.panel {
+            let mut at = super::panel::over_place(s, (w, h));
+            // (Beside the open filter, where that is as high as it.)
+            if let Some((f, to)) = filter.filter(|f| shared(on(f.0, f.1), on(s, at)) > 0.0) {
+                at.0 = to.0 + f.w + (12.0 * k) as i32;
+            }
+            if at.0 as f32 >= strip && at.0 + s.w <= area.0 {
+                self.painted.push(s.lay(px, area, at));
+                kept.push(on(s, at));
+            }
+        }
         let now = painted_card();
         let looked_at = self.under.filter(|u| u.1.elapsed() >= LOOKED_AT);
         if let (Some(u), Some(_)) = (under, looked_at) {
@@ -518,10 +642,13 @@ impl OverMap {
                 self.card = card_about(c, &now, u.0, kt).map(|s| (of, s));
             }
             points_at(self.card.as_ref().map(|_| u.0));
-            if let Some((_, s)) = &self.card {
-                let from = filter.map_or(0.0, |(s, at)| (at.0 + s.w) as f32);
-                let from = if from < wf / 2.0 { from } else { 0.0 };
-                let at = card_place(u.1, (s.w as f32, s.h as f32), (wf, hf), from, k);
+            // (Under the details it would show through them.)
+            if let Some((_, s)) = self.card.as_ref().filter(|_| !details_open()) {
+                if map.on_its_sign {
+                    let its = its_card((px0 / k, py0 / k), wf / k, sizes.text, map.of_ours);
+                    kept.extend(its.map(|r| r.map(|v| v * k)));
+                }
+                let at = card_place(u.1, (s.w as f32, s.h as f32), (wf, hf), &kept, k);
                 self.painted.push(s.lay(px, area, at));
             }
         } else {
@@ -545,7 +672,8 @@ impl OverMap {
             return;
         };
         let (w, h) = (area.0 as f32, area.1 as f32);
-        let k = k.min(h / TALL).min(w / TALL);
+        let wide = details_wide(open.0) + 80.0;
+        let k = k.min(h / TALL).min(w / wide);
         let key = (k.to_bits(), changes, of);
         if self.details.as_ref().is_none_or(|d| d.0 != key) {
             let card = details_card(config(), &of, open, k);
@@ -617,6 +745,29 @@ pub(super) fn put_part(
         }
     }
     (x0 + from, y0, x0 + to, y0 + side)
+}
+
+/// Whether some of ours are put on the open map (or on the minimap), by us
+/// and by the game.
+#[cfg(test)]
+pub(crate) fn found_for_tests(mini: bool) -> bool {
+    let mut found = Found::default();
+    if mini {
+        found.look(0.5, 1.0, true);
+        return !found.bunches.1.is_empty();
+    }
+    let map = tests::seen();
+    found.look_on(&map);
+    let some = !found.bunches.1.is_empty();
+    let mut over = OverMap::default();
+    let mut px = vec![0u32; 1920 * 1080];
+    for by_the_game in [false, true] {
+        let n = over.draw(&map, &mut px, (1920, 1080), by_the_game);
+        assert!(some || n == 0 && over.close().is_empty());
+    }
+    let signs = super::signs::Signs::default().on(&map, (1920, 1080));
+    assert!(some || signs.is_empty());
+    some
 }
 
 #[cfg(test)]
@@ -844,7 +995,7 @@ mod tests {
 
     #[test]
     fn the_games_own_things_stay_free() {
-        let is = |x: f32, y: f32, text: f32| taken((x, y), (1920.0, 1080.0), text);
+        let is = |x: f32, y: f32, text: f32| taken((x, y), (1920.0, 1080.0), text, false);
         assert!(is(900.0, 50.0, 1.0) && is(50.0, 300.0, 1.0));
         assert!(is(1800.0, 1000.0, 1.0) && is(1800.0, 150.0, 1.0));
         assert!(!is(960.0, 540.0, 1.0) && !is(50.0, 800.0, 1.0));
@@ -855,7 +1006,58 @@ mod tests {
         assert!(!is(1500.0, 960.0, 1.0) && !is(1540.0, 700.0, 1.0));
         assert!(!is(220.0, 985.0, 1.0) && is(220.0, 985.0, 1.5));
         // Its buttons are at the bottom on a 16:10 as well.
-        let is = |x: f32, y: f32| taken((x, y), (1920.0, 1200.0), 1.0);
+        let is = |x: f32, y: f32| taken((x, y), (1920.0, 1200.0), 1.0, false);
         assert!(!is(1800.0, 850.0) && is(1800.0, 1150.0));
+    }
+
+    /// A place's card is on nothing of the game's, nor of ours, wherever it
+    /// is pointed at.
+    #[test]
+    fn a_card_is_on_nothing_else() {
+        let (wide, high) = (1920.0, 1080.0);
+        let card = (340.0, 420.0);
+        for text in [1.0, 1.25] {
+            let mut kept = taken_by((wide, high), text, false)
+                .map(|r| r.map(|v| v.clamp(0.0, wide)))
+                .to_vec();
+            // (The panel; and the filter, open.)
+            let filter = [122.0, 992.0 - 596.0 * text, 122.0 + 306.0 * text, 992.0];
+            kept.push([122.0, 120.0, 122.0 + 272.0 * text, 120.0 + 194.0 * text]);
+            for open in [false, true] {
+                if open {
+                    kept.push(filter);
+                }
+                for x in (130..1900).step_by(35) {
+                    for y in (120..1060).step_by(35) {
+                        let p = (x as f32, y as f32);
+                        // (The pointer is on the map, not on what is over it.)
+                        if kept.iter().any(|r| holds(r, p)) {
+                            continue;
+                        }
+                        let its = its_card(p, wide, text, Some(0));
+                        let all: Vec<_> = kept.iter().copied().chain(its).collect();
+                        let size = (card.0 * text, card.1 * text);
+                        let at = card_place(p, size, (wide, high), &all, 1.0);
+                        let (l, t) = (at.0 as f32, at.1 as f32);
+                        let it = [l, t, l + size.0, t + size.1];
+                        let on: f32 = all.iter().map(|&r| shared(it, r)).sum();
+                        // (With larger texts there may be no such place.)
+                        let most = if text > 1.0 {
+                            0.12 * size.0 * size.1
+                        } else {
+                            1.0
+                        };
+                        assert!(on < most, "{text} {open} {p:?} {at:?} {on}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_of_ours_is_over_the_opened_strip() {
+        let is = |x: f32, open: bool| taken((x, 800.0), (1920.0, 1080.0), 1.0, open);
+        assert!(is(300.0, true) && is(540.0, true) && !is(560.0, true));
+        assert!(!is(300.0, false));
     }
 }

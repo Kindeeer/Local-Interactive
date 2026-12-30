@@ -57,9 +57,18 @@ pub fn guiding() -> bool {
 
 /// Whether the arrow can be had to `place`: where the player is is known
 /// (or it is the one guided to, to be taken back). Any place on the map,
-/// done or not, its timer running or not: each has its spot.
+/// done or not, its timer running or not: each has its spot. (Not to a
+/// circle the player is in already.)
 pub(crate) fn can(place: usize) -> bool {
-    place < map::data().places.len() && (to() == Some(place) || map::me().is_some())
+    place < map::data().places.len()
+        && (to() == Some(place) || map::me().is_some_and(|me| !in_circle(&me, place)))
+}
+
+/// Whether `place` is only a circle to look for it in, and the player is in
+/// that: nothing leads them further.
+fn in_circle(me: &Here, place: usize) -> bool {
+    let (x, y) = map::circles::shown_at(place);
+    map::circles::vague(place).is_some_and(|r| (x - me.x).hypot(y - me.y) < r)
 }
 
 /// Something was ticked, or a tick taken back.
@@ -84,11 +93,25 @@ pub(super) fn go_to(place: usize, me: Option<Here>) {
     ticked();
     WAS_DONE.store(checklist::place_had(place).done(), Ordering::Release);
     TO.store(place, Ordering::Release);
-    let p = &map::data().places[place];
+    mark_it(place, me);
+    let key = map::data().places[place].key;
+    tracing::info!(place = key, "guiding to a place");
+}
+
+/// `place`, guided to, is to be set on the game's map where it shows now.
+fn mark_it(place: usize, me: Option<Here>) {
     GAME_MAP.store(WAITS, Ordering::Release);
-    host().mark(marks_for(place, me).then_some((p.x, p.y)));
+    let at = map::circles::shown_at(place);
+    host().mark(marks_for(place, me).then_some(at));
     TOLD.store(true, Ordering::Release);
-    tracing::info!(place = p.key, "guiding to a place");
+}
+
+/// The place guided to may show somewhere else now: its circle is another
+/// one, or its exact place was told.
+pub(crate) fn moved() {
+    if let Some(place) = to() {
+        mark_it(place, map::me());
+    }
 }
 
 /// Whether `place` is set on the game's own map when it is guided to.
@@ -97,8 +120,9 @@ pub(crate) fn marks(place: usize) -> bool {
 }
 
 fn marks_for(place: usize, me: Option<Here>) -> bool {
-    let p = &map::data().places[place];
-    config().mark && me.is_some_and(|me| (p.x - me.x).hypot(p.y - me.y) >= MARKED_FROM)
+    let (x, y) = map::circles::shown_at(place);
+    let from = map::circles::vague(place).map_or(MARKED_FROM, |r| r.max(MARKED_FROM));
+    config().mark && me.is_some_and(|me| (x - me.x).hypot(y - me.y) >= from)
 }
 
 /// The place guided to was set as the destination on the game's map
@@ -183,7 +207,8 @@ pub(crate) fn shown_metres(m: f32) -> u32 {
 /// where both heights are known and it is far enough to tell.
 pub(crate) fn rise(me: &Here, place: usize) -> Option<i32> {
     let p = &map::data().places[place];
-    let z = p.z.filter(|_| !p.about)?;
+    let z =
+        p.z.filter(|_| !p.about && map::circles::vague(place).is_none())?;
     let dz = z as f32 - me.z;
     (dz.abs() >= HIGH).then(|| shown_metres(dz.abs()) as i32 * dz.signum() as i32)
 }
@@ -255,12 +280,18 @@ pub fn guide_now(me: Option<Here>) -> Option<Arrow> {
             }
         }
     }
-    let p = &map::data().places[place];
     let me = me?;
     if trip::passed(me, place, Instant::now()) {
         return None;
     }
-    let (turn, far) = bearing(&me, (p.x, p.y));
+    if in_circle(&me, place) {
+        // (Within it the player looks for it: a trip waits till it is had.)
+        if !trip::on() {
+            stop("the player is in the circle");
+        }
+        return None;
+    }
+    let (turn, far) = bearing(&me, map::circles::shown_at(place));
     let rise = rise(&me, place);
     if far < THERE && rise.is_none() && !trip::on() {
         stop("the player is there");
@@ -305,7 +336,7 @@ pub fn guide_picture(arrow: Arrow, h: u32) -> Option<Image> {
 
 /// `guide_picture` in `config`'s look.
 fn picture_of(config: &super::Config, arrow: Arrow, h: u32) -> Option<Image> {
-    super::use_look(config);
+    super::use_card_look(config);
     let key: PillKey = (
         config.lang,
         super::pal(),
@@ -317,13 +348,14 @@ fn picture_of(config: &super::Config, arrow: Arrow, h: u32) -> Option<Image> {
     );
     let mut kept = PILLS.lock().unwrap_or_else(PoisonError::into_inner);
     if kept.get(&key).is_none() {
-        let (c, r, mark) = pill(config, Arrow { turn: 0, ..arrow }, h, false)?;
+        let (mut c, r, mark) = pill(config, Arrow { turn: 0, ..arrow }, h, false)?;
+        let mask = super::gui::mask(&mut c, r, super::over_scale(h) * 0.9);
         let (w, h) = (c.w, c.h);
         let base = Image {
             width: w,
             height: h,
             pixels: c.finish(),
-            mask: Some(super::rounded_mask(w, h, r)),
+            mask: Some(mask),
             alpha: None,
         };
         kept.put(key, (base, mark));
@@ -476,7 +508,7 @@ fn pill(
     h: u32,
     with_mark: bool,
 ) -> Option<(paint::Canvas, f32, Mark)> {
-    super::use_look(config);
+    super::use_card_look(config);
     let pal = super::pal();
     let k = super::over_scale(h) * 0.9;
     let text = far_text(config.lang, arrow.metres);
@@ -494,7 +526,7 @@ fn pill(
         .filter(|(w, _)| *w <= SPOT_ROOM * k);
     let at_w = at.as_ref().map_or(0.0, |(w, _)| *w);
     let width = (height + 4.0 * k + text_w + up_w + at_w + 16.0 * k).round();
-    let mut c = super::notice_card(width, height, r, k, pal.pill_edge, pal.pill)?;
+    let mut c = super::gui::card(width, height, r, k, pal.pill_edge, pal.pill)?;
     let (cx, cy) = (r, r);
     let accent = super::accent_of(config);
     let disc = r - 5.0 * k;
@@ -525,9 +557,6 @@ fn pill(
 /// So wide at most (at 1080 lines) where the place is shows in the pill.
 const SPOT_ROOM: f32 = 190.0;
 
-/// The arrow's colour on its disc.
-pub(crate) const ON_DISC: paint::Rgb = [0x10, 0x10, 0x12];
-
 /// A disc of `accent`, `disc` round, at `(x, y)`, and on it the arrow which
 /// way, `r` long from its middle, turned `turn` radians clockwise from up.
 /// With the place up or down (`rise`; 0: neither), the arrow a little
@@ -542,12 +571,13 @@ pub(crate) fn mark(
     accent: paint::Rgb,
 ) {
     c.disc(x, y, disc, accent);
+    let ink = super::gui::on(accent);
     if rise == 0 {
-        arrow_3d(c, (x, y), r, turn, ON_DISC);
+        arrow_3d(c, (x, y), r, turn, ink);
         return;
     }
-    arrow_3d(c, (x - disc * 0.22, y), r * 0.78, turn, ON_DISC);
-    up_or_down(c, (x + disc * 0.5, y), disc * 0.95, rise > 0, ON_DISC);
+    arrow_3d(c, (x - disc * 0.22, y), r * 0.78, turn, ink);
+    up_or_down(c, (x + disc * 0.5, y), disc * 0.95, rise > 0, ink);
 }
 
 /// A mark as `mark` draws it: where, how large its disc and its arrow,

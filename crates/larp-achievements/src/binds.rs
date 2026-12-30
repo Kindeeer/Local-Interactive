@@ -46,6 +46,7 @@ const RB: u32 = 0x200;
 const LS: u32 = 0x40;
 const RS: u32 = 0x80;
 const START: u32 = 0x10;
+const VIEW: u32 = 0x20;
 const DPAD: u32 = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT;
 
 /// An action on both the pad and the keys.
@@ -76,7 +77,7 @@ const fn typed(name: &'static str, word: &'static str, pad: u32, nav: u32) -> Ac
     a
 }
 
-pub(crate) const COUNT: usize = 27;
+pub(crate) const COUNT: usize = 28;
 
 /// All of them, each place's together.
 pub(crate) const ACTS: [Act; COUNT] = [
@@ -193,6 +194,7 @@ pub(crate) const ACTS: [Act; COUNT] = [
         (0x09, 0),
         NAV_FILTER,
     ),
+    act(Place::Map, "map_more", "@b_more", VIEW, (0x4E, 0), NAV_MORE),
     act(Place::Game, "game_mark", "@b_mark", X, (0x43, 0), OVER_MARK),
     act(
         Place::Game,
@@ -234,9 +236,10 @@ pub(crate) const ZOOM_OUT: usize = 13;
 pub(crate) const ZOOM_IN: usize = 14;
 pub(crate) const MAP_TAB_BACK: usize = 15;
 pub(crate) const MAP_TAB_NEXT: usize = 16;
-pub(crate) const GAME_MARK: usize = 17;
-pub(crate) const GAME_DETAILS: usize = 18;
-pub(crate) const ERASE: usize = 19;
+pub(crate) const MAP_MORE: usize = 17;
+pub(crate) const GAME_MARK: usize = 18;
+pub(crate) const GAME_DETAILS: usize = 19;
+pub(crate) const ERASE: usize = 20;
 
 /// What is on which button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -523,7 +526,7 @@ pub(crate) fn finds() -> bool {
 
 /// Where the buttons are pressed now (None: where they are always the
 /// same), whether something is typed, and whether the settings show.
-fn now() -> (Option<Place>, bool, bool) {
+pub(crate) fn now() -> (Option<Place>, bool, bool) {
     if over_open() {
         return (None, false, false);
     }
@@ -538,7 +541,8 @@ fn now() -> (Option<Place>, bool, bool) {
     } else {
         Some(Place::Menu)
     };
-    (place, b.open && b.focus && !map_focused(), settings)
+    let typing = b.open && (b.focus || b.entry.is_some()) && !map_focused();
+    (place, typing, settings)
 }
 
 /// Whether a key types something in the search box.
@@ -700,6 +704,7 @@ mod tests {
             assert_eq!(ACTS.iter().filter(|b| b.name == a.name).count(), 1);
         }
         assert_eq!(ACTS[MAP_CODE].name, "map_code");
+        assert_eq!(ACTS[MAP_MORE].name, "map_more");
         assert_eq!(ACTS[GAME_DETAILS].name, "game_details");
         assert_eq!(ACTS[ERASE + 7].name, "typing_done");
         let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -735,6 +740,7 @@ mod tests {
             (Place::Map, 0x0D, 0, NAV_CONFIRM),
             (Place::Map, 0x21, 0, NAV_PAGE_UP),
             (Place::Map, 0x43, 0, NAV_CODE),
+            (Place::Map, 0x4E, 0, NAV_MORE),
             (Place::Map, 0x1B, 0, NAV_BACK),
         ] {
             at(&OWN, place, 0, &[], 0);

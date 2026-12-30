@@ -6,6 +6,7 @@
 //! It only looks: where the player is comes from the camera the arrow
 //! uses too, what is done from the checklist.
 
+use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -51,7 +52,7 @@ struct State {
     places: Vec<usize>,
     found: Option<Instant>,
     /// The map's layers they were found for, and the checklist's changes.
-    found_for: Option<(Vec<usize>, u64)>,
+    found_for: Option<(Vec<usize>, BTreeSet<usize>, u64)>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -154,23 +155,25 @@ fn timers_of(lang: Lang, near: &[Near]) -> Vec<Option<String>> {
 /// within their range of `me`, nearest first.
 pub(crate) fn near(me: &Here, c: &Config, most: usize) -> Vec<Near> {
     let on_games = c.maps == map::MapOn::Game;
-    let wanted = (map::layers_on(on_games), checklist::changes());
+    let wanted = (
+        map::layers_on(on_games),
+        map::regions_on(on_games),
+        checklist::changes(),
+    );
     let mut s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     if s.found.is_none_or(|t| t.elapsed() >= AGAIN) || s.found_for.as_ref() != Some(&wanted) {
         // (What changes it as it is looked for is looked for again.)
-        s.places = not_done(&wanted.0);
+        s.places = not_done(&wanted.0, &wanted.1);
         s.found_for = Some(wanted);
         s.found = Some(Instant::now());
     }
     let near = nearest(me, &s.places, c.nearby_range as f32, most);
     drop(s);
-    let d = map::data();
     let step = std::f32::consts::TAU / f32::from(STEPS);
     near.into_iter()
         .map(|place| {
             // (Which way only of the few that show.)
-            let p = &d.places[place];
-            let (turn, far) = guide::bearing(me, (p.x, p.y));
+            let (turn, far) = guide::bearing(me, map::circles::shown_at(place));
             Near {
                 place,
                 far: guide::shown_metres(far),
@@ -184,12 +187,12 @@ pub(crate) fn near(me: &Here, c: &Config, most: usize) -> Vec<Near> {
 /// The `most` of `places` nearest to `me` within `range` metres, nearest
 /// first: by how far alone (squared), over all the places not done.
 fn nearest(me: &Here, places: &[usize], range: f32, most: usize) -> Vec<usize> {
-    let d = map::data();
+    let on = map::circles::circles();
     let mut near: Vec<(usize, f32)> = places
         .iter()
         .filter_map(|&i| {
-            let p = &d.places[i];
-            let (dx, dy) = (p.x - me.x, p.y - me.y);
+            let (x, y) = on.at(i);
+            let (dx, dy) = (x - me.x, y - me.y);
             let far = dx * dx + dy * dy;
             (far <= range * range).then_some((i, far))
         })
@@ -201,18 +204,18 @@ fn nearest(me: &Here, places: &[usize], range: f32, most: usize) -> Vec<usize> {
 
 /// The places still to go to (`checklist::places_open`) of the map's
 /// layers `on` (those switched on in its tab) that are things to do: of a
-/// line of the checklist, or ticked.
-fn not_done(on: &[usize]) -> Vec<usize> {
+/// line of the checklist, or ticked; of the regions chosen there.
+fn not_done(on: &[usize], regions: &BTreeSet<usize>) -> Vec<usize> {
     let d = map::data();
     let open = checklist::places_open();
     let mut shown = vec![false; d.layers.len()];
     for &l in on {
-        let layer = &d.layers[l];
-        shown[l] = !layer.line.is_empty() || layer.ticks;
+        shown[l] = d.layers[l].to_be_had();
     }
     (d.places.iter().enumerate())
         .filter(|(i, p)| shown[p.layer] && open.get(*i).copied().unwrap_or(false))
         .map(|(i, _)| i)
+        .filter(|&i| map::region::shows(regions, i))
         .collect()
 }
 
@@ -235,16 +238,17 @@ pub fn corner_picture(corner: &Corner, h: u32) -> Option<Image> {
 
 /// `corner_picture` in `c`'s look, the places called `names`.
 fn card_picture(c: &Config, corner: &Corner, names: &[String], h: u32) -> Option<Image> {
-    super::use_look(c);
+    super::use_card_look(c);
     let k = super::over_scale(h);
     let r = 16.0 * k;
-    let finished = |canvas: paint::Canvas| {
+    let finished = |mut canvas: paint::Canvas| {
+        let mask = super::gui::mask(&mut canvas, r, k);
         let (w, h) = (canvas.w, canvas.h);
         Image {
             width: w,
             height: h,
             pixels: canvas.finish(),
-            mask: Some(super::rounded_mask(w, h, r)),
+            mask: Some(mask),
             alpha: None,
         }
     };
@@ -331,7 +335,7 @@ pub(crate) fn nearby_for_tests(near: Vec<Near>, h: u32) -> Option<Image> {
 /// summary, or the nearby mark with three places, in `c`'s look at scale
 /// `k`. Its corners are rounded by `16 * k`.
 pub(crate) fn sample_card(c: &Config, summary_of: bool, k: f32) -> Option<paint::Canvas> {
-    super::use_look(c);
+    super::use_card_look(c);
     if summary_of {
         return summary(c, k, true);
     }
@@ -415,7 +419,7 @@ fn summary(c: &Config, k: f32, sample: bool) -> Option<paint::Canvas> {
     let nothing = s.is_none() && whole.things.0 == 0 && unlocked == 0;
     let under = if rows > 0 || nothing { 270.0 } else { 246.0 };
     let height = (under * k + rows as f32 * 30.0 * k).round();
-    let mut cv = super::notice_card(width, height, 16.0 * k, k, pal.pill_edge, pal.pill)?;
+    let mut cv = super::gui::card(width, height, 16.0 * k, k, pal.pill_edge, pal.pill)?;
     let title_f = paint::font(22.0 * k, 700);
     let big_f = paint::font(28.0 * k, 800);
     let small_f = paint::font(14.0 * k, 400);
@@ -431,7 +435,9 @@ fn summary(c: &Config, k: f32, sample: bool) -> Option<paint::Canvas> {
     // The tiles.
     let y = pad + 44.0 * k;
     let gap = 10.0 * k;
-    let tw = (width - 2.0 * pad - 2.0 * gap) / 3.0;
+    // (With the achievements off there is none for them.)
+    let n = if c.achievements { 3 } else { 2 };
+    let tw = (width - 2.0 * pad - (n - 1) as f32 * gap) / n as f32;
     let [things, achievements, of_all] = match &s {
         Some(s) => [
             format!("+{}", s.things),
@@ -449,10 +455,19 @@ fn summary(c: &Config, k: f32, sample: bool) -> Option<paint::Canvas> {
     };
     let tiles = [
         (things, word("@s_things"), accent),
-        (achievements, word("@s_unlocked"), [0x6f, 0xe4, 0xcf]),
-        (of_all, word("@s_whole"), [0xe6, 0xcb, 0x72]),
+        (
+            achievements,
+            word("@s_unlocked"),
+            super::gui::word([0x6f, 0xe4, 0xcf]),
+        ),
+        (
+            of_all,
+            word("@s_whole"),
+            super::gui::word([0xe6, 0xcb, 0x72]),
+        ),
     ];
-    for (i, (big, what, rgb)) in tiles.iter().enumerate() {
+    let shown = tiles.iter().enumerate().filter(|(i, _)| n == 3 || *i != 1);
+    for (i, (_, (big, what, rgb))) in shown.enumerate() {
         let x = pad + i as f32 * (tw + gap);
         cv.rounded(x, y, x + tw, y + 84.0 * k, 10.0 * k, pal.badge);
         cv.text(x + 12.0 * k, y + 10.0 * k, big, big_f, *rgb);
@@ -540,7 +555,7 @@ fn nearby(
     let accent = super::accent_of(c);
     let (width, pad, row) = ((380.0 * k).round(), 14.0 * k, 46.0 * k);
     let height = (pad * 2.0 + 26.0 * k + near.len() as f32 * row + 20.0 * k).round();
-    let mut cv = super::notice_card(width, height, 16.0 * k, k, pal.pill_edge, pal.pill)?;
+    let mut cv = super::gui::card(width, height, 16.0 * k, k, pal.pill_edge, pal.pill)?;
     let head_f = paint::font(14.0 * k, 700);
     let name_f = paint::font(16.0 * k, 600);
     let far_f = paint::font(13.0 * k, 400);
@@ -715,10 +730,7 @@ mod tests {
     fn shown_places() -> Vec<usize> {
         let d = map::data();
         (0..d.places.len())
-            .filter(|&i| {
-                let l = &d.layers[d.places[i].layer];
-                !l.line.is_empty() || l.ticks
-            })
+            .filter(|&i| d.layers[d.places[i].layer].to_be_had())
             .collect()
     }
 
@@ -730,7 +742,10 @@ mod tests {
         let all: Vec<usize> = (0..d.layers.len()).collect();
         let services = d.groups.iter().find(|g| g.key == "@m_services").unwrap();
         assert!(services.layers.len() > 10);
-        for i in not_done(&all).into_iter().chain(shown_places()) {
+        for i in not_done(&all, &BTreeSet::new())
+            .into_iter()
+            .chain(shown_places())
+        {
             assert!(!services.layers.contains(&d.places[i].layer), "{i}");
         }
     }
@@ -773,6 +788,10 @@ mod tests {
     /// usual length shows whole where it is only how far.
     #[test]
     fn the_tag_never_cuts_how_far() {
+        // (What a place is called goes by the settings.)
+        let _page = crate::tests::PAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let places = shown_places();
         let mut c = Config::default();
         for lang in Lang::ALL {

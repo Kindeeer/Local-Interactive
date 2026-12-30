@@ -81,7 +81,11 @@ pub fn look() {
     if last.is_some_and(|(at, _)| now - at < Duration::from_millis(600)) {
         return;
     }
-    let at = crate::here::here().map(|h| (h.x, h.y));
+    let me = crate::here::here();
+    let at = me.map(|h| (h.x, h.y));
+    if let Some(me) = me {
+        larp_achievements::went(me);
+    }
     let was = std::mem::replace(&mut *last, at.map(|at| (now, at)));
     let drives = was.zip(at).is_some_and(|((t, a), b)| fast(a, b, now - t));
     DRIVES.store(drives, Ordering::Relaxed);

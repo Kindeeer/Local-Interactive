@@ -24,7 +24,7 @@ use super::{Lang, data, named};
 use crate::{checklist, host, store};
 
 /// The name it is kept as.
-const FILE: &str = "timers.txt";
+pub(crate) const FILE: &str = "timers.txt";
 /// Seconds of the game's clock in a real second while it goes on: a minute
 /// of it every six seconds, a day in 144 minutes. (Measured by players on
 /// footage of the game's clock, not told by Rockstar; GTA V had a minute
@@ -470,6 +470,22 @@ fn write(s: &mut State, now: Now) {
     if let Err(e) = store::write(FILE, &text(run, &s.timers)) {
         tracing::warn!("timers: not written: {e}");
     }
+}
+
+/// The timers as text; None when they could not be read.
+pub(crate) fn copy_text() -> Option<String> {
+    with(|s| (!s.frozen).then(|| text(s.base, &s.timers)))
+}
+
+/// The timers are those of `copy`, in place of what there is. (The time
+/// played goes on as it was: it is one for all of them.)
+pub(crate) fn restore(copy: &str) {
+    with(|s| {
+        s.timers = parse(copy).1;
+        s.seen = None;
+        let now = now_of(s);
+        write(s, now);
+    });
 }
 
 /// What shows, made anew when it is old or `fresh` is asked for.

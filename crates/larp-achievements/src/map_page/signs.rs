@@ -20,7 +20,7 @@ const MAP_MOST: usize = 800;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Sign {
     pub place: usize,
-    /// Where it is; its height is not known of each.
+    /// Where it shows; its height is not known of each.
     pub at: (f32, f32, Option<f32>),
     looks: Looks,
     count: u32,
@@ -28,10 +28,9 @@ pub struct Sign {
 
 impl Sign {
     fn new(place: usize, looks: Looks, count: u32) -> Sign {
-        let p = &map::data().places[place];
         Sign {
             place,
-            at: (p.x, p.y, p.z.map(|z| z as f32)),
+            at: map::circles::circles().spot(place),
             looks,
             count: count.min(MOST),
         }
@@ -48,7 +47,9 @@ impl Sign {
         // (Only one done has the accent's colour.)
         let accent =
             matches!(self.looks, Looks::Sign { done: true, .. }).then(|| accent_of(config()));
-        (self.looks, self.count, accent).hash(&mut h);
+        let c = config();
+        let set = (c.icon_size, c.icon_opacity, c.icon_theme);
+        (self.looks, self.count, accent, set).hash(&mut h);
         h.finish()
     }
 
@@ -108,8 +109,9 @@ impl Signs {
     /// large; none is under the game's words there.
     pub fn on(&mut self, map: &GameMap, size: (u32, u32)) -> Vec<Sign> {
         self.found.look_on(map);
+        let on = map::circles::circles();
         let mut signs: Vec<Sign> = (self.found.bunches.1.iter())
-            .map(|g| Sign::new(g.place, self.found.looks_of(g), g.count))
+            .map(|g| Sign::new(g.place, self.found.looks_of(&on, g), g.count))
             .collect();
         let [x, y, _] = map.middle();
         // (It is tilted: at its top it shows farther than to its sides.)
@@ -127,7 +129,8 @@ impl Signs {
             done,
             count: 1,
         };
-        Some((Sign::new(place, self.all.looks_of(&alone), 1), done))
+        let on = map::circles::circles();
+        Some((Sign::new(place, self.all.looks_of(&on, &alone), 1), done))
     }
 }
 
@@ -144,6 +147,7 @@ mod tests {
             robbed: false,
             cooling: false,
             chosen: true,
+            marks: 0,
         };
         let one = Sign::new(0, looks, 1);
         let some = Sign::new(0, looks, 7);

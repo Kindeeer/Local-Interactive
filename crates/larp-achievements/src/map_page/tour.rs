@@ -21,11 +21,13 @@ pub(crate) struct Tour {
 struct Of {
     sizes: [(u32, u32); 2],
     on_mini: bool,
+    /// Both maps have one filter: else the mod's shows other kinds.
+    same: bool,
     /// Whether the game has the way to a place chosen.
     mark: bool,
     look: (crate::Palette, Rgb, Lang),
     device: Device,
-    filter: (Vec<usize>, bool, u64),
+    filter: map::Over,
 }
 
 /// Those painted last: moving on the page paints none anew.
@@ -35,6 +37,8 @@ pub(super) fn let_go() {
     *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = None;
     *NEWS.lock().unwrap_or_else(PoisonError::into_inner) = None;
     *NEWEST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *ICONS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *EXTRAS.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// The pictures of what is new, and what they are painted for.
@@ -173,8 +177,7 @@ fn filter(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
     let size = (sign.w, sign.h);
     cv.lay(16.0 * k, 16.0 * k, size, sign.words(), 0.0);
     let (mut open, r) = filter_sample(c, k)?;
-    let size = (open.w, open.h);
-    cv.lay(16.0 * k, 66.0 * k, size, open.words(), r);
+    gui::lay(&mut cv, (16.0 * k, 66.0 * k), &mut open, r, k);
     Some(cv)
 }
 
@@ -183,6 +186,7 @@ pub(crate) fn tour(c: &Config, size: (u32, u32), mini: (u32, u32)) -> Option<Arc
     let of = Of {
         sizes: [size, mini],
         on_mini: c.on_minimap(),
+        same: c.same_filter,
         mark: c.mark,
         look: (pal(), accent_of(c), c.lang),
         device: crate::device_now(),
@@ -210,7 +214,7 @@ pub(crate) fn tour(c: &Config, size: (u32, u32), mini: (u32, u32)) -> Option<Arc
 const CHOSEN: &str = "flamingos";
 
 /// The place under the cross, the same each time.
-fn chosen() -> Option<usize> {
+pub(super) fn chosen() -> Option<usize> {
     let d = map::data();
     let layer = d.layers.iter().find(|l| l.key == CHOSEN)?;
     // (In the city, where there is the most around it.)
@@ -223,10 +227,31 @@ fn chosen() -> Option<usize> {
 
 /// The signs of what is to be found around, none over another nor within
 /// `free` of the middle; `r` large.
-fn signs_on(c: &mut Canvas, look: &Look, r: f32, free: f32) {
+pub(super) fn signs_on(c: &mut Canvas, look: &Look, r: f32, free: f32) {
+    signs_of(c, look, r, free, |_| true);
+}
+
+/// The same, of the layers that `shows` only.
+fn signs_of(c: &mut Canvas, look: &Look, r: f32, free: f32, shows: impl Fn(usize) -> bool) {
     let d = map::data();
+    for (i, at) in spread(look, r, free, shows) {
+        let icon = d.layers[d.places[i].layer].icon;
+        sign(c, at, r, icon, Style::of(i), false);
+    }
+}
+
+/// Those places, and where they are.
+pub(super) fn spread(
+    look: &Look,
+    r: f32,
+    free: f32,
+    shows: impl Fn(usize) -> bool,
+) -> Vec<(usize, (f32, f32))> {
+    let d = map::data();
+    let mut found = Vec::new();
     let mut taken = vec![((look.w / 2.0, look.h / 2.0), free)];
-    let kinds = (d.layers.iter().enumerate()).filter(|&(l, of)| of.ticks && !map::games_own(l));
+    let kinds =
+        (d.layers.iter().enumerate()).filter(|&(l, of)| of.ticks && !map::games_own(l) && shows(l));
     let mut all: Vec<usize> = kinds.flat_map(|(_, of)| of.places.clone()).collect();
     // (Mixed, the same each time: not all of the first kind.)
     all.sort_by_key(|&i| (i as u32).wrapping_mul(0x9e37_79b1));
@@ -239,13 +264,366 @@ fn signs_on(c: &mut Canvas, look: &Look, r: f32, free: f32) {
             continue;
         }
         taken.push(((x, y), 2.6 * r));
-        sign(c, (x, y), r, d.layers[p.layer].icon, Style::of(i), false);
+        found.push((i, (x, y)));
+    }
+    found
+}
+
+/// How the icons look: what they are painted for, and the pictures.
+struct Icons {
+    of: ([(u32, u32); 2], [u8; 5], IconTheme, bool, Rgb),
+    shown: Arc<[Vec<u32>; 2]>,
+}
+static ICONS: Mutex<Option<Icons>> = Mutex::new(None);
+
+/// The game's map with a tour on it as the first of `size`, and its minimap
+/// as `mini`: the icons as large, as opaque and as many as set.
+pub(crate) fn icons(c: &Config, size: (u32, u32), mini: (u32, u32)) -> Option<Arc<[Vec<u32>; 2]>> {
+    let set = [
+        c.icon_size,
+        c.icon_opacity,
+        c.minimap_most,
+        c.tour_length,
+        c.search_circle,
+    ];
+    let of = (
+        [size, mini],
+        set,
+        c.icon_theme,
+        c.on_minimap(),
+        accent_of(c),
+    );
+    let mut kept = ICONS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(had) = kept.as_ref().filter(|k| k.of == of) {
+        return Some(had.shown.clone());
+    }
+    let shown = Arc::new([
+        icons_map(c, size)?.words().to_vec(),
+        icons_minimap(c, mini)?.words().to_vec(),
+    ]);
+    *kept = Some(Icons {
+        of,
+        shown: shown.clone(),
+    });
+    Some(shown)
+}
+
+/// Some icons from near, as opaque and in the theme as set, in rows on a
+/// piece of the map `w` by `h`; `k` pixels a unit.
+pub(crate) fn icons_near(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Vec<u32>> {
+    let mut cv = Canvas::new(w, h)?;
+    let p = &map::data().places[chosen()?];
+    look_at(&mut cv, (p.x + 60.0, p.y - 40.0), 1.1 / k);
+    // One of each kind that has a tile, as they come.
+    let d = map::data();
+    let mut had = Vec::new();
+    let kinds = d.layers.iter().filter(|l| l.ticks && !l.service());
+    let kinds = kinds.filter(|l| {
+        let new = !had.contains(&l.icon);
+        had.push(l.icon);
+        new
+    });
+    let (fw, fh, step) = (w as f32, h as f32, 88.0 * k);
+    let across = (fw / step) as usize;
+    let down = ((fh / step) as usize).max(1);
+    let one = (fw / across as f32, fh / down as f32);
+    for (i, l) in kinds.take(across * down).enumerate() {
+        let at = (
+            ((i % across) as f32 + 0.5) * one.0,
+            ((i / across) as f32 + 0.5) * one.1,
+        );
+        let looks = Looks::Sign {
+            icon: l.icon,
+            style: Style::of_layer(l),
+            done: false,
+            robbed: false,
+            cooling: false,
+            chosen: true,
+            marks: 0,
+        };
+        let as_set = (c.icon_opacity, c.icon_theme);
+        if let Some(p) = pin_at(looks, 27.0 * k, k, accent_of(c), as_set) {
+            put(cv.words(), (w as i32, h as i32), at, &p);
+        }
+    }
+    Some(cv.words().to_vec())
+}
+
+/// The pins of these places, as set.
+pub(super) fn pins_as_set(cv: &mut Canvas, c: &Config, at: &[(usize, (f32, f32))], r: f32, k: f32) {
+    let area = (cv.w as i32, cv.h as i32);
+    for &(i, at) in at {
+        let place = &map::data().places[i];
+        let looks = Looks::Sign {
+            icon: place.icon,
+            style: Style::of(i),
+            done: false,
+            robbed: false,
+            cooling: false,
+            chosen: true,
+            marks: u8::from(c.search_circle > 0 && map::circles::sought(place.layer)) * VAGUE,
+        };
+        if let Some(p) = pin_at(looks, r, k, accent_of(c), (c.icon_opacity, c.icon_theme)) {
+            put(cv.words(), area, at, &p);
+        }
     }
 }
 
+/// What is only looked for is in the middle of its circle, and that on the
+/// ground, `line` pixels its line.
+fn circled(cv: &mut Canvas, c: &Config, look: &Look, pins: &mut [(usize, (f32, f32))], line: f32) {
+    if c.search_circle == 0 {
+        return;
+    }
+    let r = f32::from(c.search_circle);
+    let mut all = Vec::new();
+    for (i, at) in pins.iter_mut() {
+        let p = &map::data().places[*i];
+        if map::circles::sought(p.layer) {
+            let middle = map::circles::middle(*i, r);
+            *at = look.at(middle.0, middle.1);
+            all.push((p.icon, middle));
+        }
+    }
+    super::rounds::made_up(cv, look, all.into_iter(), (r, line));
+}
+
+fn icons_map(c: &Config, (w, h): (u32, u32)) -> Option<Canvas> {
+    let mut cv = Canvas::new(w, h)?;
+    let p = &map::data().places[chosen()?];
+    let k = h as f32 / 400.0;
+    let look = look_at(&mut cv, (p.x + 60.0, p.y - 40.0), 1.5 / k);
+    let r = 14.2 * k * c.icons();
+    let mut pins = spread(&look, r, 30.0 * k, |_| true);
+    circled(&mut cv, c, &look, &mut pins, 1.8 * k);
+    // A tour: from the player to the nearest, and from that to the next.
+    let me = (look.w / 2.0, look.h / 2.0);
+    let edge = r * 1.5;
+    let inside = |&(_, (x, y)): &(usize, (f32, f32))| {
+        (edge..look.w - edge).contains(&x) && (edge..look.h - edge).contains(&y)
+    };
+    let mut left: Vec<(f32, f32)> = pins.iter().filter(|p| inside(p)).map(|p| p.1).collect();
+    let mut way = vec![me];
+    while way.len() <= c.tour_length.into() {
+        let (x, y) = way[way.len() - 1];
+        let far = |p: &(f32, f32)| (p.0 - x).hypot(p.1 - y);
+        let near = (0..left.len()).min_by(|&a, &b| far(&left[a]).total_cmp(&far(&left[b])));
+        let Some(near) = near else {
+            break;
+        };
+        way.push(left.swap_remove(near));
+    }
+    for (t, rgb) in [(7.0, DARK), (4.0, accent_of(c))] {
+        for p in way.windows(2) {
+            cv.line(p[0], p[1], t * k, rgb);
+        }
+        for p in &way {
+            cv.disc(p.0, p.1, t * k / 2.0, rgb);
+        }
+    }
+    pins_as_set(&mut cv, c, &pins, r, k);
+    let me = crate::Here {
+        x: look.view.x,
+        y: look.view.y,
+        z: 0.0,
+        ahead: (0.5, 0.86),
+    };
+    player(&mut cv, &me, &look, 0.8 * k);
+    Some(cv)
+}
+
+fn icons_minimap(c: &Config, (w, h): (u32, u32)) -> Option<Canvas> {
+    let mut cv = Canvas::new(w, h)?;
+    let p = &map::data().places[chosen()?];
+    let k = h as f32 / 168.0;
+    let look = look_at(&mut cv, (p.x + 60.0, p.y - 40.0), 1.3 / k);
+    if c.on_minimap() {
+        let r = 12.0 * k * c.icons();
+        let mut pins = spread(&look, r, 28.0 * k, |_| true);
+        let far = |p: &(usize, (f32, f32))| (p.1.0 - look.w / 2.0).hypot(p.1.1 - look.h / 2.0);
+        pins.retain(|&(_, (x, y))| x.min(look.w - x).min(y).min(look.h - y) > r * 0.7);
+        pins.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        if c.minimap_most != crate::ALL_ICONS {
+            pins.truncate(c.minimap_most.into());
+        }
+        circled(&mut cv, c, &look, &mut pins, 1.3 * k);
+        pins_as_set(&mut cv, c, &pins, r, k);
+    }
+    let me = crate::Here {
+        x: look.view.x,
+        y: look.view.y,
+        z: 0.0,
+        ahead: (0.5, 0.86),
+    };
+    player(&mut cv, &me, &look, 0.8 * k);
+    Some(cv)
+}
+
+/// What else the maps can show: what it is painted for, and the pictures.
+struct Extras {
+    of: ([(u32, u32); 2], [bool; 5], IconTheme, Lang, Rgb),
+    shown: Arc<[Vec<u32>; 2]>,
+}
+static EXTRAS: Mutex<Option<Extras>> = Mutex::new(None);
+
+/// The mod's own map as the first of `sizes` and a corner of the game's as
+/// the second, with what is switched on there; `k` pixels a unit.
+pub(crate) fn extras(c: &Config, sizes: [(u32, u32); 2], k: f32) -> Option<Arc<[Vec<u32>; 2]>> {
+    let dark = night::night(c);
+    let set = [dark, c.progress_panel, c.trail, c.shop_visits, c.teleport];
+    let of = (sizes, set, c.icon_theme, c.lang, accent_of(c));
+    let mut kept = EXTRAS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(had) = kept.as_ref().filter(|k| k.of == of) {
+        return Some(had.shown.clone());
+    }
+    let shown = Arc::new([
+        extras_page(c, sizes[0], dark, k)?.words().to_vec(),
+        extras_game(c, sizes[1], k)?.words().to_vec(),
+    ]);
+    *kept = Some(Extras {
+        of,
+        shown: shown.clone(),
+    });
+    Some(shown)
+}
+
+/// The shops a visit is shown at.
+const SHOPS: [&str; 5] = ["guns", "clothes", "food", "fuel", "bars"];
+
+fn extras_page(c: &Config, (w, h): (u32, u32), dark: bool, k: f32) -> Option<Canvas> {
+    let mut cv = Canvas::new(w, h)?;
+    let look = look_as(&mut cv, EXTRAS_AT, 1.9 / k, dark);
+    if c.trail {
+        trail(&mut cv, &[TRAIL.to_vec()], &look, accent_of(c), 1.3 * k);
+    }
+    let r = 13.0 * k;
+    // (The player where it ends.)
+    let (x, y) = TRAIL[TRAIL.len() - 1];
+    let me = crate::Here {
+        x,
+        y,
+        z: 0.0,
+        ahead: (-0.95, 0.1),
+    };
+    let mut pins = spread(&look, r, 0.0, |_| true);
+    let at = look.at(x, y);
+    pins.retain(|p| (p.1.0 - at.0).hypot(p.1.1 - at.1) > 30.0 * k);
+    let mut taken: Vec<(f32, f32)> = pins.iter().map(|p| p.1).collect();
+    pins_as_set(&mut cv, c, &pins, r, k);
+    // Some shops between them, every other one visited.
+    let d = map::data();
+    let mut n = 0;
+    for l in d.layers.iter().filter(|l| SHOPS.contains(&l.key)) {
+        for i in l.places.clone() {
+            let at = look.at(d.places[i].x, d.places[i].y);
+            let out = at.0 < r || at.1 < r || at.0 > look.w - r || at.1 > look.h - r;
+            let near = |p: &(f32, f32)| (p.0 - at.0).hypot(p.1 - at.1) < 2.6 * r;
+            if out || taken.iter().any(near) {
+                continue;
+            }
+            taken.push(at);
+            n += 1;
+            let looks = Looks::Sign {
+                icon: d.places[i].icon,
+                style: Style::of(i),
+                done: false,
+                robbed: false,
+                cooling: false,
+                chosen: true,
+                marks: marks_of(false, c.shop_visits && n % 2 == 1),
+            };
+            if let Some(p) = pin_at(looks, r, k, accent_of(c), (100, c.icon_theme)) {
+                put(cv.words(), (w as i32, h as i32), at, &p);
+            }
+        }
+    }
+    player(&mut cv, &me, &look, 0.9 * k);
+    if c.progress_panel
+        && let Some((mut p, r)) = panel_sample(c, k)
+    {
+        gui::lay(&mut cv, (12.0 * k, 12.0 * k), &mut p, r, k);
+    }
+    if c.teleport {
+        let corner = (look.w - 14.0 * k, look.h - 14.0 * k);
+        teleport_sample(&mut cv, c, corner, k);
+    }
+    Some(cv)
+}
+
+/// That list on the map, `w` by `h`: for what is new.
+pub(crate) fn teleport_picture(c: &Config, (w, h): (f32, f32), k: f32) -> Option<Canvas> {
+    let mut cv = Canvas::new(w as u32, h as u32)?;
+    let look = look_at(&mut cv, EXTRAS_AT, 1.6 / k);
+    signs_on(&mut cv, &look, 14.0 * k, 0.0);
+    teleport_sample(&mut cv, c, (look.w - 14.0 * k, look.h - 14.0 * k), k);
+    Some(cv)
+}
+
+/// The list of what can be done with a place, with its cheat chosen: its
+/// bottom right corner at `(right, bottom)`.
+fn teleport_sample(cv: &mut Canvas, c: &Config, (right, bottom): (f32, f32), k: f32) {
+    let f = paint::font(16.0 * k, 600);
+    let words = ["@note_add", "@route_add", "@teleport_here"].map(|w| checklist::word(c.lang, w));
+    let wide = (words.iter())
+        .map(|w| cv.width(w, f))
+        .fold(180.0 * k, f32::max)
+        + 32.0 * k;
+    let (row, pad) = (36.0 * k, 6.0 * k);
+    let (x, y) = (right - wide, bottom - row * words.len() as f32 - 2.0 * pad);
+    super::card_under(cv, (x, y, right, bottom), k);
+    for (i, word) in words.into_iter().enumerate() {
+        let top = y + pad + row * i as f32;
+        let on = i + 1 == words.len();
+        if on {
+            let r = 8.0 * k;
+            cv.rounded(x + pad, top, right - pad, top + row, r, accent_of(c));
+        }
+        let rgb = if on {
+            crate::gui::on(accent_of(c))
+        } else {
+            pal().white
+        };
+        let text = (x + 16.0 * k, super::small_top(top + row / 2.0, f));
+        cv.text(text.0, text.1, word, f, rgb);
+    }
+}
+
+fn extras_game(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
+    let mut cv = Canvas::new(w, h)?;
+    let look = look_at(&mut cv, (EXTRAS_AT.0 - 150.0, EXTRAS_AT.1 + 900.0), 1.6 / k);
+    signs_on(&mut cv, &look, 14.0 * k, 0.0);
+    if c.progress_panel
+        && let Some((mut p, r)) = panel_sample(c, k)
+    {
+        gui::lay(&mut cv, (18.0 * k, 18.0 * k), &mut p, r, k);
+    }
+    Some(cv)
+}
+
+/// The middle of that map, and the way gone over on it.
+const EXTRAS_AT: (f32, f32) = (1_700.0, 60.0);
+const TRAIL: [(f32, f32); 11] = [
+    (1_079.0, 60.0),
+    (1_178.0, 91.5),
+    (1_439.0, 166.2),
+    (1_529.0, 175.2),
+    (1_668.5, 165.3),
+    (1_896.2, 151.8),
+    (1_907.0, -21.0),
+    (1_907.0, -133.5),
+    (1_668.5, -140.7),
+    (1_665.8, -21.0),
+    (1_539.8, -8.4),
+];
+
 /// The view of a picture `w` by `h`, `at` in its middle, `mpp` metres a
 /// pixel.
-fn look_at(c: &mut Canvas, (x, y): (f32, f32), mpp: f32) -> Look {
+pub(super) fn look_at(c: &mut Canvas, at: (f32, f32), mpp: f32) -> Look {
+    look_as(c, at, mpp, false)
+}
+
+/// The same by night, if `dark`.
+fn look_as(c: &mut Canvas, (x, y): (f32, f32), mpp: f32, dark: bool) -> Look {
     let look = Look {
         w: c.w as f32,
         h: c.h as f32,
@@ -253,7 +631,7 @@ fn look_at(c: &mut Canvas, (x, y): (f32, f32), mpp: f32) -> Look {
         mpp,
     };
     let w = c.w as usize;
-    ground(c.words(), w, &look);
+    ground(c.words(), w, &look, dark);
     look
 }
 
@@ -291,9 +669,8 @@ fn tour_map(c: &Config, (w, h): (u32, u32), k: f32, with: bool) -> Option<Canvas
         return Some(cv);
     }
     let (mut filter, r) = filter_sample(c, k * 1.25)?;
-    let size = (filter.w, filter.h);
-    let top = (look.h - size.1 as f32) / 2.0;
-    cv.lay(48.0 * k, top, size, filter.words(), r);
+    let top = (look.h - filter.h as f32) / 2.0;
+    gui::lay(&mut cv, (48.0 * k, top), &mut filter, r, k * 1.25);
     Some(cv)
 }
 
@@ -342,13 +719,13 @@ fn way(cv: &mut Canvas, look: &Look, k: f32) {
     }
 }
 
-const WAY_RGB: Rgb = [0xff, 0x6f, 0xa8];
+pub(super) const WAY_RGB: Rgb = [0xff, 0x6f, 0xa8];
 
 /// The mod's own map on a screen `w` by `h` pixels, `k` of a screen of 1080
 /// rows: the page with its rows at the left and all of Leonida beside.
 fn tour_page(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
     let mut cv = Canvas::new(w, h)?;
-    cv.fill(pal().page);
+    gui::ground(&mut cv, k);
     let accent = accent_of(c);
     let (fw, fh, m) = (w as f32, h as f32, 48.0 * k);
     // Its title and its tabs.
@@ -361,8 +738,11 @@ fn tour_page(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
     }
     // The kinds, each with its sign.
     let (top, end, high) = (200.0 * k, fw * 0.36, 78.0 * k);
-    let kinds = (map::data().layers.iter()).filter(|l| l.ticks && !l.service());
-    for (i, layer) in kinds.enumerate() {
+    // (With a filter of its own only some of them are on.)
+    let shows = |l: usize| c.same_filter || l.is_multiple_of(3);
+    let kinds = map::data().layers.iter().enumerate();
+    let kinds = kinds.filter(|(_, l)| l.ticks && !l.service());
+    for (i, (l, layer)) in kinds.enumerate() {
         let y = top + i as f32 * (high + 12.0 * k);
         if y + high > fh - m {
             break;
@@ -380,7 +760,14 @@ fn tour_page(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
         );
         let long = [0.62, 0.45, 0.7, 0.52][i % 4];
         let (x, room) = (m + 96.0 * k, end - m - 150.0 * k);
-        cv.rounded(x, cy - 9.0 * k, x + room * long, cy + 9.0 * k, 9.0 * k, lit);
+        cv.rounded(
+            x,
+            cy - 9.0 * k,
+            x + room * long,
+            cy + 9.0 * k,
+            9.0 * k,
+            if shows(l) { lit } else { pal().tile },
+        );
     }
     // Leonida.
     let (x0, y0) = (end + 32.0 * k, top);
@@ -388,7 +775,7 @@ fn tour_page(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
     let mut map = Canvas::new(mw, mh)?;
     let all = View::ALL;
     let look = look_at(&mut map, (all.x, all.y), all.m / k * 0.82);
-    signs_on(&mut map, &look, 22.0 * k, 0.0);
+    signs_of(&mut map, &look, 22.0 * k, 0.0, shows);
     cv.lay(x0, y0, (mw, mh), map.words(), 14.0 * k);
     Some(cv)
 }

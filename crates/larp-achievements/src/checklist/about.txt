@@ -216,6 +216,9 @@ l.safes|A safe with money. Where the code is known, the card shows it.|Sejf z pi
 l.doors|A door with a keypad. Where the code is known, the card shows it.|Drzwi na kod. Jeśli kod jest znany, widać go na karcie.
 l.labs|A hidden drug lab of Tyrone's job: pink smoke gives it away.|Ukryte laboratorium z zadania Tyrone'a: zdradza je różowy dym.
 l.kirk|A figure carved into a tree. Kirk wants to know where it is.|Figura wyrzeźbiona na drzewie. Kirk chce wiedzieć, gdzie jest.
+l.stashes|Cash, drugs, weapons and diving gear lying around, free to take. What is inside can differ.|Gotówka, narkotyki, broń i sprzęt do nurkowania, które można po prostu zabrać. Zawartość bywa różna.
+l.vehicles|Cars, boats and aircraft that often stand at a set spot. Not always there: come back at another hour.|Auta, łodzie i maszyny latające, które często stoją w stałym miejscu. Nie zawsze tam są: wróć o innej godzinie.
+l.busstops|Stops of the city buses. Get on to ride along the line.|Przystanki autobusów miejskich. Wsiądź i przejedź się trasą.
 l.scoops|A Scoop container: break it open and see what is inside.|Kontener Scoop: otwórz go i sprawdź, co jest w środku.
 l.encounters|Something may happen here as you pass by. It is not always there.|Coś może się tu wydarzyć, gdy będziesz przejeżdżać. Nie zawsze jest na miejscu.
 l.lootboxes|A small yellow box with something inside: cash, ammo or a weapon. Open it once.|Mała żółta skrzynka, a w niej coś przydatnego: gotówka, amunicja albo broń. Otwiera się ją raz.

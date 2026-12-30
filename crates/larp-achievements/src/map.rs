@@ -10,9 +10,15 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::checklist::{self, Had};
-use super::{Config, Filter, Here, Item, Lang, folded, guide, trip};
+use super::knows::Knows;
+use super::{Config, Filter, Here, Item, Lang, folded, guide, own, trip, went};
 
+pub(crate) mod circles;
 pub(crate) mod cooldown;
+pub(crate) mod gangs;
+pub(crate) mod plan;
+pub(crate) mod region;
+pub(crate) mod sets;
 
 /// Metres from the world's middle to its edge.
 pub(crate) const EDGE: f32 = 16384.0;
@@ -38,6 +44,8 @@ pub(crate) struct Layer {
     /// Its places are there again some time after they were had (robbed,
     /// emptied...).
     pub(crate) again: bool,
+    /// Its places are ticked for being a member there: nothing to be had.
+    pub(crate) member: bool,
     /// How long its places are not there again (`cd=`), unless their own say.
     pub(crate) rule: Option<cooldown::Rule>,
     pub(crate) places: Range<usize>,
@@ -48,6 +56,11 @@ impl Layer {
     /// the map from what is to be had.
     pub(crate) fn service(&self) -> bool {
         !self.ticks && self.line.is_empty()
+    }
+
+    /// Something of it is to be had: its places are told of nearby.
+    pub(crate) fn to_be_had(&self) -> bool {
+        (self.ticks || !self.line.is_empty()) && !self.member
     }
 }
 
@@ -79,6 +92,8 @@ pub(crate) struct Place {
     pub(crate) same: usize,
     /// How long it is not there again once had (`cd=`), where its own.
     pub(crate) rule: Option<cooldown::Rule>,
+    /// What else of the game's tells that it was had (`eo=`, `mb=`).
+    pub(crate) knows: Option<Knows>,
 }
 
 /// How far a code is the one to type in.
@@ -152,9 +167,13 @@ fn codes() -> &'static HashMap<usize, Code> {
 /// The places whose code was asked for, until the game is closed.
 static TOLD: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
-/// The code of `place`, if it has one, and whether it was asked for.
+/// The code of `place`, if it has one, and whether it was asked for. (Not
+/// while the place is only looked for.)
 pub(crate) fn code_of(place: usize) -> Option<(&'static Code, bool)> {
     let code = codes().get(&place)?;
+    if circles::vague(place).is_some() {
+        return None;
+    }
     let told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
     Some((code, told.contains(&place)))
 }
@@ -162,6 +181,7 @@ pub(crate) fn code_of(place: usize) -> Option<(&'static Code, bool)> {
 /// Tells the code of `place`; whether there was one kept back.
 pub(crate) fn tell_code(place: usize) -> bool {
     codes().contains_key(&place)
+        && circles::vague(place).is_none()
         && (TOLD.lock().unwrap_or_else(PoisonError::into_inner)).insert(place)
 }
 
@@ -223,6 +243,9 @@ pub(crate) struct Data {
     pub(crate) species: Vec<Species>,
     pub(crate) districts: Vec<District>,
     by_key: HashMap<&'static str, usize>,
+    /// Of those that were on the map twice: the key that went, and the one
+    /// that stays.
+    were: HashMap<&'static str, &'static str>,
     by_step: HashMap<&'static str, usize>,
     by_met: HashMap<&'static str, usize>,
     /// How many places each set of a layer has.
@@ -274,6 +297,7 @@ fn parse(text: &'static str) -> Data {
                     each: at(3).contains('c'),
                     sets: at(3).contains('s'),
                     again: at(3).contains('r'),
+                    member: at(3).contains('m'),
                     rule: rule(4),
                     places: from..from,
                 });
@@ -303,6 +327,7 @@ fn parse(text: &'static str) -> Data {
                     n: 0,
                     same: i,
                     rule: rule(10),
+                    knows: f.iter().skip(10).find_map(|f| Knows::parse(f)),
                 });
                 d.by_key.insert(at(0), i);
                 if !at(7).is_empty() {
@@ -310,6 +335,9 @@ fn parse(text: &'static str) -> Data {
                         d.by_step.entry(step).or_insert(i);
                     }
                 }
+            }
+            "W" => {
+                d.were.insert(at(0), at(1));
             }
             "H" => what = at(0),
             "K" => {
@@ -367,12 +395,53 @@ fn parse(text: &'static str) -> Data {
             }
         }
     }
+    // An encounter known by what happens in it is one, wherever it may be.
+    for l in d.layers.iter().filter(|l| l.key == ENCOUNTERS) {
+        let mut first: HashMap<&str, usize> = HashMap::new();
+        for i in l.places.clone() {
+            let sub = d.places[i].sub;
+            if !sub.is_empty() {
+                d.places[i].same = *first.entry(sub).or_insert(i);
+            }
+        }
+        // What the game knows of it, it knows for all of them; one alone may
+        // be called what the game calls it.
+        for i in l.places.clone() {
+            let p = &d.places[i];
+            match p.knows {
+                Some(knows) if !p.sub.is_empty() => {
+                    let sub = p.sub;
+                    for q in d.places[l.places.clone()].iter_mut() {
+                        if q.sub == sub {
+                            q.knows = Some(knows);
+                        }
+                    }
+                }
+                None if p.sub.is_empty() => d.places[i].knows = Knows::by_name(p.key),
+                _ => {}
+            }
+        }
+    }
     for (i, p) in d.places.iter().enumerate() {
         if d.layers[p.layer].sets && p.same == i {
             *d.sets.entry(p.sub).or_default() += 1;
         }
     }
     d
+}
+
+const ENCOUNTERS: &str = "encounters";
+
+/// Whether something may happen at the place: it is begun, then done.
+pub(crate) fn encounter(place: usize) -> bool {
+    let d = data();
+    d.layers[d.places[place].layer].key == ENCOUNTERS
+}
+
+/// Whether pressing on the place only begins it: an encounter nothing was
+/// told of yet.
+pub(crate) fn begins(place: usize) -> bool {
+    encounter(place) && checklist::place_had(place) == Had::No
 }
 
 /// Whether the place is the one that counts for its thing.
@@ -389,9 +458,11 @@ pub(crate) fn things(layer: usize) -> usize {
         .count()
 }
 
-/// The place called `key`, if there is one.
+/// The place called `key`, or called so before, if there is one.
 pub(crate) fn place_of(key: &str) -> Option<usize> {
-    data().by_key.get(key).copied()
+    let d = data();
+    let key = d.were.get(key).copied().unwrap_or(key);
+    d.by_key.get(key).copied()
 }
 
 /// The place of the checklist's step `key` ("<line>/<step>"), if any.
@@ -466,6 +537,10 @@ pub(crate) fn stat_named(lang: Lang, key: &str) -> (&'static str, &'static str) 
 /// What `key` is called and the hint about it ("": none), in `lang` or in
 /// English.
 fn named(lang: Lang, key: &str) -> (&'static str, &'static str) {
+    if let Lang::File(i) = lang {
+        let own = super::lang_file::of(i).and_then(|l| l.place(key));
+        return both(own.unwrap_or_default(), named(Lang::En, key));
+    }
     static READ: [OnceLock<Names>; 14] = [const { OnceLock::new() }; 14];
     let of = |at: usize| {
         READ[at]
@@ -489,10 +564,38 @@ fn named(lang: Lang, key: &str) -> (&'static str, &'static str) {
     } else {
         (name, hint)
     };
+    both((name, hint), other)
+}
+
+/// A name and the sentence about it, each `other`'s where it is missing.
+pub(crate) fn both(
+    (name, hint): (&'static str, &'static str),
+    other: (&'static str, &'static str),
+) -> (&'static str, &'static str) {
     (
         if name.is_empty() { other.0 } else { name },
         if hint.is_empty() { other.1 } else { hint },
     )
+}
+
+/// The English names, whole.
+pub(crate) fn english() -> &'static str {
+    NAMES[0].1
+}
+
+/// What the English ones have elsewhere, as the other languages have it with
+/// their names: what the steps and layers are about, where codes are found.
+pub(crate) fn english_told() -> Vec<(String, String)> {
+    let about = checklist::english_about().map(|(key, what, when)| {
+        let bar = if when.is_empty() { "" } else { "|" };
+        (format!("a.{key}"), format!("{what}{bar}{when}"))
+    });
+    let codes = codes().values().filter(|c| !c.at[0].is_empty());
+    let mut codes: Vec<(String, String)> = codes
+        .map(|c| (format!("c.{}", c.place), format!("|{}", c.at[0])))
+        .collect();
+    codes.sort();
+    about.chain(codes).collect()
 }
 
 pub(crate) fn layer_name(lang: Lang, layer: &Layer) -> &'static str {
@@ -515,12 +618,21 @@ pub(crate) fn sub_hint(lang: Lang, p: &Place) -> &'static str {
 }
 
 /// A place that can be ticked which the game never reports: only a tick by
-/// hand counts it. (A bottle counts once one has been there.)
+/// hand counts it. (A bottle counts once one has been there, a loot box, a
+/// Scoop and a safe once emptied: `loot`; some more by what else the game
+/// knows: `knows`.)
 pub(crate) fn by_hand(place: usize) -> bool {
     let d = data();
     let p = &d.places[place];
     let layer = &d.layers[p.layer];
-    layer.ticks && p.step.is_empty() && p.game.is_empty() && layer.key != "bottles"
+    let itself =
+        layer.key == "bottles" || super::loot::watched(layer.key) || super::knows::itself(p);
+    layer.ticks && p.step.is_empty() && p.game.is_empty() && !itself
+}
+
+/// A place only to go to (a shop, a bus stop): there is nothing to tick.
+pub(crate) fn nothing_to_have(place: usize) -> bool {
+    !data().layers[data().places[place].layer].ticks
 }
 
 /// What a place is of, when its layer has more than one kind.
@@ -572,15 +684,65 @@ fn title(p: &Place) -> Option<(String, bool)> {
     with_titles(|titles| titles.get(p.step).cloned())
 }
 
+/// How high the lowest of what is known around there is, on land.
+pub(crate) fn street_at(x: f32, y: f32) -> Option<f32> {
+    /// These are up in the air.
+    const UP: [&str; 2] = ["knife", "base"];
+    const AROUND: f32 = 40.0;
+    let d = data();
+    (d.places.iter())
+        .filter(|p| (p.x - x).hypot(p.y - y) < AROUND && !UP.contains(&d.layers[p.layer].key))
+        .filter_map(|p| p.z.map(|z| z as f32))
+        .filter(|z| *z > 0.0)
+        .min_by(f32::total_cmp)
+}
+
+/// Where the player is put for `place`, at once (`teleport`).
+pub(crate) fn teleport_to(place: usize) -> super::Teleport {
+    /// The kinds of things lying about: the player is put right beside one.
+    const THINGS: [&str; 21] = [
+        "cards",
+        "flamingos",
+        "waink",
+        "underwater",
+        "books",
+        "styles",
+        "watches",
+        "kenton",
+        "relics",
+        "medals",
+        "doubloons",
+        "bottles",
+        "standout",
+        "wyman",
+        "weapons",
+        "lootboxes",
+        "stashes",
+        "eggs",
+        "meteorites",
+        "safes",
+        "scoops",
+    ];
+    let p = &data().places[place];
+    super::Teleport {
+        x: p.x,
+        y: p.y,
+        z: p.z.map(|z| z as f32),
+        street: street_at(p.x, p.y),
+        close: THINGS.contains(&data().layers[p.layer].key),
+    }
+}
+
 /// Whether what a place is of is kept back, as a mission to come is.
 pub(crate) fn secret(place: usize) -> bool {
     let p = &data().places[place];
     !p.step.is_empty() && title(p).is_some_and(|t| t.1)
 }
 
-/// The photos to be shown of a place: none without the map's pack.
+/// The photos to be shown of a place: none without the map's pack, nor of
+/// one that is only a circle.
 pub(crate) fn photos_of(place: usize) -> &'static [usize] {
-    if secret(place) || !super::pack::has_pack() {
+    if secret(place) || circles::vague(place).is_some() || !super::pack::has_pack() {
         &[]
     } else {
         &data().places[place].photos
@@ -590,13 +752,16 @@ pub(crate) fn photos_of(place: usize) -> &'static [usize] {
 /// What a place is called: its own name (or its step's); else what it is,
 /// one of them, and by what: a place one knows the town by near it, or
 /// its district ("Pool · Tasty Temaki"); its number when neither is there.
+/// One that is only a circle is called by what it is and its district: its
+/// own name often tells where it is.
 pub(crate) fn place_name(lang: Lang, i: usize) -> String {
     /// So near a known place a place is called by it.
     const BY: f32 = 400.0;
     let d = data();
     let p = &d.places[i];
+    let vague = circles::vague(i).is_some();
     let (name, _) = named(lang, p.key);
-    if !name.is_empty() {
+    if !name.is_empty() && !vague {
         return name.to_owned();
     }
     if let Some((title, _)) = title(p) {
@@ -609,9 +774,9 @@ pub(crate) fn place_name(lang: Lang, i: usize) -> String {
         ("", sub) => sub,
         (one, _) => one,
     };
-    let by = match landmark(i).filter(|n| n.1 < BY) {
+    let by = match landmark(i).filter(|n| n.1 < BY && !vague) {
         Some((o, _)) => named(lang, d.places[o].key).0,
-        None => district(p.x, p.y),
+        None => district_of_place(i),
     };
     if by.is_empty() {
         format!("{what} #{}", p.n)
@@ -649,6 +814,9 @@ fn landmark(i: usize) -> Option<(usize, f32)> {
 
 /// What there is to say about where a place is.
 pub(crate) fn place_hint(lang: Lang, i: usize) -> &'static str {
+    if circles::vague(i).is_some() {
+        return checklist::word(lang, "@circle_in");
+    }
     if data().places[i].about {
         return checklist::word(lang, "@about");
     }
@@ -658,6 +826,9 @@ pub(crate) fn place_hint(lang: Lang, i: usize) -> &'static str {
 /// What is near a place, and how far under water it is: "Near: Burger Shot,
 /// 120 m".
 pub(crate) fn place_near(lang: Lang, i: usize) -> String {
+    if circles::vague(i).is_some() {
+        return String::new();
+    }
     let p = &data().places[i];
     let mut out = Vec::new();
     if let Some((o, far)) = landmark(i).filter(|n| n.1 < 1500.0) {
@@ -683,11 +854,13 @@ pub(crate) enum Spot {
     Balcony,
     Boat,
     Bridge,
+    /// Somewhere in its circle (`circles`).
+    Circle,
 }
 
 impl Spot {
     #[cfg(test)]
-    pub(crate) const ALL: [Spot; 9] = [
+    pub(crate) const ALL: [Spot; 10] = [
         Spot::Water,
         Spot::Cave,
         Spot::Underground,
@@ -697,6 +870,7 @@ impl Spot {
         Spot::Balcony,
         Spot::Boat,
         Spot::Bridge,
+        Spot::Circle,
     ];
 
     /// It in words: "On a roof".
@@ -713,14 +887,19 @@ impl Spot {
                 Spot::Balcony => "@where_balcony",
                 Spot::Boat => "@where_boat",
                 Spot::Bridge => "@where_bridge",
+                Spot::Circle => "@where_circle",
             },
         )
     }
 }
 
 /// Where a place is, where its words say it plainly (and it is not only
-/// somewhere about there): read once, for all places.
+/// somewhere about there): read once, for all places. Of one that is only a
+/// circle, that.
 pub(crate) fn spot(place: usize) -> Option<Spot> {
+    if circles::vague(place).is_some() {
+        return Some(Spot::Circle);
+    }
     static READ: OnceLock<Vec<Option<Spot>>> = OnceLock::new();
     READ.get_or_init(|| {
         (data().places.iter())
@@ -916,27 +1095,33 @@ pub(crate) fn heat_name(lang: Lang, key: &str) -> &'static str {
     named(lang, key).0
 }
 
+/// The district a place shows in: that of its circle's middle, while it is
+/// only a circle.
+pub(crate) fn district_of_place(place: usize) -> &'static str {
+    let (x, y) = circles::shown_at(place);
+    district(x, y)
+}
+
 /// The district `(x, y)` is in: of those near, the smallest one.
 pub(crate) fn district(x: f32, y: f32) -> &'static str {
     district_of(&data().districts, x, y)
+}
+
+/// How far a point is from a district, a large one reaching further.
+fn reach(d: &District, x: f32, y: f32) -> f32 {
+    let far = (d.x - x).hypot(d.y - y);
+    far * if d.z >= 4 {
+        1.5
+    } else {
+        1.0 + f32::from(d.z) * 0.05
+    }
 }
 
 fn district_of(districts: &[District], x: f32, y: f32) -> &'static str {
     districts
         .iter()
         .filter(|d| d.z > 0)
-        .map(|d| {
-            let far = (d.x - x).hypot(d.y - y);
-            // A large one reaches further.
-            (
-                far * if d.z >= 4 {
-                    1.5
-                } else {
-                    1.0 + f32::from(d.z) * 0.05
-                },
-                d.title,
-            )
-        })
+        .map(|d| (reach(d, x, y), d.title))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map_or("", |d| d.1)
 }
@@ -1008,6 +1193,10 @@ pub(crate) struct Lists {
     pub(crate) robbed: HashSet<usize>,
     /// Those of them not there again yet (their timers run): grey.
     pub(crate) cooling: HashSet<usize>,
+    /// Those of them with a note of the user's.
+    pub(crate) noted: HashSet<usize>,
+    /// Those the player was at (`shop_visits`).
+    pub(crate) visited: HashSet<usize>,
     /// Where animals or vehicles are: x, y, how many, in cells of 32 m.
     pub(crate) heat: Vec<(u16, u16, u8)>,
 }
@@ -1018,6 +1207,10 @@ struct Choice {
     layers: BTreeSet<usize>,
     hide_done: bool,
     locked: bool,
+    /// None of them shows on the open map, whatever is chosen.
+    hidden: bool,
+    /// Only what is in these regions shows (`region`); none: all of it.
+    regions: BTreeSet<usize>,
 }
 
 struct State {
@@ -1037,6 +1230,8 @@ struct State {
     hide_done: bool,
     /// What the tab shows is not changed by its list, until this is off.
     locked: bool,
+    /// Only what is in these regions shows (`region`); none: all of it.
+    regions: BTreeSet<usize>,
     /// The same three for the game's own map and its minimap, chosen in the
     /// filter there; None until they are read.
     game: Option<Choice>,
@@ -1045,9 +1240,16 @@ struct State {
     visit: Option<usize>,
     /// The headings unfolded, by their keys.
     open: BTreeSet<&'static str>,
+    /// The place of the user's own route that is unfolded, and whether the
+    /// next press empties it.
+    stop: Option<usize>,
+    sure: bool,
     lists: Option<Arc<Lists>>,
     /// The photo shown large: which of the chosen place's.
     large: Option<usize>,
+    /// The place the album showed on the tab's map: it stays chosen though
+    /// its layer is off.
+    sent: Option<usize>,
     /// Its size on the page, in units.
     size: (f32, f32),
     moved_at: Option<Instant>,
@@ -1186,11 +1388,15 @@ static STATE: Mutex<State> = Mutex::new(State {
     on: None,
     hide_done: false,
     locked: false,
+    regions: BTreeSet::new(),
     game: None,
     visit: None,
     open: BTreeSet::new(),
+    stop: None,
+    sure: false,
     lists: None,
     large: None,
+    sent: None,
     size: (732.0, 400.0),
     moved_at: None,
 });
@@ -1248,9 +1454,17 @@ fn layers_of(line: &str) -> impl Iterator<Item = (usize, &'static str)> {
 /// story and its people (where they are is not told ahead).
 pub(crate) fn to_go(of: trip::Of) -> Vec<usize> {
     let d = data();
+    if of == trip::Of::Route {
+        return own::route().into_iter().map(|s| s.0).collect();
+    }
     let whole = |layers: Vec<usize>| layers.into_iter().map(|l| (l, "")).collect();
+    let regions = match of {
+        trip::Of::Page => regions_on(false),
+        trip::Of::Game => regions_on(true),
+        _ => BTreeSet::new(),
+    };
     let layers: Vec<(usize, &str)> = match of {
-        trip::Of::Line(WEAPONS) => Vec::new(),
+        trip::Of::Line(WEAPONS) | trip::Of::Route => Vec::new(),
         trip::Of::Line(line) => layers_of(line).collect(),
         trip::Of::Page => whole(state().on().0.iter().copied().collect()),
         trip::Of::Game => whole(over_for().0),
@@ -1263,6 +1477,7 @@ pub(crate) fn to_go(of: trip::Of) -> Vec<usize> {
         .flat_map(|(l, sub)| d.layers[l].places.clone().map(move |p| (p, sub)))
         .filter(|&(p, sub)| sub.is_empty() || d.places[p].sub == sub)
         .map(|(p, _)| p)
+        .filter(|&p| region::shows(&regions, p))
         .collect()
 }
 
@@ -1300,6 +1515,16 @@ const LOCK_KEY: &str = "@map/locked";
 const GAME_CHOSEN_KEY: &str = "@game/chosen";
 const GAME_HIDE_KEY: &str = "@game/hide-done";
 const GAME_LOCK_KEY: &str = "@game/locked";
+const GAME_HIDDEN_KEY: &str = "@game/hidden";
+
+/// The regions kept as chosen, by what their keys begin with.
+fn regions_kept(kept: &BTreeSet<String>, begin: &str) -> BTreeSet<usize> {
+    (kept.iter())
+        .filter_map(|k| region::of_name(k.strip_prefix(begin)?))
+        .collect()
+}
+const REGION_KEY: &str = "@map/region/";
+const GAME_REGION_KEY: &str = "@game/region/";
 
 impl State {
     fn on(&mut self) -> &mut (BTreeSet<usize>, BTreeSet<usize>) {
@@ -1308,6 +1533,7 @@ impl State {
             let chosen = kept.contains(CHOSEN_KEY);
             self.hide_done = kept.contains(HIDE_KEY);
             self.locked = kept.contains(LOCK_KEY);
+            self.regions = regions_kept(&kept, REGION_KEY);
             let d = data();
             let layers = (0..d.layers.len())
                 .filter(|&i| {
@@ -1324,13 +1550,60 @@ impl State {
             self.on = Some((layers, species));
             // (The game's map begins with this, before anything here changes.)
             self.game();
+            if crate::config().same_filter {
+                self.as_one();
+            }
         }
         self.on.get_or_insert_default()
+    }
+
+    /// One choice for both maps, of two: what either shows shows on both
+    /// (nothing goes from a map by this), so what is done is hidden, and all
+    /// of it locked, only if it was on both.
+    fn as_one(&mut self) {
+        let mut one = self.game().clone();
+        let tab = self.on().0.iter().copied();
+        one.layers.extend(tab.filter(|&l| !games_own(l)));
+        one.hide_done &= self.hide_done;
+        one.locked &= self.locked;
+        if one.regions.is_empty() || self.regions.is_empty() {
+            one.regions.clear();
+        } else {
+            one.regions.extend(&self.regions);
+        }
+        self.game = Some(one);
+        self.tab_as_game();
+    }
+
+    /// The tab shows what the game's map does; what the game marks itself is
+    /// the tab's alone.
+    fn tab_as_game(&mut self) {
+        let of = self.game().clone();
+        let tab = &mut self.on().0;
+        tab.retain(|&l| games_own(l));
+        tab.extend(of.layers);
+        (self.hide_done, self.locked) = (of.hide_done, of.locked);
+        self.regions = of.regions;
+    }
+
+    /// The same the other way.
+    fn game_as_tab(&mut self) {
+        let layers = self.on().0.iter().copied();
+        let layers = layers.filter(|&l| !games_own(l)).collect();
+        let (hide_done, locked) = (self.hide_done, self.locked);
+        let regions = self.regions.clone();
+        let game = self.game();
+        (game.layers, game.hide_done, game.locked) = (layers, hide_done, locked);
+        game.regions = regions;
     }
 
     /// What shows on the game's own map: till it is chosen there, what the
     /// tab shows (both maps had one choice up to 5.0.0).
     fn game(&mut self) -> &mut Choice {
+        if self.on.is_none() {
+            // (Both are read at once: they may be one.)
+            self.on();
+        }
         if self.game.is_none() {
             let kept = checklist::flags();
             let d = data();
@@ -1342,6 +1615,8 @@ impl State {
                         .collect(),
                     hide_done: kept.contains(GAME_HIDE_KEY),
                     locked: kept.contains(GAME_LOCK_KEY),
+                    hidden: kept.contains(GAME_HIDDEN_KEY),
+                    regions: regions_kept(&kept, GAME_REGION_KEY),
                 }
             } else {
                 let layers = self.on().0.clone();
@@ -1349,14 +1624,27 @@ impl State {
                     layers: layers.into_iter().filter(|&l| !games_own(l)).collect(),
                     hide_done: self.hide_done,
                     locked: self.locked,
+                    hidden: false,
+                    regions: self.regions.clone(),
                 }
             });
         }
         self.game.get_or_insert_default()
     }
 
-    /// Keeps which layers are on.
+    /// Keeps which layers are on, as they were changed over the game's map.
+    fn keep_games(&mut self) {
+        if crate::config().same_filter {
+            self.tab_as_game();
+        }
+        self.keep();
+    }
+
+    /// Keeps which layers are on, as they were changed in the tab.
     fn keep(&mut self) {
+        if crate::config().same_filter {
+            self.game_as_tab();
+        }
         let d = data();
         let game = self.game().clone();
         let (layers, species) = self.on().clone();
@@ -1373,9 +1661,17 @@ impl State {
                 .iter()
                 .map(|&i| format!("@heat/{}", d.species[i].key)),
         );
+        let of = |begin: &str, on: &BTreeSet<usize>| -> Vec<String> {
+            on.iter()
+                .map(|&r| format!("{begin}{}", region::name(r)))
+                .collect()
+        };
+        flags.extend(of(REGION_KEY, &self.regions));
+        flags.extend(of(GAME_REGION_KEY, &game.regions));
         flags.push(GAME_CHOSEN_KEY.to_owned());
         flags.extend(game.hide_done.then(|| GAME_HIDE_KEY.to_owned()));
         flags.extend(game.locked.then(|| GAME_LOCK_KEY.to_owned()));
+        flags.extend(game.hidden.then(|| GAME_HIDDEN_KEY.to_owned()));
         let on_games = game.layers.iter();
         flags.extend(on_games.map(|&i| format!("@game/{}", d.layers[i].key)));
         checklist::set_flags(&flags);
@@ -1401,11 +1697,21 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
     s.line = line;
     let mut lists = Lists::default();
     let mut heat: BTreeMap<(u16, u16), u32> = BTreeMap::new();
+    let regions = if s.at == TAB {
+        s.on();
+        s.regions.clone()
+    } else {
+        BTreeSet::new()
+    };
     let mut add = |i: usize| {
         if d.species[i].what == WEAPONS {
             return;
         }
+        let at = |v: u16| f32::from(v) * 32.0 - EDGE;
         for (x, y, n) in cells(d.species[i].heat) {
+            if !region::shows_at(&regions, at(x), -at(y)) {
+                continue;
+            }
             *heat.entry((y, x)).or_default() += u32::from(n);
         }
     };
@@ -1417,6 +1723,7 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
                 d.layers[i]
                     .places
                     .clone()
+                    .filter(|&p| region::shows(&regions, p))
                     .map(|p| (p, had[p].done()))
                     .filter(|&(_, done)| !(hide && done)),
             );
@@ -1454,12 +1761,15 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
         .map(|p| p.0)
         .filter(|p| grey.contains(p))
         .collect();
+    lists.noted = own::noted();
+    lists.visited = went::visited();
     lists.heat = heat
         .into_iter()
         .map(|((y, x), n)| (x, y, n.min(255) as u8))
         .collect();
     let at = s.at;
-    if s.chosen[at].is_some_and(|c| !lists.pins.iter().any(|p| p.0 == c)) {
+    let gone = |c| !lists.pins.iter().any(|p| p.0 == c) && s.sent != Some(c);
+    if s.chosen[at].is_some_and(gone) {
         s.chosen[at] = None;
         s.large = None;
     }
@@ -1570,14 +1880,46 @@ pub(crate) fn games_places() -> &'static [usize] {
 }
 
 /// What the places over the game's map are found for: the layers, whether
-/// those done are hidden, and the checklist's changes.
-pub(crate) fn over_for() -> (Vec<usize>, bool, u64) {
-    let (layers, hide) = {
+/// those done are hidden, the checklist's changes, and the regions chosen
+/// (none is all of them).
+pub(crate) type Over = (Vec<usize>, bool, u64, BTreeSet<usize>);
+
+pub(crate) fn over_for() -> Over {
+    let (layers, hide, regions) = {
         let mut s = state();
         let on = s.game();
-        (on.layers.iter().copied().collect(), on.hide_done)
+        let layers = on.layers.iter().copied().collect();
+        (layers, on.hide_done, on.regions.clone())
     };
-    (layers, hide, checklist::changes())
+    (layers, hide, checklist::changes(), regions)
+}
+
+/// The regions a map shows: the page's own, or the game's.
+pub(crate) fn regions_on(on_games: bool) -> BTreeSet<usize> {
+    let mut s = state();
+    if on_games {
+        s.game().regions.clone()
+    } else {
+        s.on();
+        s.regions.clone()
+    }
+}
+
+/// The filter over the game's map: one region more, or less; None: all of
+/// Leonida.
+pub(crate) fn over_region(region: Option<usize>) {
+    over_change(|on| turned_region(&mut on.regions, region));
+}
+
+fn turned_region(on: &mut BTreeSet<usize>, region: Option<usize>) {
+    match region {
+        None => on.clear(),
+        Some(r) => {
+            if !on.remove(&r) {
+                on.insert(r);
+            }
+        }
+    }
 }
 
 /// Whether what shows there is locked.
@@ -1590,7 +1932,24 @@ pub(crate) fn over_lock() {
     let mut s = state();
     let on = s.game();
     on.locked = !on.locked;
-    s.keep();
+    if crate::config().same_filter {
+        s.visit = None;
+    }
+    s.keep_games();
+}
+
+/// Whether none of ours is to show on the game's open map now.
+pub(crate) fn over_hidden() -> bool {
+    state().game().hidden
+}
+
+/// All of ours go from the game's open map, or are there again just as they
+/// were: what is chosen stays, and the lock does not stop this.
+pub(crate) fn over_hidden_switch() {
+    let mut s = state();
+    let on = s.game();
+    on.hidden = !on.hidden;
+    s.keep_games();
 }
 
 /// The filter over the game's map: `change`, unless it is locked.
@@ -1599,7 +1958,7 @@ fn over_change(change: impl FnOnce(&mut Choice)) {
     let on = s.game();
     if !on.locked {
         change(on);
-        s.keep();
+        s.keep_games();
     }
 }
 
@@ -1632,13 +1991,14 @@ pub(crate) fn over_whole() {
     });
 }
 
-/// The places of these layers, for the game's own map.
-pub(crate) fn over(layers: &[usize], hide_done: bool) -> Lists {
+/// The places of these layers in these regions, for the game's own map.
+pub(crate) fn over(layers: &[usize], hide_done: bool, regions: &BTreeSet<usize>) -> Lists {
     let had = checklist::places_had();
     let d = data();
     let mut lists = Lists::default();
     let of = layers.iter().flat_map(|&l| d.layers[l].places.clone());
     lists.pins = of
+        .filter(|&p| region::shows(regions, p))
         .map(|p| (p, had[p].done()))
         .filter(|&(p, done)| {
             let its = THE_GAMES_ONCE_DONE.contains(&d.layers[d.places[p].layer].key);
@@ -1656,6 +2016,8 @@ pub(crate) fn over(layers: &[usize], hide_done: bool) -> Lists {
         .map(|p| p.0)
         .filter(|p| grey.contains(p))
         .collect();
+    lists.noted = own::noted();
+    lists.visited = went::visited();
     lists
 }
 
@@ -1736,7 +2098,16 @@ pub(crate) fn tick_word() -> Option<&'static str> {
     let place = chosen?;
     match timer_of(place) {
         Some(on) => Some(timer_word(on)),
-        None => word_of(can_tick_now(place)),
+        None => press_word(place),
+    }
+}
+
+/// What pressing on a place without a timer does, as such a word.
+pub(crate) fn press_word(place: usize) -> Option<&'static str> {
+    match checklist::place_had(place) {
+        Had::No if encounter(place) => Some("@enc_start"),
+        Had::Tried if encounter(place) => Some("@enc_end"),
+        had => word_of(can_tick(place, had)),
     }
 }
 
@@ -1766,6 +2137,10 @@ pub(crate) fn press(place: usize) -> bool {
     let Some(on) = can_tick_now(place) else {
         return false;
     };
+    if begins(place) {
+        checklist::place_begun(place);
+        return true;
+    }
     checklist::place_ticked(place, on);
     if cooldown::repeats(place) {
         cooldown::set(place, on);
@@ -1811,34 +2186,34 @@ fn slide(s: &mut State, to: View) {
     SLIDES.store(true, Ordering::Relaxed);
 }
 
-/// Looks at all of what it shows.
-fn fit(s: &mut State, at_once: bool) {
-    let d = data();
-    let Some(lists) = s.lists.clone() else {
-        return;
-    };
-    let spots = lists
-        .pins
-        .iter()
-        .map(|&(p, _)| (d.places[p].x, d.places[p].y))
-        .chain(
-            lists
-                .heat
-                .iter()
-                .map(|&(x, y, _)| (f32::from(x) * 32.0 - EDGE, EDGE - f32::from(y) * 32.0)),
-        );
+/// What shows all of `spots` on a map `size` large.
+fn seen_all(spots: impl Iterator<Item = (f32, f32)>, size: (f32, f32)) -> Option<View> {
     let mut b: Option<(f32, f32, f32, f32)> = None;
     for (x, y) in spots {
         let (x0, y0, x1, y1) = b.unwrap_or((x, y, x, y));
         b = Some((x0.min(x), y0.min(y), x1.max(x), y1.max(y)));
     }
-    let to = b.map_or(View::ALL, |(x0, y0, x1, y1)| View {
+    b.map(|(x0, y0, x1, y1)| View {
         x: (x0 + x1) / 2.0,
         y: (y0 + y1) / 2.0,
-        m: ((x1 - x0) / (s.size.0 - 70.0))
-            .max((y1 - y0) / (s.size.1 - 70.0))
+        m: ((x1 - x0) / (size.0 - 70.0))
+            .max((y1 - y0) / (size.1 - 70.0))
             .max(1.6),
-    });
+    })
+}
+
+/// Looks at all of what it shows.
+fn fit(s: &mut State, on: &circles::Circles, at_once: bool) {
+    let Some(lists) = s.lists.clone() else {
+        return;
+    };
+    let spots = lists.pins.iter().map(|&(p, _)| on.at(p)).chain(
+        lists
+            .heat
+            .iter()
+            .map(|&(x, y, _)| (f32::from(x) * 32.0 - EDGE, EDGE - f32::from(y) * 32.0)),
+    );
+    let to = seen_all(spots, s.size).unwrap_or(View::ALL);
     if at_once {
         s.views[s.at] = to.kept();
         s.to = None;
@@ -1849,31 +2224,32 @@ fn fit(s: &mut State, at_once: bool) {
 
 /// The checklist's line changed: all of it shows, at once or sliding there.
 pub(crate) fn show_line(at_once: bool) {
+    let on = circles::circles();
     let mut s = state();
     if s.at != CHECKLIST {
         return;
     }
     s.chosen[CHECKLIST] = None;
     s.large = None;
-    fit(&mut s, at_once);
+    fit(&mut s, &on, at_once);
 }
 
 /// Chooses a place, and goes there.
 pub(crate) fn go_to(place: usize, at_once: bool) {
-    let p = &data().places[place];
+    let (x, y) = circles::shown_at(place);
     let mut s = state();
     let at = s.at;
     if s.chosen[at] == Some(place) && s.to.is_none() && !at_once {
         let v = s.views[at];
-        if (v.x - p.x).hypot(v.y - p.y) < 2.0 {
+        if (v.x - x).hypot(v.y - y) < 2.0 {
             return;
         }
     }
     s.chosen[at] = Some(place);
     s.large = None;
     let to = View {
-        x: p.x,
-        y: p.y,
+        x,
+        y,
         m: s.views[at].m.min(2.6),
     };
     if at_once {
@@ -1882,6 +2258,13 @@ pub(crate) fn go_to(place: usize, at_once: bool) {
     } else {
         slide(&mut s, to);
     }
+}
+
+/// The tab's map is at `place`, chosen, whatever its filter shows.
+pub(crate) fn show(place: usize) {
+    state().sent = Some(place);
+    go_to(place, true);
+    focus(true, false);
 }
 
 /// What is chosen in the checklist's right column shows on the map: a step
@@ -1938,9 +2321,18 @@ pub(crate) fn follow(item: Option<&Item>, at_once: bool) -> bool {
 
 /// After [`follow`] changed what is met, or which set: all of it shows.
 pub(crate) fn show_met() {
+    let on = circles::circles();
     let mut s = state();
     if s.species.is_some() || s.chosen[CHECKLIST].is_none() && !met(s.line) {
-        fit(&mut s, false);
+        fit(&mut s, &on, false);
+    }
+}
+
+/// The kind `species` is of is unfolded beside its line.
+pub(crate) fn unfold_kind(species: usize) {
+    let kind = data().kinds.iter().find(|k| k.species.contains(&species));
+    if let Some(kind) = kind {
+        state().open.insert(kind.key);
     }
 }
 
@@ -1950,6 +2342,7 @@ pub(crate) fn focus(on: bool, start: bool) {
     if on && !was {
         STICK_FREE.store(false, Ordering::Relaxed);
     }
+    let shown = circles::circles();
     let mut s = state();
     if on != was {
         s.large = None;
@@ -1957,13 +2350,16 @@ pub(crate) fn focus(on: bool, start: bool) {
     if on && !was && start && s.chosen[s.at].is_none() {
         // Somewhere to start: the nearest one not done.
         let v = s.views[s.at];
+        let far = |p: usize| {
+            let (x, y) = shown.at(p);
+            (x - v.x).hypot(y - v.y)
+        };
         let near = |todo: bool| {
-            let d = data();
             s.lists.as_ref().and_then(|l| {
                 l.pins
                     .iter()
                     .filter(|p| !(todo && p.1))
-                    .map(|&(p, _)| (p, (d.places[p].x - v.x).hypot(d.places[p].y - v.y)))
+                    .map(|&(p, _)| (p, far(p)))
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|p| p.0)
             })
@@ -1979,17 +2375,18 @@ pub(crate) fn focus(on: bool, start: bool) {
 /// To the next place that way (`dx`, `dy`: right and up); without one, the
 /// map moves.
 pub(crate) fn jump(dx: f32, dy: f32) {
-    let d = data();
+    let on = circles::circles();
     let (from, next) = {
         let s = state();
         let v = s.to.unwrap_or(s.views[s.at]);
-        let from = s.chosen[s.at].map_or((v.x, v.y), |c| (d.places[c].x, d.places[c].y));
+        let from = s.chosen[s.at].map_or((v.x, v.y), |c| on.at(c));
         let next = s.lists.as_ref().and_then(|l| {
             l.pins
                 .iter()
                 .filter(|p| Some(p.0) != s.chosen[s.at])
                 .filter_map(|&(p, _)| {
-                    let (x, y) = (d.places[p].x - from.0, d.places[p].y - from.1);
+                    let at = on.at(p);
+                    let (x, y) = (at.0 - from.0, at.1 - from.1);
                     let along = x * dx + y * dy;
                     let off = (x * dy - y * dx).abs();
                     (along > 0.5 && off <= along * 1.3).then_some((p, along + off * 2.0))
@@ -2054,7 +2451,7 @@ pub(crate) fn drag(dx: f32, dy: f32) {
 /// The pins' size, in units: smaller the further the map is, but always
 /// enough for the sign in them.
 pub(crate) fn pin_radius(m: f32) -> f32 {
-    (18.5 * (3.0 / m).powf(0.12)).clamp(14.5, 19.5)
+    (18.5 * (3.0 / m).powf(0.12)).clamp(14.5, 19.5) * super::config().icons()
 }
 
 /// Pins as they show: one, or as many as would cover one another.
@@ -2069,6 +2466,11 @@ pub(crate) struct Bunch {
 /// The pins at `m` metres a unit. Which ones are together does not depend on
 /// where the map is, so that moving it changes nothing.
 pub(crate) fn bunches(lists: &Lists, m: f32) -> Vec<Bunch> {
+    bunches_on(&circles::circles(), lists, m)
+}
+
+/// The same with the places where `on` has them.
+fn bunches_on(on: &circles::Circles, lists: &Lists, m: f32) -> Vec<Bunch> {
     const NONE: u32 = u32::MAX;
     let d = data();
     // Closer than this one would cover most of the other: of one layer they
@@ -2081,10 +2483,12 @@ pub(crate) fn bunches(lists: &Lists, m: f32) -> Vec<Bunch> {
     let mut last = vec![NONE; across * across];
     let mut before: Vec<u32> = Vec::new();
     let mut made: Vec<Bunch> = Vec::new();
+    let mut stands: Vec<(f32, f32)> = Vec::new();
     let of = |v: f32| (((v + EDGE) / cell).max(0.0) as usize).min(across - 1);
     for &(place, done) in &lists.pins {
         let p = &d.places[place];
-        let (cx, cy) = (of(p.x), of(p.y));
+        let (px, py) = on.at(place);
+        let (cx, cy) = (of(px), of(py));
         let mut best: Option<(bool, f32, usize)> = None;
         for y in cy.saturating_sub(1)..=(cy + 1).min(across - 1) {
             for x in cx.saturating_sub(1)..=(cx + 1).min(across - 1) {
@@ -2092,7 +2496,8 @@ pub(crate) fn bunches(lists: &Lists, m: f32) -> Vec<Bunch> {
                 while i != NONE {
                     let g = &made[i as usize];
                     let q = &d.places[g.place];
-                    let far = (q.x - p.x).hypot(q.y - p.y);
+                    let (qx, qy) = stands[i as usize];
+                    let far = (qx - px).hypot(qy - py);
                     let another = q.layer != p.layer;
                     let robbed = |p| lists.robbed.contains(p);
                     let cooling = |p| lists.cooling.contains(p);
@@ -2114,6 +2519,7 @@ pub(crate) fn bunches(lists: &Lists, m: f32) -> Vec<Bunch> {
             let here = &mut last[cy * across + cx];
             before.push(*here);
             *here = made.len() as u32;
+            stands.push((px, py));
             made.push(Bunch {
                 place,
                 done,
@@ -2127,16 +2533,16 @@ pub(crate) fn bunches(lists: &Lists, m: f32) -> Vec<Bunch> {
 /// The nearest of `places` to `(x, y)` units from the map's middle, no more
 /// than `reach` from it.
 fn nearest(
+    on: &circles::Circles,
     places: impl Iterator<Item = usize>,
     v: View,
     (x, y): (f32, f32),
     reach: f32,
 ) -> Option<usize> {
-    let d = data();
     places
         .map(|p| {
-            let p0 = &d.places[p];
-            let (px, py) = ((p0.x - v.x) / v.m, (v.y - p0.y) / v.m);
+            let at = on.at(p);
+            let (px, py) = ((at.0 - v.x) / v.m, (v.y - at.1) / v.m);
             (p, (px - x).hypot(py - y))
         })
         .filter(|p| p.1 <= reach)
@@ -2147,11 +2553,16 @@ fn nearest(
 /// A click `(x, y)` units from the middle: the pin there is chosen, or none.
 /// Where it stands for more than one the map comes nearer.
 pub(crate) fn click(at: (f32, f32)) {
+    let on = circles::circles();
     let mut s = state();
     let look = s.at;
     let v = s.views[look];
-    let bunches = s.lists.as_ref().map_or(Vec::new(), |l| bunches(l, v.m));
+    let bunches = s
+        .lists
+        .as_ref()
+        .map_or(Vec::new(), |l| bunches_on(&on, l, v.m));
     let pin = nearest(
+        &on,
         bunches.iter().map(|g| g.place),
         v,
         at,
@@ -2163,10 +2574,10 @@ pub(crate) fn click(at: (f32, f32)) {
     s.chosen[look] = pin;
     let many = bunches.iter().any(|g| Some(g.place) == pin && g.count > 1);
     if let Some(p) = pin.filter(|_| many && v.m > NEAR) {
-        let p = &data().places[p];
+        let (x, y) = on.at(p);
         let to = View {
-            x: p.x,
-            y: p.y,
+            x,
+            y,
             m: (v.m / 2.5).max(NEAR),
         };
         slide(&mut s, to);
@@ -2186,14 +2597,11 @@ pub(crate) fn tick() -> bool {
 /// The chosen place's photo is shown large, then the next one, then small
 /// again.
 pub(crate) fn enlarge() -> bool {
-    let mut s = state();
-    let n = match s.chosen[s.at] {
-        Some(p) => photos_of(p).len(),
-        None => usize::from(photo_met(&s).is_some()),
-    };
+    let n = photos_now();
     if n == 0 {
         return false;
     }
+    let mut s = state();
     s.large = match s.large {
         None => Some(0),
         Some(i) if i + 1 < n => Some(i + 1),
@@ -2209,14 +2617,13 @@ pub(crate) fn large_open() -> bool {
 
 /// Whether the large photo can be turned: it is one of several.
 pub(crate) fn turns() -> bool {
-    let s = state();
-    s.large.is_some() && s.chosen[s.at].is_some_and(|p| photos_of(p).len() > 1)
+    large_open() && chosen_now().1.is_some_and(|p| photos_of(p).len() > 1)
 }
 
 /// The large photo, of several, one on or back, round the ends.
 pub(crate) fn turn(on: bool) -> bool {
+    let n = chosen_now().1.map_or(0, |p| photos_of(p).len());
     let mut s = state();
-    let n = s.chosen[s.at].map_or(0, |p| photos_of(p).len());
     let Some(i) = s.large.filter(|_| n > 1) else {
         return false;
     };
@@ -2229,6 +2636,22 @@ pub(crate) fn turned(i: usize, n: usize, on: bool) -> usize {
     (i + if on { 1 } else { n - 1 }) % n
 }
 
+/// Which map shows, and the place chosen on it. (Its photos are asked for
+/// without the map's own state held: whether it is only a circle is asked of
+/// the checklist.)
+fn chosen_now() -> (usize, Option<usize>) {
+    let s = state();
+    (s.at, s.chosen[s.at])
+}
+
+/// How many photos what is chosen has.
+fn photos_now() -> usize {
+    match chosen_now().1 {
+        Some(p) => photos_of(p).len(),
+        None => usize::from(photo_met(&state()).is_some()),
+    }
+}
+
 /// The photo of the animal or vehicle chosen beside the checklist.
 fn photo_met(s: &State) -> Option<usize> {
     let of = &data().species[s.species.filter(|_| s.at == CHECKLIST)?];
@@ -2238,19 +2661,14 @@ fn photo_met(s: &State) -> Option<usize> {
 /// Whether what is chosen beside the checklist has a photo, to be looked at
 /// from the list as well.
 pub(crate) fn has_photo() -> bool {
-    let s = state();
-    s.at == CHECKLIST
-        && match s.chosen[s.at] {
-            Some(p) => !photos_of(p).is_empty(),
-            None => photo_met(&s).is_some(),
-        }
+    chosen_now().0 == CHECKLIST && photos_now() > 0
 }
 
 /// Whether the place chosen on the map's own tab has a photo (while the map
 /// has the pad, its button looks at it large: [`enlarge`]).
 pub(crate) fn tab_has_photo() -> bool {
-    let s = state();
-    s.at == TAB && s.chosen[s.at].is_some_and(|p| !photos_of(p).is_empty())
+    let (at, chosen) = chosen_now();
+    at == TAB && chosen.is_some_and(|p| !photos_of(p).is_empty())
 }
 
 /// Puts the large photo away; false when there was none.
@@ -2296,6 +2714,7 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
         (eased(left.1) + eased(right.1)).clamp(-1.0, 1.0),
     );
     let pull = eased(triggers.1) - eased(triggers.0);
+    let on = circles::circles();
     {
         let mut s = state();
         let now = Instant::now();
@@ -2321,7 +2740,7 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
                 let v = s.views[at];
                 s.chosen[at] = s.lists.as_ref().and_then(|l| {
                     let all = l.pins.iter().map(|p| p.0);
-                    nearest(all, v, (0.0, 0.0), pin_radius(v.m) + 14.0)
+                    nearest(&on, all, v, (0.0, 0.0), pin_radius(v.m) + 14.0)
                 });
             }
         } else if let Some(to) = s.to {
@@ -2388,6 +2807,59 @@ pub(crate) enum Row {
     },
     /// Only what counts for the 100%.
     Counted,
+    /// The heading over the filter's sets: which one shows now.
+    Sets {
+        now: Option<String>,
+        open: bool,
+    },
+    /// One of them; whether it is what shows.
+    OfSet {
+        which: sets::Which,
+        name: String,
+        on: bool,
+    },
+    /// What shows is kept as another, to be named.
+    KeepSet,
+    /// The heading over the regions: what is chosen of them.
+    Regions {
+        now: String,
+        open: bool,
+    },
+    /// All of Leonida shows.
+    Everywhere(bool),
+    /// One of them; how many of its things are had, of how many.
+    Region {
+        region: usize,
+        on: bool,
+        found: (usize, usize),
+    },
+    /// The user's own that shows is one no more.
+    DropSet(String),
+    /// The heading over the user's own route: how many places it has, and at
+    /// how many the player was.
+    Plan {
+        been: usize,
+        n: usize,
+        open: bool,
+    },
+    /// There are none: how to put one in.
+    PlanHint,
+    /// The `n`-th of them; `now`: it is guided to.
+    Stop {
+        place: usize,
+        n: usize,
+        been: bool,
+        now: bool,
+        open: bool,
+    },
+    StopDo {
+        place: usize,
+        what: plan::Do,
+    },
+    /// All of them go; `sure`: at the next press.
+    PlanClear {
+        sure: bool,
+    },
     /// A heading over layers: how many of them are on.
     Group {
         group: usize,
@@ -2397,7 +2869,9 @@ pub(crate) enum Row {
     Layer {
         layer: usize,
         on: bool,
+        /// How many are had, of how many (in the regions chosen).
         done: usize,
+        n: usize,
     },
     /// The heading over the animals' or the vehicles' kinds.
     Heats {
@@ -2446,6 +2920,9 @@ pub(crate) enum Row {
 
 const ANIMALS: &str = "@heat_animals";
 const VEHICLES: &str = "@heat_vehicles";
+const SETS: &str = "@sets";
+const PLAN: &str = "@trip_own";
+const REGION: &str = "@regions";
 
 impl Row {
     /// Which one it is, whatever it says now.
@@ -2455,6 +2932,20 @@ impl Row {
             Row::HideDone(_) => "hide done".into(),
             Row::Whole { group, on } => format!("whole {group:?} {on}"),
             Row::Counted => "counted".into(),
+            Row::Sets { .. } => "sets".into(),
+            Row::OfSet { which, .. } => format!("of set {which:?}"),
+            Row::KeepSet => "keep set".into(),
+            Row::Regions { .. } => "regions".into(),
+            Row::Everywhere(_) => "everywhere".into(),
+            Row::Region { region, .. } => format!("region {region}"),
+            Row::DropSet(_) => "drop set".into(),
+            Row::Plan { .. } => "plan".into(),
+            Row::PlanHint => "plan hint".into(),
+            Row::Stop { place, .. } => format!("stop {}", data().places[*place].key),
+            Row::StopDo { place, what } => {
+                format!("stop {} {what:?}", data().places[*place].key)
+            }
+            Row::PlanClear { .. } => "plan clear".into(),
             Row::Group { group, .. } => format!("group {group}"),
             Row::Layer { layer, .. } => format!("layer {layer}"),
             Row::Heats { animals, .. } => format!("heats {animals}"),
@@ -2470,9 +2961,14 @@ impl Row {
     pub(crate) fn height(&self) -> f32 {
         match self {
             Row::Lock(_) | Row::HideDone(_) | Row::Whole { .. } | Row::Counted => 38.0,
+            Row::OfSet { .. } | Row::KeepSet | Row::DropSet(_) | Row::Everywhere(_) => 38.0,
+            Row::StopDo { .. } | Row::PlanClear { .. } => 38.0,
+            Row::PlanHint | Row::Stop { .. } => 46.0,
             Row::Place { .. } => 50.0,
             Row::Under { .. } | Row::Set { .. } => 50.0,
-            Row::Group { .. } | Row::Heats { .. } => 56.0,
+            Row::Group { .. } | Row::Heats { .. } | Row::Sets { .. } => 56.0,
+            Row::Plan { .. } | Row::Regions { .. } => 56.0,
+            Row::Region { .. } => 50.0,
             Row::Layer { .. } | Row::Spot(_) => 48.0,
             Row::Kind { .. } => 46.0,
             Row::Species { .. } => 40.0,
@@ -2485,6 +2981,9 @@ impl Row {
             Row::Group { group, .. } => Some(data().groups[*group].key),
             Row::Heats { animals: true, .. } => Some(ANIMALS),
             Row::Heats { .. } => Some(VEHICLES),
+            Row::Sets { .. } => Some(SETS),
+            Row::Plan { .. } => Some(PLAN),
+            Row::Regions { .. } => Some(REGION),
             Row::Kind { kind, .. } => Some(data().kinds[*kind].key),
             Row::Under { layer, .. } => Some(data().layers[*layer].key),
             Row::Set { sub, .. } => Some(sub),
@@ -2499,6 +2998,9 @@ impl Row {
             Row::HideDone(_)
                 | Row::Whole { .. }
                 | Row::Counted
+                | Row::OfSet { .. }
+                | Row::Everywhere(_)
+                | Row::Region { .. }
                 | Row::Layer { .. }
                 | Row::Species { switch: true, .. }
         )
@@ -2528,6 +3030,10 @@ impl Row {
         match self {
             Row::Group { open, .. }
             | Row::Heats { open, .. }
+            | Row::Sets { open, .. }
+            | Row::Plan { open, .. }
+            | Row::Regions { open, .. }
+            | Row::Stop { open, .. }
             | Row::Kind { open, .. }
             | Row::Under { open, .. }
             | Row::Set { open, .. } => Some(*open),
@@ -2640,8 +3146,8 @@ impl Order {
     /// What a place is put by: those done last, then how far it is (in
     /// tenths of a metre).
     fn by(&self, place: usize) -> (bool, u32) {
-        let p = &data().places[place];
-        let far = (p.x - self.from.0).hypot(p.y - self.from.1);
+        let (x, y) = circles::shown_at(place);
+        let far = (x - self.from.0).hypot(y - self.from.1);
         (self.done[place], (far * 10.0) as u32)
     }
 }
@@ -2670,8 +3176,8 @@ pub(crate) fn steps_near(
         .map(|(step, key)| {
             let place = place_of_step(&key);
             let far = place.map(|p| {
-                let p = &data().places[p];
-                guide::shown_metres((p.x - me.x).hypot(p.y - me.y))
+                let (x, y) = circles::shown_at(p);
+                guide::shown_metres((x - me.x).hypot(y - me.y))
             });
             (place.map_or((true, u32::MAX), |p| order.by(p)), step, far)
         })
@@ -2708,6 +3214,7 @@ pub(crate) fn place_rows(line: &str, query: &str, config: &Config) -> Vec<Item> 
     let order = order_of(line, config);
     let by = |p: usize| order.as_ref().map_or((false, 0), |o| o.by(p));
     let open = state().open.clone();
+    let noted = own::notes_with(|note| folded(note).contains(query));
     let layers: Vec<_> = layers_of(line).collect();
     let mut out = Vec::new();
     for &(layer, sub) in &layers {
@@ -2721,8 +3228,9 @@ pub(crate) fn place_rows(line: &str, query: &str, config: &Config) -> Vec<Item> 
             })
             .filter(|&p| {
                 query.is_empty()
+                    || noted.contains(&p)
                     || folded(&place_name(lang, p)).contains(query)
-                    || folded(district(d.places[p].x, d.places[p].y)).contains(query)
+                    || folded(district_of_place(p)).contains(query)
             })
             .collect();
         if found.is_empty() {
@@ -2756,8 +3264,8 @@ pub(crate) fn place_rows(line: &str, query: &str, config: &Config) -> Vec<Item> 
                 place,
                 done: had[place].done(),
                 far: me.as_ref().map(|m| {
-                    let p = &d.places[place];
-                    guide::shown_metres((p.x - m.x).hypot(p.y - m.y))
+                    let (x, y) = circles::shown_at(place);
+                    guide::shown_metres((x - m.x).hypot(y - m.y))
                 }),
             })
         };
@@ -2804,18 +3312,28 @@ const SPOTS: usize = 80;
 /// The tab's list: what can be shown on the map.
 pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
     let query = folded(query.trim());
-    let had = checklist::places_had();
+    let on = circles::circles();
+    let noted = own::notes_with(|note| folded(note).contains(&query));
     let d = data();
     let mut s = state();
     let (layers, species) = s.on().clone();
+    let regions = s.regions.clone();
     let mut out = Vec::new();
     if query.is_empty() {
         out.push(Item::Map(Row::Lock(s.locked)));
         // (Over what shows on the map: the trips through it.)
         drop(s);
-        let trips = trip::rows(trip::Of::Page);
+        let (trips, own) = plan::trips();
+        let (open, regions_open) = {
+            let s = state();
+            (s.open.contains(SETS), s.open.contains(REGION))
+        };
+        let plan = plan::rows(own);
+        out.extend(sets::rows(open, lang).into_iter().map(Item::Map));
+        let regions = region::rows(&regions, regions_open, lang);
+        out.extend(regions.into_iter().map(Item::Map));
         s = state();
-        out.splice(0..0, trips.into_iter().map(Item::Trip));
+        out.splice(0..0, trips.into_iter().map(Item::Trip).chain(plan));
         for on in [true, false] {
             out.push(Item::Map(Row::Whole { group: None, on }));
         }
@@ -2848,11 +3366,12 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
                 }));
             }
             out.extend(found.into_iter().map(|layer| {
-                let places = d.layers[layer].places.clone();
+                let (done, n) = region::of_layer(&regions, layer);
                 Item::Map(Row::Layer {
                     layer,
                     on: layers.contains(&layer),
-                    done: places.filter(|&p| is_first(p) && had[p].done()).count(),
+                    done,
+                    n,
                 })
             }));
         }
@@ -2886,8 +3405,11 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
             (0..d.places.len())
                 .filter(|&i| {
                     let p = &d.places[i];
+                    // (By its own name one that is only a circle would tell
+                    // where it is.)
                     let (name, _) = named(lang, p.key);
-                    folded(name).contains(&query)
+                    on.radius(i).is_none() && folded(name).contains(&query)
+                        || noted.contains(&i)
                         || folded(sub_name(lang, p)) == query
                         || !p.step.is_empty()
                             && title(p).is_some_and(|t| folded(&t.0).contains(&query))
@@ -2910,6 +3432,16 @@ pub(crate) fn choices_restored() {
     s.visit = None;
 }
 
+/// Both maps have one choice from now on (`same_filter`), or each its own,
+/// which begins with that.
+pub(crate) fn same_filter_switched() {
+    if crate::config().same_filter {
+        let mut s = state();
+        s.as_one();
+        s.keep();
+    }
+}
+
 /// What choosing a row does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Did {
@@ -2920,6 +3452,21 @@ pub(crate) enum Did {
     Folded,
     /// The map is gone into.
     Entered,
+    /// What shows is to be named, to be kept as a set.
+    Named,
+}
+
+/// The tab shows one region more, or less, and goes where it shows them
+/// all; None: all of Leonida.
+fn region_chosen(region: Option<usize>) {
+    let mut s = state();
+    s.on();
+    turned_region(&mut s.regions, region);
+    s.visit = None;
+    s.keep();
+    let layers = s.on().0.clone();
+    let to = region::view_of(&s.regions, &layers, s.size).unwrap_or(View::ALL);
+    slide(&mut s, to);
 }
 
 pub(crate) fn choose(row: &Row) -> Did {
@@ -2964,6 +3511,16 @@ pub(crate) fn choose(row: &Row) -> Did {
             }
             s.keep();
         }
+        Row::OfSet { which, .. } => sets::put_on(*which, false),
+        Row::KeepSet => return Did::Named,
+        Row::Everywhere(_) => region_chosen(None),
+        Row::Region { region, .. } => region_chosen(Some(*region)),
+        Row::Plan { .. }
+        | Row::PlanHint
+        | Row::Stop { .. }
+        | Row::StopDo { .. }
+        | Row::PlanClear { .. } => return plan::choose(row),
+        Row::DropSet(name) => own::drop_set(name),
         Row::Counted => {
             let of = |l: &&(usize, &Layer)| l.1.ticks && !l.1.line.is_empty();
             let layers = data().layers.iter().enumerate();
@@ -3018,9 +3575,10 @@ pub(crate) fn choose(row: &Row) -> Did {
             {
                 let mut s = state();
                 s.on();
-                if s.locked {
+                if s.locked || !region::shows(&s.regions, *place) {
                     s.visit = Some(*place);
-                } else if s.on().0.insert(layer) {
+                }
+                if !s.locked && s.on().0.insert(layer) {
                     s.keep();
                 }
                 s.chosen[TAB] = Some(*place);
@@ -3063,6 +3621,7 @@ pub(crate) fn set_for_tests(open: &[&'static str], layers: &[&str], species: &[&
     s.to = None;
     s.hide_done = false;
     s.locked = false;
+    s.regions.clear();
     let all = s.on().0.iter().copied();
     s.game = Some(Choice {
         layers: all.filter(|&l| !games_own(l)).collect(),
@@ -3071,6 +3630,11 @@ pub(crate) fn set_for_tests(open: &[&'static str], layers: &[&str], species: &[&
     s.visit = None;
     s.large = None;
     FOCUS.store(false, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn own_name_for_tests(lang: Lang, place: usize) -> &'static str {
+    named(lang, data().places[place].key).0
 }
 
 #[cfg(test)]
@@ -3354,6 +3918,26 @@ mod tests {
         );
     }
 
+    /// Whatever is switched on over the game's map is there with all its
+    /// places, but for what the game marks itself.
+    #[test]
+    fn every_layer_switched_on_is_on_the_games_map() {
+        let _page = crate::tests::PAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (i, l) in data().layers.iter().enumerate() {
+            set_for_tests(&[], &[l.key], &[]);
+            let (on, _, _, regions) = over_for();
+            let shown = over(&on, false, &regions).pins.len();
+            if games_own(i) {
+                assert!(on.is_empty() && shown == 0, "{}", l.key);
+            } else if !THE_GAMES_ONCE_DONE.contains(&l.key) {
+                assert_eq!(shown, l.places.len(), "{}", l.key);
+            }
+        }
+        set_for_tests(&[], &[], &[]);
+    }
+
     #[test]
     fn the_places_are_whole() {
         let d = data();
@@ -3366,6 +3950,9 @@ mod tests {
             assert!(!p.key.contains(char::is_whitespace), "{}", p.key);
         }
         assert_eq!(d.by_key.len(), d.places.len());
+        for (was, now) in &d.were {
+            assert!(!d.by_key.contains_key(was) && d.by_key.contains_key(now));
+        }
         // As many as the checklist has of them.
         for (key, n) in [
             ("flamingos", 125),
@@ -3386,12 +3973,14 @@ mod tests {
         // Each mission with a place has it once; a venue has all of its
         // courses, and there is none the checklist does not have.
         // (What is learnt at one of two places is at both, and some of the
-        // standout vehicles and the weapons are at more than one.)
+        // standout vehicles, the weapons and the arcade machines are at more
+        // than one.)
         let one = |p: &&Place| {
             p.steps().count() == 1
                 && p.step != "meditation/learn"
                 && !p.step.starts_with("standout/")
                 && !p.step.starts_with("variants/")
+                && !p.step.starts_with("arcade/")
         };
         let once: BTreeSet<&str> = (d.places.iter().filter(one)).map(|p| p.step).collect();
         assert_eq!(once.len(), d.places.iter().filter(one).count());

@@ -10,11 +10,12 @@ use super::checklist_page::{
     HAND_CARD, HAND_ROW, ROBBED, Row as At, card, cut, had_box, pill, pill_top, tag_pills,
     tags_width, tick_box,
 };
+use super::gui;
 use super::map::{self, CodeKind, EDGE, Row, Scene, View, cooldown};
 use super::paint::{self, Canvas, Rgb, mix};
 use super::{
-    BoardData, Device, Glyph, Item, Lang, PAD, accent_of, chevron, glyphs_now, guide, pal,
-    pressed_glyph, small_top, trip,
+    BoardData, Device, Glyph, IconTheme, Item, Lang, PAD, accent_of, chevron, glyphs_now, guide,
+    more, own, pal, pressed_glyph, small_top, trip, went,
 };
 
 /// A part of the page, in units: left, top, right, bottom.
@@ -25,6 +26,8 @@ pub(crate) const ROUND: f32 = 10.0;
 /// The sea, where there is no tile.
 const WATER: u32 = 0x002f_90b0;
 const DARK: Rgb = [0x10, 0x10, 0x12];
+/// The dot of a shop the player was at.
+const BEEN: Rgb = [0x5f, 0xd4, 0x7a];
 
 // ------------------------------------------------------------ the pictures
 
@@ -127,19 +130,31 @@ fn tile_file(z: u32, x: usize, y: usize) -> Result<&'static [u8], u32> {
 
 mod beside;
 mod details;
+mod gps;
 mod mini;
+mod night;
 mod over;
+mod panel;
+mod rounds;
 mod signs;
+mod themes;
 mod tour;
-pub(crate) use beside::{filter_key, filter_sample, opener, over_filter_for};
+pub(crate) use beside::{filter_key, filter_sample, filter_switch, opener, over_filter_for};
 pub use beside::{
-    over_filter_open, over_filter_pointer, over_filter_wheel, over_input, over_map_shown, over_open,
+    over_filter_open, over_filter_pointer, over_filter_wheel, over_input, over_map_is_shown,
+    over_map_shown, over_open,
 };
+pub(crate) use details::details_open;
 pub use details::{over_buttons, over_key, over_place, over_shown, over_tick};
+pub(crate) use gps::{Shot, shot};
 pub use mini::{MiniMap, Shown, minimap_place};
+pub(crate) use night::MapColors;
+#[cfg(test)]
+pub(crate) use over::found_for_tests;
 pub use over::{Close, GameMap, OverMap};
+pub(crate) use panel::panel_sample;
 pub use signs::{Sign, Signs};
-pub(crate) use tour::{news, news_newest, tour};
+pub(crate) use tour::{extras, icons, icons_near, news, news_newest, teleport_picture, tour};
 
 /// The tiles and pictures looked at last, let go as the page closes.
 #[derive(Default)]
@@ -150,6 +165,9 @@ struct Kept {
     scaled: Vec<((usize, u32, u32), Arc<Vec<u32>>)>,
     /// The signs' pictures taken apart.
     parts: HashMap<usize, Arc<Parts>>,
+    /// Their marks alone, and the signs in a theme of theirs.
+    marks: HashMap<usize, Arc<themes::Marked>>,
+    themed: HashMap<themes::Key, Arc<paint::Icon>>,
     /// Where each is met, as written: by the language's code, and which.
     haunts: HashMap<(&'static str, usize), String>,
     pins: HashMap<PinKey, Arc<Pin>>,
@@ -168,6 +186,7 @@ fn with_kept<T>(f: impl FnOnce(&mut Kept) -> T) -> T {
 /// Lets go of all that was kept.
 pub(crate) fn let_go() {
     tour::let_go();
+    gps::let_go();
     *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
@@ -296,8 +315,8 @@ impl Look {
     }
 }
 
-/// The ground on all of `px`, `w` wide.
-fn ground(px: &mut [u32], w: usize, look: &Look) {
+/// The ground on all of `px`, `w` wide; by night, if `dark`.
+fn ground(px: &mut [u32], w: usize, look: &Look, dark: bool) {
     let h = px.len() / w;
     let z = (0..=LEVELS)
         .find(|&z| metres(z) <= look.mpp * 1.42)
@@ -360,6 +379,9 @@ fn ground(px: &mut [u32], w: usize, look: &Look) {
                     for (out, &(u, t)) in row.iter_mut().zip(columns) {
                         let u = u as usize;
                         *out = lerp(both[u], both[(u + 1).min(both.len() - 1)], t);
+                    }
+                    if dark {
+                        night::tint(row);
                     }
                 }
             });
@@ -678,8 +700,14 @@ fn taken_apart(p: &paint::Icon) -> Parts {
 
 /// A sign, `r` from its middle to its edge: a token, coloured, to be had, or
 /// a service's grey mark; with a clock at its corner when it is there again
-/// once had; faint when `grey`.
-pub(crate) fn sign(
+/// once had; faint when `grey`. In the theme chosen.
+pub(crate) fn sign(c: &mut Canvas, at: (f32, f32), r: f32, icon: usize, style: Style, grey: bool) {
+    sign_in(super::config().icon_theme, c, at, r, icon, style, grey);
+}
+
+/// The same in this theme.
+fn sign_in(
+    theme: IconTheme,
     c: &mut Canvas,
     (cx, cy): (f32, f32),
     r: f32,
@@ -687,6 +715,17 @@ pub(crate) fn sign(
     style: Style,
     grey: bool,
 ) {
+    if theme != IconTheme::Usual {
+        if let Some(p) = themes::drawn(theme, icon, style.service, grey, r) {
+            let half = (p.w / 2) as f32;
+            let (x, y) = (cx.floor() - half, cy.floor() - half);
+            c.icon(x, y, p.w as f32, 0.0, &p, false);
+        }
+        if style.again {
+            clock(c, (cx + r * 0.72, cy + r * 0.72), r * 0.38);
+        }
+        return;
+    }
     let Some(parts) = parts(icon) else {
         return;
     };
@@ -734,6 +773,57 @@ fn clock(c: &mut Canvas, at: (f32, f32), q: f32) {
     clock_of(c, at, q, [0xff; 3]);
 }
 
+/// A note of the user's is about the place (in `Looks::Sign`'s marks).
+const NOTED: u8 = 1;
+/// The player was at that shop: a dot.
+const VISITED: u8 = 2;
+/// It is only somewhere in its circle, whose middle this sign is in.
+const VAGUE: u8 = 4;
+
+/// What else is told of a place at its sign.
+fn marks(lists: &map::Lists, on: &map::circles::Circles, place: usize) -> u8 {
+    marks_of(lists.noted.contains(&place), lists.visited.contains(&place)) | vague(on, place)
+}
+
+/// [`VAGUE`], where a place is only somewhere in its circle; else 0.
+pub(crate) fn vague(on: &map::circles::Circles, place: usize) -> u8 {
+    u8::from(on.radius(place).is_some()) * VAGUE
+}
+
+fn marks_of(noted: bool, visited: bool) -> u8 {
+    (u8::from(noted) * NOTED) | (u8::from(visited) * VISITED)
+}
+
+/// "?" over a sign `r` large, dark about it: it is not here but near.
+fn asked(c: &mut Canvas, (x, y): (f32, f32), r: f32) {
+    let f = paint::font(r * 1.75, 700);
+    let (left, top) = (x - c.width("?", f) / 2.0, super::small_top(y, f));
+    let e = (r * 0.13).max(1.0);
+    for i in 0..12 {
+        let (dy, dx) = (i as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+        c.text(left + dx * e, top + dy * e, "?", f, DARK);
+    }
+    c.text(left, top, "?", f, [0xff; 3]);
+}
+
+/// A small sheet with two lines, `q` across from its middle: there is a note.
+fn note_mark(c: &mut Canvas, (x, y): (f32, f32), q: f32) {
+    let (w, h, e) = (q * 0.82, q, (q * 0.2).max(1.0));
+    let r = q * 0.25;
+    c.rounded(x - w - e, y - h - e, x + w + e, y + h + e, r + e, DARK);
+    c.rounded(x - w, y - h, x + w, y + h, r, [0xff; 3]);
+    let t = (q * 0.24).max(1.0);
+    for dy in [-0.38, 0.12] {
+        c.line(
+            (x - w * 0.5, y + q * dy),
+            (x + w * 0.5, y + q * dy),
+            t,
+            DARK,
+        );
+    }
+    c.line((x - w * 0.5, y + q * 0.6), (x, y + q * 0.6), t, DARK);
+}
+
 /// The same with its face `face`.
 fn clock_of(c: &mut Canvas, (x, y): (f32, f32), q: f32, face: Rgb) {
     c.disc(x, y, q + (q * 0.25).max(1.0), DARK);
@@ -750,8 +840,15 @@ const CARD: f32 = 132.0;
 
 /// Where the mouse finds the card's parts, in units from the map's corner:
 /// the card, its photo, its button, its photo's words, the arrow's words, its
-/// code kept back.
-static SPOTS: Mutex<[Option<Rect>; 6]> = Mutex::new([None; 6]);
+/// code (or its exact place) kept back, what opens the list of what else can
+/// be done.
+static SPOTS: Mutex<[Option<Rect>; 7]> = Mutex::new([None; 7]);
+
+/// The rows of the list of what else can be done (`more`), while it is open.
+static MORE: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
+
+/// The rows of what there is to take from the hideout, while they show.
+static TAKE: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
 
 /// The large photo's arrows, back and on, while it has them.
 static ARROWS: Mutex<Option<[Rect; 2]>> = Mutex::new(None);
@@ -765,11 +862,16 @@ pub(crate) enum Spot {
     Button,
     /// The arrow over the game to the place.
     Guide,
-    /// The code kept back.
+    /// The code, or the exact place, kept back.
     Code,
     /// The large photo's arrows.
     Prev,
     Next,
+    /// What opens the list of what else can be done, and its rows.
+    More,
+    Act(usize),
+    /// One of the things to take from the hideout.
+    Take(usize),
 }
 
 pub(crate) fn spot(x: f32, y: f32) -> Spot {
@@ -785,7 +887,17 @@ pub(crate) fn spot(x: f32, y: f32) -> Spot {
             return Spot::Next;
         }
     }
-    if on(2) {
+    let more = MORE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(i) = more.iter().position(|&r| over(r)) {
+        return Spot::Act(i);
+    }
+    let take = TAKE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(i) = take.iter().position(|&r| over(r)) {
+        return Spot::Take(i);
+    }
+    if on(6) {
+        Spot::More
+    } else if on(2) {
         Spot::Button
     } else if on(5) {
         Spot::Code
@@ -798,6 +910,19 @@ pub(crate) fn spot(x: f32, y: f32) -> Spot {
     } else {
         Spot::Map
     }
+}
+
+/// Where the card's photo is, and its three dots.
+#[cfg(test)]
+pub(crate) fn dots_for_tests() -> (Option<Rect>, Option<Rect>) {
+    let spots = *SPOTS.lock().unwrap_or_else(PoisonError::into_inner);
+    (spots[1], spots[6])
+}
+
+/// Where the things to take from the hideout are told of.
+#[cfg(test)]
+pub(crate) fn take_for_tests() -> Vec<Rect> {
+    TAKE.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// The map on its part of the page: its picture, to be put at `rect`.
@@ -814,7 +939,9 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
         view: s.view,
         mpp: s.view.m / k,
     };
-    *SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = [None; 6];
+    *SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = [None; 7];
+    MORE.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    TAKE.lock().unwrap_or_else(PoisonError::into_inner).clear();
     *ARROWS.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let lang = d.config.lang;
     let photo = s.large.and_then(|i| match (s.chosen, s.met) {
@@ -841,8 +968,12 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
             said_over(&mut c, lang, place, k);
         }
     } else {
-        ground(c.words(), w as usize, &look);
+        let dark = night::night(&d.config);
+        ground(c.words(), w as usize, &look, dark);
         heat(c.words(), w as usize, &s.lists.heat, &look, k);
+        if d.config.trail {
+            went::parts(|parts| trail(&mut c, parts, &look, accent, k));
+        }
         pins(&mut c, d, s, &look, k);
         if let Some(me) = &s.me {
             player(&mut c, me, &look, k);
@@ -856,6 +987,10 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
                 c.line((x, y - 11.0 * k), (x, y - 4.0 * k), t, rgb);
                 c.line((x, y + 4.0 * k), (x, y + 11.0 * k), t, rgb);
             }
+        }
+        if d.config.progress_panel && matches!(d.filter, super::Filter::Map) {
+            let of = (map::layers_on(false), map::regions_on(false));
+            panel::on_page(&mut c, &d.config, &of.0, &of.1, k);
         }
         // An animal, vehicle or weapon chosen in the list is told of the same
         // as beside the checklist, over the place chosen before it, until
@@ -874,6 +1009,41 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
     let line = s.focus.then_some((accent, 3.0 * k));
     c.round_off(ROUND * k, pal().page, line);
     Some(c)
+}
+
+/// Where the player went, a thin line on the ground.
+fn trail(c: &mut Canvas, parts: &[Vec<(f32, f32)>], look: &Look, accent: Rgb, k: f32) {
+    let (w, h, m) = (look.w, look.h, 6.0 * k);
+    // (What is nearer than this on the picture is one point there.)
+    let near = 2.0 * k;
+    let mut lines: Vec<((f32, f32), (f32, f32))> = Vec::new();
+    for part in parts {
+        let mut last: Option<(f32, f32)> = None;
+        for (i, &(x, y)) in part.iter().enumerate() {
+            let at = look.at(x, y);
+            let Some(from) = last else {
+                last = Some(at);
+                continue;
+            };
+            if (at.0 - from.0).hypot(at.1 - from.1) < near && i + 1 < part.len() {
+                continue;
+            }
+            last = Some(at);
+            let out = from.0.max(at.0) < -m
+                || from.1.max(at.1) < -m
+                || from.0.min(at.0) > w + m
+                || from.1.min(at.1) > h + m;
+            if !out {
+                lines.push((from, at));
+            }
+        }
+    }
+    for (t, rgb) in [(4.6 * k, DARK), (2.6 * k, accent)] {
+        for &(a, b) in &lines {
+            c.line(a, b, t, rgb);
+            c.disc(b.0, b.1, t / 2.0, rgb);
+        }
+    }
 }
 
 /// Text to be read on anything: dark around.
@@ -954,14 +1124,16 @@ enum Looks {
         robbed: bool,
         cooling: bool,
         chosen: bool,
+        /// What else is told of it: [`NOTED`], [`VISITED`], [`VAGUE`].
+        marks: u8,
     },
     /// How many a pin stands for, beside it.
     Count(u32),
 }
 
 /// What tells a pin's look from another's: also its size (to a part of a
-/// pixel) and the accent.
-type PinKey = (Looks, u32, Rgb);
+/// pixel), the accent, how much of it shows and its theme.
+type PinKey = (Looks, u32, Rgb, (u8, IconTheme));
 
 /// A pin's count has this many at most.
 const MOST: u32 = 100;
@@ -969,9 +1141,25 @@ const MOST: u32 = 100;
 /// How much of a service's sign shows, and of one done.
 const SERVICE_SHOWS: f32 = 0.75;
 const DONE_SHOWS: f32 = 0.4;
+/// And of the sign of what is only somewhere in its circle.
+const VAGUE_SHOWS: f32 = 0.5;
 
+/// A pin as opaque and in the theme as the settings have them.
 fn pin(looks: Looks, r: f32, k: f32, accent: Rgb) -> Option<Arc<Pin>> {
-    let key = (looks, r.to_bits(), accent);
+    let c = super::config();
+    pin_at(looks, r, k, accent, (c.icon_opacity, c.icon_theme))
+}
+
+/// A pin in this theme, of which `much` percent shows.
+fn pin_at(
+    looks: Looks,
+    r: f32,
+    k: f32,
+    accent: Rgb,
+    (much, theme): (u8, IconTheme),
+) -> Option<Arc<Pin>> {
+    let much = much.min(100);
+    let key = (looks, r.to_bits(), accent, (much, theme));
     if let Some(p) = with_kept(|kept| kept.pins.get(&key).cloned()) {
         return Some(p);
     }
@@ -999,7 +1187,7 @@ fn pin(looks: Looks, r: f32, k: f32, accent: Rgb) -> Option<Arc<Pin>> {
         });
         Some(px.collect())
     };
-    let px = match looks {
+    let mut px = match looks {
         Looks::Count(n) => apart(&|c: &mut Canvas| {
             let text = if n < MOST {
                 n.to_string()
@@ -1023,12 +1211,17 @@ fn pin(looks: Looks, r: f32, k: f32, accent: Rgb) -> Option<Arc<Pin>> {
             robbed,
             cooling,
             chosen,
+            marks,
         } => {
-            let mut px = apart(&|c: &mut Canvas| sign(c, (x, y), r, icon, style, false))?;
+            let mut px = apart(&|c: &mut Canvas| {
+                sign_in(theme, c, (x, y), r, icon, style, false);
+            })?;
             // Done: faint and grey; a service: a little faint.
             let grey = done || cooling;
             let shows = if grey {
                 DONE_SHOWS
+            } else if marks & VAGUE != 0 {
+                VAGUE_SHOWS
             } else if style.service && !chosen {
                 SERVICE_SHOWS
             } else {
@@ -1047,8 +1240,22 @@ fn pin(looks: Looks, r: f32, k: f32, accent: Rgb) -> Option<Arc<Pin>> {
                     *through = 256 - ((256 - *through) as f32 * shows).round() as u32;
                 }
             }
-            if done || robbed || cooling {
+            if done || robbed || cooling || marks != 0 {
                 let mark = apart(&|c: &mut Canvas| {
+                    if marks & VAGUE != 0 {
+                        asked(c, (x, y), r);
+                    }
+                    if marks & NOTED != 0 {
+                        note_mark(c, (x - r * 0.72, y - r * 0.72), q);
+                    }
+                    if marks & VISITED != 0 {
+                        let (x, y, r) = (x - r * 0.74, y + r * 0.74, q * 0.86);
+                        c.disc(x, y, r + (q * 0.25).max(1.0), DARK);
+                        c.disc(x, y, r, BEEN);
+                    }
+                    if !(done || robbed || cooling) {
+                        return;
+                    }
                     // Its timer runs: its clock as bright as ever, below;
                     // the tick above stays when it was had.
                     if cooling {
@@ -1081,6 +1288,14 @@ fn pin(looks: Looks, r: f32, k: f32, accent: Rgb) -> Option<Arc<Pin>> {
             px
         }
     };
+    if much < 100 {
+        let part = |v: u32| v * u32::from(much) / 100;
+        for (over, through) in &mut px {
+            let [b, g, r, _] = over.to_le_bytes().map(|v| part(v.into()));
+            *over = r << 16 | g << 8 | b;
+            *through = 256 - part(256 - *through);
+        }
+    }
     let made = Arc::new(Pin { side, px });
     with_kept(|kept| {
         // (While it is brought nearer the size changes all the time.)
@@ -1122,6 +1337,7 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
     let r = size(map::pin_radius(look.view.m));
     let accent = accent_of(&d.config);
     let area = (look.w as i32, look.h as i32);
+    let on = map::circles::circles();
     let looks = |place: usize, done: bool, chosen: bool| {
         let style = Style::of(place);
         let cooling = s.lists.cooling.contains(&place);
@@ -1133,6 +1349,7 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
             robbed: !done && !cooling && s.lists.robbed.contains(&place),
             cooling,
             chosen,
+            marks: marks(&s.lists, &on, place),
         }
     };
     // The southern ones over the northern, as things standing on the map.
@@ -1140,8 +1357,8 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
     let mut shown: Vec<(map::Bunch, (f32, f32))> = map::bunches(&s.lists, look.view.m)
         .into_iter()
         .map(|g| {
-            let p = &data.places[g.place];
-            (g, look.at(p.x, p.y))
+            let (x, y) = on.at(g.place);
+            (g, look.at(x, y))
         })
         .filter(|(_, (x, y))| (-out..look.w + out).contains(x) && (-out..look.h + out).contains(y))
         .collect();
@@ -1149,7 +1366,12 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
     shown.sort_by(|(a, p), (b, q)| under(b).cmp(&under(a)).then(p.1.total_cmp(&q.1)));
     // (Asked for once each: there are hundreds of pins of a few looks.)
     let mut had: HashMap<Looks, Option<Arc<Pin>>> = HashMap::new();
+    let kn = k * d.config.icons();
     let px = c.words();
+    // The circles of all that are only looked for, under every pin.
+    let places = s.lists.pins.iter().map(|p| p.0);
+    let ground = rounds::Ground::flat(look);
+    rounds::rounds(px, area, &ground, (&on, places), (r, 1.8 * k, 1.0));
     for &(g, (x, y)) in &shown {
         let own = looks(g.place, g.done, false);
         if Some(g.place) != s.chosen
@@ -1159,7 +1381,7 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
         }
         if g.count > 1 {
             let n = Looks::Count(g.count.min(MOST));
-            if let Some(p) = had.entry(n).or_insert_with(|| pin(n, 8.5 * k, k, accent)) {
+            if let Some(p) = had.entry(n).or_insert_with(|| pin(n, 8.5 * kn, kn, accent)) {
                 put(px, area, (x + r * 0.8, y + r * 0.8), p);
             }
         }
@@ -1167,13 +1389,14 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
     // The names over the pins, and the chosen one over all.
     districts(c, look, k);
     if let Some(place) = s.chosen {
-        let p = &data.places[place];
-        let (x, y) = look.at(p.x, p.y);
+        let (x, y) = on.at(place);
+        let (x, y) = look.at(x, y);
         let (x, y) = (x.floor() + 0.5, y.floor() + 0.5);
         let r = size(map::pin_radius(look.view.m) + 4.0);
         c.disc(x, y, r * 1.28 + 1.8 * k, DARK);
         c.disc(x, y, r * 1.28, accent);
-        if let Some(p) = pin(looks(place, s.had.done(), true), r, k, accent) {
+        let as_set = (100, d.config.icon_theme);
+        if let Some(p) = pin_at(looks(place, s.had.done(), true), r, k, accent, as_set) {
             put(c.words(), area, (x, y), &p);
         }
     }
@@ -1202,7 +1425,7 @@ pub(crate) fn signs_for_tests(
         mpp: m / k,
     };
     let mut c = Canvas::new(w, h).unwrap();
-    ground(c.words(), w as usize, &look);
+    ground(c.words(), w as usize, &look, false);
     let data = map::data();
     let size = |r: f32| (r * k * 4.0).round() / 4.0;
     let r = size(map::pin_radius(m));
@@ -1217,6 +1440,7 @@ pub(crate) fn signs_for_tests(
             robbed: !d && !cool && robbed.contains(&i),
             cooling: cool,
             chosen,
+            marks: 0,
         }
     };
     let of: Vec<usize> = (data.layers.iter().enumerate())
@@ -1260,10 +1484,10 @@ pub(crate) fn signs_for_tests(
     c.words().to_vec()
 }
 
-/// Every sign as a token and as a service's, side by side, on the map's
+/// Every sign in a theme as a token and as a service's, side by side, on the map's
 /// light grey and on the list's card: their pixels, and how wide.
 #[cfg(test)]
-pub(crate) fn every_sign_for_tests(k: f32) -> (u32, Vec<u32>) {
+pub(crate) fn every_sign_for_tests(theme: IconTheme, k: f32) -> (u32, Vec<u32>) {
     let icons = counts()[2];
     let (across, cell) = (12, 76.0 * k);
     let w = (across as f32 * cell * 2.0).ceil() as u32;
@@ -1286,7 +1510,7 @@ pub(crate) fn every_sign_for_tests(k: f32) -> (u32, Vec<u32>) {
                     again: false,
                 };
                 let at = (half + x + cell * dx, y + cell / 2.0);
-                sign(&mut c, at, 14.0 * k, i, style, false);
+                sign_in(theme, &mut c, at, 14.0 * k, i, style, false);
             }
         }
     }
@@ -1344,7 +1568,7 @@ fn player(c: &mut Canvas, me: &super::Here, look: &Look, k: f32) {
 }
 
 /// The picture in a photo's own bytes.
-fn read_photo(bytes: &[u8]) -> Option<paint::Icon> {
+pub(crate) fn read_photo(bytes: &[u8]) -> Option<paint::Icon> {
     if bytes.starts_with(&[0xff, 0xd8]) {
         // Out of the pack of 5.0.0: a JPEG.
         return paint::read_picture(bytes);
@@ -1358,13 +1582,13 @@ fn read_photo(bytes: &[u8]) -> Option<paint::Icon> {
     })
 }
 
-/// The first four of the photos newer than the pack, two by two, `w` by
-/// `h`: read once, then as they were painted.
-pub(crate) fn newer_photos((w, h): (f32, f32), k: f32) -> Option<Canvas> {
-    type Kept = ((u32, u32), Vec<u32>);
+/// Four of the photos newer than the pack, from the `first` on, two by two,
+/// `w` by `h`: read once, then as they were painted.
+pub(crate) fn newer_photos((w, h): (f32, f32), k: f32, first: usize) -> Option<Canvas> {
+    type Kept = ((u32, u32, usize, Rgb), Vec<u32>);
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    let size = (w as u32, h as u32);
+    let size = (w as u32, h as u32, first, pal().page);
     let mut cv = Canvas::new(size.0, size.1)?;
     if let Some((_, px)) = kept.as_ref().filter(|(of, _)| *of == size) {
         cv.words().copy_from_slice(px);
@@ -1374,8 +1598,9 @@ pub(crate) fn newer_photos((w, h): (f32, f32), k: f32) -> Option<Canvas> {
     let file = super::pack::NEWER;
     let gap = 8.0 * k;
     let (wide, high) = (((w - gap) / 2.0).floor(), ((h - gap) / 2.0).floor());
-    for i in 0..word_of(file, 4).min(4) {
-        let (from, len) = (word_of(file, 8 + i * 8), word_of(file, 12 + i * 8));
+    for i in 0..word_of(file, 4).saturating_sub(first).min(4) {
+        let of = 8 + (first + i) * 8;
+        let (from, len) = (word_of(file, of), word_of(file, of + 4));
         let of = read_photo(file.get(from..from + len)?)?.covering(wide / high);
         let (x, y) = ((i % 2) as f32, (i / 2) as f32);
         let px = (wide as u32, high as u32);
@@ -1407,7 +1632,7 @@ fn photo(i: usize) -> Option<Arc<paint::Icon>> {
 }
 
 /// Photo `i` on `(x0, y0, x1, y1)` of the picture, its corners rounded.
-fn put_photo(c: &mut Canvas, i: usize, (x0, y0, x1, y1): Rect, r: f32) -> Option<()> {
+pub(crate) fn put_photo(c: &mut Canvas, i: usize, (x0, y0, x1, y1): Rect, r: f32) -> Option<()> {
     let (w, h) = ((x1 - x0).round() as u32, (y1 - y0).round() as u32);
     let key = (i, w, h);
     let known = with_kept(|k| {
@@ -1508,7 +1733,7 @@ fn opens(ch: char) -> bool {
 }
 
 /// What a place is and where: "Flamingos · Key Lento".
-fn of_what(lang: Lang, place: usize) -> String {
+pub(crate) fn of_what(lang: Lang, place: usize) -> String {
     let p = &map::data().places[place];
     let name = map::place_name(lang, place);
     let layer = map::layer_name(lang, &map::data().layers[p.layer]);
@@ -1516,7 +1741,7 @@ fn of_what(lang: Lang, place: usize) -> String {
         .into_iter()
         .find(|n| !n.is_empty() && !name.starts_with(n))
         .into_iter()
-        .chain([map::district(p.x, p.y)])
+        .chain([map::district_of_place(place)])
         .collect::<Vec<_>>()
         .join("  ·  ")
 }
@@ -1565,6 +1790,7 @@ fn met(c: &mut Canvas, d: &BoardData, species: usize, k: f32) {
         None,
         None,
         None,
+        None,
     ];
     let mut room = w - m - 16.0 * k - left;
     if photo.is_some() {
@@ -1591,8 +1817,19 @@ fn met(c: &mut Canvas, d: &BoardData, species: usize, k: f32) {
     let kind = kind.map_or("", |k| map::heat_name(lang, k.key));
     let kind = c.fitted(kind, f, room);
     c.text(left, small_top(top + 47.0 * k, f), &kind, f, accent);
+    let often = met_told(lang, species);
+    let room = w - m - 16.0 * k - left;
+    for (i, l) in wrapped(c, &often, f, room, 3).iter().enumerate() {
+        let y = top + (70.0 + 19.0 * i as f32) * k;
+        c.text(left, small_top(y, f), l.trim_end(), f, pal().muted);
+    }
+}
+
+/// Where an animal or a vehicle is met most, or how a weapon is got.
+pub(crate) fn met_told(lang: Lang, species: usize) -> String {
+    let of = &map::data().species[species];
     // (A weapon is not met somewhere but got: in a shop, or as its hint says.)
-    let often = if of.what == map::WEAPONS {
+    if of.what == map::WEAPONS {
         let sold = map::sold_at(of.key);
         let sold: Vec<String> = sold.iter().map(|&p| map::place_name(lang, p)).collect();
         let hint = map::met_hint(lang, of.key);
@@ -1619,16 +1856,11 @@ fn met(c: &mut Canvas, d: &BoardData, species: usize, k: f32) {
             with_kept(|k| k.haunts.insert(of, often.clone()));
             often
         })
-    };
-    let room = w - m - 16.0 * k - left;
-    for (i, l) in wrapped(c, &often, f, room, 3).iter().enumerate() {
-        let y = top + (70.0 + 19.0 * i as f32) * k;
-        c.text(left, small_top(y, f), l.trim_end(), f, pal().muted);
     }
 }
 
 /// An animal's, vehicle's or weapon's photo, if the pack is there to show it.
-fn shown(photo: Option<usize>) -> Option<usize> {
+pub(crate) fn shown(photo: Option<usize>) -> Option<usize> {
     photo.filter(|_| super::pack::has_pack())
 }
 
@@ -1676,17 +1908,12 @@ pub(crate) fn no_pack(c: &mut Canvas, d: &BoardData, (x0, x1): (f32, f32), k: f3
     }
 }
 
-/// How a vehicle or a weapon does, in a card of its own above the one of
-/// what it is, its right end at `right` and its foot at `bottom`: a bar of
-/// each, and the magazine and price as they are.
-fn perf_card(
-    c: &mut Canvas,
-    lang: super::Lang,
-    perf: &map::Perf,
-    (right, bottom): (f32, f32),
-    (k, accent): (f32, Rgb),
-) {
-    let (bars, more): (Vec<(&str, f32)>, Vec<(&str, String)>) = match perf {
+/// The words of what is rated of a vehicle or a weapon, 0 to 10 each, and of
+/// what is told of it as it is.
+type Rated = (Vec<(&'static str, f32)>, Vec<(&'static str, String)>);
+
+pub(crate) fn perf_rows(lang: Lang, perf: &map::Perf) -> Rated {
+    match perf {
         map::Perf::Car(v) => (
             (v.iter().enumerate())
                 .filter_map(|(i, v)| {
@@ -1710,7 +1937,20 @@ fn perf_card(
             .filter_map(|(w, v)| Some((w, v?)))
             .collect(),
         ),
-    };
+    }
+}
+
+/// How a vehicle or a weapon does, in a card of its own above the one of
+/// what it is, its right end at `right` and its foot at `bottom`: a bar of
+/// each, and the magazine and price as they are.
+fn perf_card(
+    c: &mut Canvas,
+    lang: super::Lang,
+    perf: &map::Perf,
+    (right, bottom): (f32, f32),
+    (k, accent): (f32, Rgb),
+) {
+    let (bars, more) = perf_rows(lang, perf);
     if bars.is_empty() && more.is_empty() {
         return;
     }
@@ -1784,7 +2024,7 @@ fn what_about(d: &BoardData, place: usize) -> &'static str {
 
 /// What is said of a place without a word of its own: of its step, its kind,
 /// its layer, or (`of_line`) its line of the checklist.
-fn what_is(lang: Lang, place: usize, of_line: bool) -> &'static str {
+pub(crate) fn what_is(lang: Lang, place: usize, of_line: bool) -> &'static str {
     if map::secret(place) {
         return "";
     }
@@ -1834,8 +2074,19 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     // What is near it gives way to what is said about it.
     let most = if has_photo { 3 } else { 4 };
     let mut lines = Vec::new();
+    let note = own::note(place);
     if !hint.is_empty() {
-        lines = wrapped(c, &hint, small_f, right - left, most);
+        // (A note has a line of its own under it.)
+        let room = most - usize::from(note.is_some());
+        lines = wrapped(c, &hint, small_f, right - left, room);
+    }
+    // What the user wrote about it, told from the rest by its mark.
+    let mut noted = 0..0;
+    if let Some(note) = &note {
+        let room = right - left - NOTE_IN * k;
+        let from = lines.len();
+        lines.extend(wrapped(c, note, small_f, room, most - from));
+        noted = from..lines.len();
     }
     if !near.is_empty() && lines.len() < most {
         let room = most - lines.len();
@@ -1868,6 +2119,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         let at: Vec<String> = (at.iter())
             .flat_map(|l| wrapped(c, l, small_f, right - left, 2))
             .collect();
+        noted = noted.start + at.len()..noted.end + at.len();
         lines.splice(0..0, at);
         lines.truncate(most);
     }
@@ -1875,17 +2127,26 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     if let Some(status) = &s.cooling {
         let told = cooldown::told(lang, status);
         bright += told.len();
+        noted = noted.start + told.len()..noted.end + told.len();
         lines.splice(
             0..0,
             told.iter().map(|t| c.fitted(t, small_f, right - left)),
         );
         lines.truncate(most);
     }
+    // The player was at that shop.
+    if let Some(been) = went::been(lang, place) {
+        lines.insert(0, c.fitted(&been, small_f, right - left));
+        noted = noted.start + 1..noted.end + 1;
+        lines.truncate(most);
+        bright += 1;
+    }
     // Guided to it: where the arrow is comes first.
     let guided = guide::to() == Some(place) && guide::can(place);
     if guided {
         let word = checklist::word(lang, guide::said(place));
         lines.insert(0, c.fitted(word, small_f, right - left));
+        noted = noted.start + 1..noted.end + 1;
         lines.truncate(most);
         bright += 1;
     }
@@ -1901,7 +2162,8 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         perf_card(c, lang, perf, (w - m, top - 8.0 * k), (k, accent));
     }
     let unit = |r: Rect| Some((r.0 / k, r.1 / k, r.2 / k, r.3 / k));
-    let mut spots = [unit((m, top, w - m, h - m)), None, None, None, None, None];
+    let mut spots = [None; 7];
+    spots[0] = unit((m, top, w - m, h - m));
     if has_photo {
         let (x, y) = (m + 8.0 * k, top + 8.0 * k);
         let tall = (CARD - 16.0) * k;
@@ -1930,7 +2192,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     if pressed || done {
         let word = if let Some(on) = s.timer {
             // Its clock, lit while its timer runs; beside it how far it is.
-            let face = if on { [0xff; 3] } else { accent };
+            let face = if on { pal().white } else { accent };
             clock_of(c, (right - box_w / 2.0, cy), box_w * 0.42, face);
             end = right - box_w - 8.0 * k;
             if done || s.had == Had::Tried {
@@ -1940,6 +2202,16 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
             checklist::word(lang, map::timer_word(on))
         } else if s.had == Had::Game || s.tick.is_none() {
             checklist::word(lang, "@done")
+        } else if map::encounter(place) {
+            // (Which of the three it is; its button's words are below.)
+            checklist::word(
+                lang,
+                match s.had {
+                    Had::No => "@tick",
+                    Had::Tried => "@enc_begun",
+                    _ => "@enc_done",
+                },
+            )
         } else if s.had == Had::Tried {
             checklist::word(
                 lang,
@@ -1969,7 +2241,26 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         spots[2] = unit((end, top, w - m, cy + 12.0 * k));
     }
     let mut room = end - left;
-    if let Some((code, told)) = code
+    if map::circles::vague(place).is_some() {
+        // Its exact place, once it is asked for.
+        let f = paint::font(15.0 * k, 600);
+        let word = checklist::word(lang, "@circle_show");
+        let word = c.fitted(word, f, (room * 0.62).max(80.0 * k));
+        let mut x = end - c.width(&word, f) - 18.0 * k;
+        let (button, y0, y1) = (end, cy - 13.0 * k, cy + 13.0 * k);
+        c.rounded(x, y0, end, y1, 13.0 * k, mix(pal().card, accent, 0.28));
+        c.text(x + 9.0 * k, pill_top(cy, f), &word, f, pal().white);
+        // (Its button does so only in the map: elsewhere it is another
+        // thing's.)
+        if s.focus
+            && let Some(g) = glyphs_now(d).code.first()
+        {
+            x -= pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false) + 8.0 * k;
+            pressed_glyph(c, g, x, cy, k * 0.9, false);
+        }
+        spots[5] = unit((x, y0, button, y1));
+        room = x - 10.0 * k - left;
+    } else if let Some((code, told)) = code
         && !(told && many)
     {
         // The code to its door or safe, once it is asked for.
@@ -1985,7 +2276,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         let (y0, y1) = (cy - 13.0 * k, cy + 13.0 * k);
         if told {
             c.rounded(x, y0, end, y1, 13.0 * k, accent);
-            c.text(x + 9.0 * k, pill_top(cy, f), &text, f, DARK);
+            c.text(x + 9.0 * k, pill_top(cy, f), &text, f, gui::on(accent));
         } else {
             let back = paint::mix(pal().card, accent, 0.28);
             c.rounded(x, y0, end, y1, 13.0 * k, back);
@@ -2004,31 +2295,44 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     let what = of_what(lang, place);
     let y = top + 56.0 * k;
     let mut end = right;
+    // The place's tags have room here, and the three dots always: the words
+    // beside the other buttons go first.
+    let tags = tags_width(c, lang, place, k, HAND_CARD).max(60.0 * k);
+    let keep = tags + more_width(c, d, k) + 14.0 * k;
     if spots[1].is_some() {
         // Under the tick: the photo can be looked at large.
         let word = checklist::word(lang, "@enlarge");
+        let wide = c.width(word, paint::font(14.5 * k, 600)) + 14.0 * k;
+        let least = if guide::can(place) { 70.0 * k } else { 0.0 };
+        let fits = right - left - wide - 30.0 * k - keep >= least;
+        let word = if fits { word } else { "" };
         end = photo_prompt(c, d, (right, y), k, word, s.focus || d.photo);
         // (The mouse has the photo and these words to press.)
         spots[3] = unit((end, y - 14.0 * k, w - m, y + 14.0 * k));
         end -= 14.0 * k;
     }
     if guide::can(place) {
-        // The arrow over the game to it, or none; it leaves room for the
-        // place's tags (its words go first where not).
+        // The arrow over the game to it, or none.
         let word = checklist::word(lang, if guided { "@unguide" } else { "@guide" });
-        let keep = tags_width(c, lang, place, k, HAND_CARD).max(60.0 * k);
         if let Some(start) = guide_prompt(c, d, (end, y), k, word, guided, end - left - keep) {
             spots[4] = unit((start, y - 14.0 * k, end, y + 14.0 * k));
             end = start - 14.0 * k;
         }
     }
+    let start = more_prompt(c, d, (end, y), k);
+    spots[6] = unit((start, y - 14.0 * k, end, y + 14.0 * k));
+    end = start - 14.0 * k;
     *SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = spots;
     // What the game does not report is ticked by hand: said in a yellow
     // pill before what it is, not among what is said about it.
     let left = hand_first(c, lang, place, (left, y), (k, HAND_CARD));
     // Where it is, as its words say, after what it is (alone where both do
     // not fit; cut to what the pill leaves, even to nothing).
-    let what = match map::spot(place).map(|s| s.word(lang)) {
+    // (Of a circle the words under it say so.)
+    let spot = map::spot(place).filter(|&s| s != map::Spot::Circle);
+    let what = match spot.map(|s| s.word(lang)) {
+        // (Hardly a letter of it would be left.)
+        _ if end - left < 34.0 * k => String::new(),
         Some(at) if what.is_empty() => cut(c, at, small_f, end - left),
         Some(at) => {
             let room = end - left - c.width(&format!(" · {at}"), small_f);
@@ -2044,14 +2348,205 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     let left = text_left;
     for (i, l) in lines.iter().enumerate() {
         let y = top + (79.0 + 19.0 * i as f32) * k;
+        let mine = noted.contains(&i);
+        if mine && i == noted.start {
+            note_mark(c, (left + 6.0 * k, y), 6.5 * k);
+        }
         c.text(
-            left,
+            left + if mine { NOTE_IN * k } else { 0.0 },
             small_top(y, small_f),
             l.trim_end(),
             small_f,
-            if i < bright { accent } else { pal().muted },
+            if i < bright {
+                accent
+            } else if mine {
+                pal().white
+            } else {
+                pal().muted
+            },
         );
     }
+    if let Some(at) = d.more {
+        more_list(c, d, place, at, (w - m, top - 8.0 * k), k);
+    } else {
+        take_card(c, lang, place, (w - m, top - 8.0 * k), (k, accent));
+    }
+}
+
+/// How far in the user's note is on the card, for its mark before it.
+const NOTE_IN: f32 = 20.0;
+
+/// The list of what else can be done with `place`, its row `at` chosen: over
+/// the card, its bottom right corner at `(right, bottom)`.
+fn more_list(
+    c: &mut Canvas,
+    d: &BoardData,
+    place: usize,
+    at: usize,
+    (right, bottom): (f32, f32),
+    k: f32,
+) {
+    let (lang, accent) = (d.config.lang, accent_of(&d.config));
+    let f = paint::font(16.0 * k, 600);
+    let acts = more::acts(place);
+    let words: Vec<String> = (acts.iter())
+        .map(|&act| more::word(lang, act, place))
+        .collect();
+    let had = checklist::places_had();
+    // (A thing to take has its box before its name.)
+    let boxed = |i: usize| match acts[i] {
+        more::Act::To(t) if map::gangs::hideout_of(t).is_some() => Some(had[t]),
+        _ => None,
+    };
+    let inset = |i: usize| if boxed(i).is_some() { 26.0 * k } else { 0.0 };
+    let wide = (words.iter().enumerate())
+        .map(|(i, w)| c.width(w, f) + inset(i))
+        .fold(0.0, f32::max)
+        + 36.0 * k;
+    let wide = wide.max(220.0 * k).min(right - 10.0 * k);
+    let (row, pad) = (38.0 * k, 6.0 * k);
+    let tall = row * words.len() as f32 + 2.0 * pad;
+    let (x, y) = (right - wide, bottom - tall);
+    card_under(c, (x, y, right, bottom), k);
+    let mut spots = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let top = y + pad + row * i as f32;
+        let r = (x + pad, top, right - pad, top + row);
+        if i == at {
+            c.rounded(r.0, r.1, r.2, r.3, 8.0 * k, accent);
+        }
+        let word = c.fitted(word, f, wide - 2.0 * pad - 20.0 * k - inset(i));
+        let rgb = if i == at {
+            gui::on(accent)
+        } else {
+            pal().white
+        };
+        if let Some(had) = boxed(i) {
+            let ink = if i == at { gui::on(accent) } else { accent };
+            let at = (r.0 + 10.0 * k, top + row / 2.0);
+            had_box(c, at, 18.0 * k, k, had, ink);
+        }
+        let x = r.0 + 10.0 * k + inset(i);
+        c.text(x, small_top(top + row / 2.0, f), &word, f, rgb);
+        spots.push((r.0 / k, r.1 / k, r.2 / k, r.3 / k));
+    }
+    *MORE.lock().unwrap_or_else(PoisonError::into_inner) = spots;
+}
+
+/// The button of the three dots, if one is shown.
+// (It does so only in the map.)
+fn more_button(d: &BoardData) -> Option<Glyph> {
+    d.on_map
+        .then(|| glyphs_now(d).more.into_iter().next())
+        .flatten()
+}
+
+/// What there is to take from the hideout `place`, in a card of its own above
+/// the one of what it is, its right end at `right` and its foot at `bottom`:
+/// each with its box and where it lies.
+fn take_card(
+    c: &mut Canvas,
+    lang: Lang,
+    place: usize,
+    (right, bottom): (f32, f32),
+    (k, accent): (f32, Rgb),
+) {
+    let things = map::gangs::things(place);
+    if things.is_empty() {
+        return;
+    }
+    let had = checklist::places_had();
+    let (pad, edge) = (12.0 * k, 10.0 * k);
+    let wide = (318.0 * k).min(right - edge); // (The chosen icon, in the middle, stays free.)
+    let (head_f, name_f, at_f) = (
+        paint::font(13.0 * k, 600),
+        paint::font(15.0 * k, 600),
+        paint::font(13.0 * k, 400),
+    );
+    let (head, row, line, gap) = (24.0 * k, 22.0 * k, 16.5 * k, 7.0 * k);
+    let box_w = 17.0 * k;
+    let (x0, x1) = (right - wide + pad, right - pad);
+    let inner = x0 + box_w + 9.0 * k;
+    // (Where each lies in as many lines as there is room for, and then none.)
+    let mut said: Vec<Vec<String>> = Vec::new();
+    let mut tall = 0.0;
+    for most in [3, 2, 1, 0] {
+        said = (things.iter())
+            .map(|&t| match most {
+                0 => Vec::new(),
+                _ => wrapped(c, map::place_hint(lang, t), at_f, x1 - inner, most),
+            })
+            .collect();
+        let lines: usize = said.iter().map(Vec::len).sum();
+        let n = things.len() as f32;
+        tall = 2.0 * pad + head + n * row + lines as f32 * line + (n - 1.0) * gap;
+        if tall <= bottom - edge {
+            break;
+        }
+    }
+    let y0 = bottom - tall;
+    card_under(c, (right - wide, y0, right, bottom), k);
+    let cy = y0 + pad + 7.0 * k;
+    let (n, of) = map::gangs::had_of(place);
+    let count = format!("{n}/{of}");
+    c.text_right(x1, small_top(cy, head_f), &count, head_f, accent);
+    let room = x1 - x0 - c.width(&count, head_f) - 10.0 * k;
+    let word = c.fitted(checklist::word(lang, "@take"), head_f, room);
+    c.text(x0, small_top(cy, head_f), &word, head_f, pal().muted);
+    let mut y = y0 + pad + head;
+    let mut spots = Vec::new();
+    for (&t, lines) in things.iter().zip(&said) {
+        let top = y;
+        let cy = y + row / 2.0;
+        had_box(c, (x0, cy), box_w, k, had[t], accent);
+        let name = c.fitted(&map::gangs::thing_name(lang, t), name_f, x1 - inner);
+        c.text(inner, small_top(cy, name_f), &name, name_f, pal().white);
+        y += row;
+        for l in lines {
+            let top = small_top(y + line / 2.0, at_f);
+            c.text(inner, top, l.trim_end(), at_f, pal().muted);
+            y += line;
+        }
+        spots.push((
+            (right - wide) / k,
+            (top - gap / 2.0) / k,
+            right / k,
+            (y + gap / 2.0) / k,
+        ));
+        y += gap;
+    }
+    *TAKE.lock().unwrap_or_else(PoisonError::into_inner) = spots;
+}
+
+/// How wide the dots of the three are, and with their button.
+const DOTS: f32 = 26.0;
+fn more_width(c: &mut Canvas, d: &BoardData, k: f32) -> f32 {
+    let g = more_button(d);
+    DOTS * k
+        + (g.as_ref()).map_or(0.0, |g| {
+            pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false) + 6.0 * k
+        })
+}
+
+/// Three dots and the button that opens the list of what else can be done,
+/// ending at `(right, cy)`; returns where they start.
+fn more_prompt(c: &mut Canvas, d: &BoardData, (right, cy): (f32, f32), k: f32) -> f32 {
+    let (g, wide) = (more_button(d), DOTS * k);
+    let gw = more_width(c, d, k) - wide;
+    let x = right - wide;
+    let rgb = if d.more.is_some() {
+        accent_of(&d.config)
+    } else {
+        pal().white
+    };
+    for i in 0..3 {
+        c.disc(x + (5.0 + 8.0 * i as f32) * k, cy, 2.4 * k, rgb);
+    }
+    let x = x - gw;
+    if let Some(g) = &g {
+        pressed_glyph(c, g, x, cy, k * 0.9, false);
+    }
+    x
 }
 
 /// A place's tags (`tag_pills`: ticked by hand, comes back) at the start
@@ -2067,8 +2562,8 @@ fn hand_first(
     tag_pills(c, lang, place, (left, cy), k, size)
 }
 
-/// `word` with the button that does it (in the map) or a magnifier, ending
-/// at `(right, cy)`; returns where it starts.
+/// `word` with the button that does it (in the map) or a magnifier (without
+/// a word both), ending at `(right, cy)`; returns where it starts.
 fn photo_prompt(
     c: &mut Canvas,
     d: &BoardData,
@@ -2078,9 +2573,13 @@ fn photo_prompt(
     button: bool,
 ) -> f32 {
     let f = paint::font(14.5 * k, 600);
-    let x = right - c.width(word, f);
+    let mut x = right - c.width(word, f);
     c.text(x, small_top(cy, f), word, f, pal().white);
     if button && let Some(g) = glyphs_now(d).search.first() {
+        if word.is_empty() {
+            x -= 14.0 * k;
+            super::magnifier(c, x, cy, 14.0 * k, pal().white);
+        }
         let pressed = d.pressed == Some(super::Press::Search);
         let gw = pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false);
         let x = x - 8.0 * k - gw;
@@ -2217,7 +2716,7 @@ fn large(
     c.text(26.0 * k, small_top(cy, f), &text, f, [0xff; 3]);
     let unit = (0.0, 0.0, w / k, h / k);
     *SPOTS.lock().unwrap_or_else(PoisonError::into_inner) =
-        [Some(unit), Some(unit), None, None, None, None];
+        [Some(unit), Some(unit), None, None, None, None, None];
     // What the button does next.
     let word = if i < n { "@next_photo" } else { "@shrink" };
     let word = checklist::word(lang, word);
@@ -2251,6 +2750,23 @@ pub(crate) fn camera(c: &mut Canvas, (end, cy): (f32, f32), k: f32, bg: Rgb) -> 
     c.rounded(cx - r * 0.45, cy - r * 0.95, cx + r * 0.45, cy, 1.0 * k, g);
     c.disc(cx, cy + r * 0.1, r * 0.38, bg);
     end - 2.0 * r - 10.0 * k
+}
+
+/// How much of a region is found, up to `right`: of a hundred, and under it
+/// how many of how many. Where that begins.
+fn region_found(c: &mut Canvas, found: (usize, usize), (right, cy): (f32, f32), k: f32) -> f32 {
+    let (of_f, n_f) = (paint::font(15.0 * k, 600), paint::font(12.5 * k, 400));
+    let part = format!("{}%", map::region::percent(found));
+    let n = format!("{} / {}", found.0, found.1);
+    let all = found.0 >= found.1;
+    let rgb = if all {
+        gui::word(super::PLATINUM)
+    } else {
+        pal().white
+    };
+    c.text_right(right, small_top(cy - 8.0 * k, of_f), &part, of_f, rgb);
+    c.text_right(right, small_top(cy + 9.0 * k, n_f), &n, n_f, pal().muted);
+    right - c.width(&part, of_f).max(c.width(&n, n_f)) - 12.0 * k
 }
 
 /// A row of the map's list.
@@ -2318,6 +2834,164 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let key = if *on { "@show_all" } else { "@clear" };
             let word = c.fitted(checklist::word(lang, key), plain_f, right - x);
             c.text(x, small_top(cy, plain_f), &word, plain_f, white);
+        }
+        Row::Sets { now, open } => {
+            card(c, at, 0.0, pal().card, accent);
+            chevron(c, (22.0 * k, cy), 7.0 * k, *open, pal().white);
+            let x = 42.0 * k;
+            let word = checklist::word(lang, "@sets");
+            let mut end = right;
+            if let Some(now) = now {
+                // (The one that shows now, in what the heading leaves.)
+                let room = right - x - c.width(word, name_f) - 16.0 * k;
+                let now = cut(c, now, small_f, room);
+                end = count(c, &now, accent);
+            }
+            let name = c.fitted(word, name_f, end - x);
+            c.text(x, small_top(cy, name_f), &name, name_f, pal().white);
+        }
+        Row::OfSet { name, on, .. } => {
+            card(c, at, 10.0 * k, pal().page, accent);
+            // As a choice of one: a ring, filled where it is what shows.
+            let (x, r) = (30.0 * k, 8.0 * k);
+            c.ring(x, cy, r, 2.0 * k, if *on { accent } else { pal().muted });
+            if *on {
+                c.disc(x, cy, r * 0.5, accent);
+            }
+            let x = 50.0 * k;
+            let name = c.fitted(name, plain_f, right - x);
+            c.text(x, small_top(cy, plain_f), &name, plain_f, white);
+        }
+        Row::Plan { been, n, open } => {
+            card(c, at, 0.0, pal().card, accent);
+            chevron(c, (22.0 * k, cy), 7.0 * k, *open, pal().white);
+            let end = match n {
+                0 => right,
+                _ if *been > 0 => count(c, &format!("{been} / {n}"), accent),
+                _ => count(c, &n.to_string(), accent),
+            };
+            let x = 42.0 * k;
+            let name = c.fitted(checklist::word(lang, "@trip_own"), name_f, end - x);
+            c.text(x, small_top(cy, name_f), &name, name_f, pal().white);
+        }
+        Row::PlanHint => {
+            let x = 24.0 * k;
+            let lines = wrapped(
+                c,
+                checklist::word(lang, "@route_hint"),
+                small_f,
+                right - x,
+                2,
+            );
+            for (i, line) in lines.iter().enumerate() {
+                let y = cy + (i as f32 - (lines.len() - 1) as f32 / 2.0) * 18.0 * k;
+                c.text(
+                    x,
+                    small_top(y, small_f),
+                    line.trim_end(),
+                    small_f,
+                    pal().muted,
+                );
+            }
+        }
+        Row::Stop {
+            place,
+            n,
+            been,
+            now,
+            open,
+        } => {
+            card(c, at, 10.0 * k, pal().page, accent);
+            let number = n.to_string();
+            let rgb = if *now { accent } else { pal().muted };
+            c.text_right(42.0 * k, small_top(cy, small_f), &number, small_f, rgb);
+            let p = &map::data().places[*place];
+            let r = 13.0 * k;
+            sign(c, (62.0 * k, cy), r, p.icon, Style::of(*place), *been);
+            let x = 84.0 * k;
+            let mut end = right;
+            if *been {
+                tick_box(c, (end - 17.0 * k, cy), 17.0 * k, k, true, accent);
+                end -= 27.0 * k;
+            }
+            let name = map::place_name(lang, *place);
+            let name = c.fitted(&name, plain_f, end - x);
+            let rgb = match (*now, *been) {
+                (true, _) => accent,
+                (_, true) => pal().muted,
+                _ => pal().white,
+            };
+            c.text(x, small_top(cy, plain_f), &name, plain_f, rgb);
+            // (It unfolds to what can be done with it.)
+            if *open {
+                c.rounded(12.0 * k, cy - r, 15.0 * k, cy + r, 1.5 * k, accent);
+            }
+        }
+        Row::StopDo { .. } | Row::PlanClear { .. } => {
+            let deep = matches!(row, Row::StopDo { .. });
+            card(
+                c,
+                at,
+                if deep { 74.0 } else { 10.0 } * k,
+                pal().page,
+                accent,
+            );
+            let word = match row {
+                Row::StopDo { what, .. } => what.word(lang),
+                Row::PlanClear { sure: true } => checklist::word(lang, "@b_sure"),
+                _ => checklist::word(lang, "@route_clear"),
+            };
+            let x = if deep { 84.0 } else { 24.0 } * k;
+            let word = c.fitted(word, plain_f, right - x);
+            let sure = matches!(row, Row::PlanClear { sure: true });
+            let rgb = if sure { accent } else { pal().white };
+            c.text(x, small_top(cy, plain_f), &word, plain_f, rgb);
+        }
+        Row::Regions { now, open } => {
+            card(c, at, 0.0, pal().card, accent);
+            chevron(c, (22.0 * k, cy), 7.0 * k, *open, pal().white);
+            let x = 42.0 * k;
+            let word = checklist::word(lang, "@regions");
+            let room = right - x - c.width(word, name_f) - 16.0 * k;
+            let now = cut(c, now, small_f, room);
+            let end = count(c, &now, accent);
+            let name = c.fitted(word, name_f, end - x);
+            c.text(x, small_top(cy, name_f), &name, name_f, pal().white);
+        }
+        Row::Everywhere(on) => {
+            card(c, at, 10.0 * k, pal().page, accent);
+            let (x, r) = (30.0 * k, 8.0 * k);
+            c.ring(x, cy, r, 2.0 * k, if *on { accent } else { pal().muted });
+            if *on {
+                c.disc(x, cy, r * 0.5, accent);
+            }
+            let x = 50.0 * k;
+            let word = c.fitted(checklist::word(lang, "@whole_leonida"), plain_f, right - x);
+            c.text(x, small_top(cy, plain_f), &word, plain_f, white);
+        }
+        Row::Region { region, on, found } => {
+            card(c, at, 10.0 * k, pal().page, accent);
+            tick_box(c, (20.0 * k, cy), 18.0 * k, k, *on, accent);
+            let end = region_found(c, *found, (right, cy), k);
+            let x = 50.0 * k;
+            let name = c.fitted(map::region::name(*region), plain_f, end - x);
+            c.text(x, small_top(cy, plain_f), &name, plain_f, white);
+        }
+        Row::KeepSet | Row::DropSet(_) => {
+            card(c, at, 10.0 * k, pal().page, accent);
+            let (x, r) = (30.0 * k, 6.0 * k);
+            c.line((x - r, cy), (x + r, cy), 2.2 * k, pal().muted);
+            let word = checklist::word(lang, "@set_keep").to_owned();
+            let word = match row {
+                Row::DropSet(name) => format!("{}: {name}", checklist::word(lang, "@set_drop")),
+                _ => {
+                    c.line((x, cy - r), (x, cy + r), 2.2 * k, pal().muted);
+                    word
+                }
+            };
+            let x = 50.0 * k;
+            let word = c.fitted(&word, plain_f, right - x);
+            c.text(x, small_top(cy, plain_f), &word, plain_f, pal().white);
         }
         Row::Counted => {
             card(c, at, 0.0, pal().page, accent);
@@ -2430,7 +3104,7 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let name = c.fitted(checklist::word(lang, key), name_f, end - x);
             c.text(x, small_top(cy, name_f), &name, name_f, pal().white);
         }
-        Row::Layer { layer, on, done } => {
+        Row::Layer { layer, on, done, n } => {
             let l = &data.layers[*layer];
             if at.chosen {
                 card(c, at, 10.0 * k, pal().page, accent);
@@ -2444,14 +3118,13 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
                 Style::of_layer(l),
                 !*on || locked,
             );
-            let n = map::things(*layer);
             let text = if l.ticks && *done > 0 {
                 format!("{done} / {n}")
             } else {
                 n.to_string()
             };
-            let rgb = if *done == n {
-                super::PLATINUM
+            let rgb = if done == n {
+                gui::word(super::PLATINUM)
             } else {
                 pal().muted
             };
@@ -2752,10 +3425,10 @@ mod tests {
             mpp: m,
         };
         let mut px = vec![0u32; 64 * 64];
-        ground(&mut px, 64, &look(-15_000.0, -15_000.0, 8.0));
+        ground(&mut px, 64, &look(-15_000.0, -15_000.0, 8.0), false);
         assert!(px.iter().all(|&p| p == WATER), "{:x}", px[0]);
         for m in [0.5, 1.0, 2.7, 9.0, 30.0] {
-            ground(&mut px, 64, &look(-2_000.0, 3_000.0, m));
+            ground(&mut px, 64, &look(-2_000.0, 3_000.0, m), false);
             assert!(px.iter().any(|&p| p != WATER), "{m}");
         }
         let_go();
@@ -2774,7 +3447,7 @@ mod tests {
                 mpp,
             };
             px.fill(0);
-            ground(&mut px, w, &look);
+            ground(&mut px, w, &look, false);
             assert!(!px.contains(&0), "{x} {y} {mpp}");
         };
         for mpp in [0.34, 0.5, 1.0, 1.3, 2.0, 7.7, 16.0, 33.0, 60.0] {

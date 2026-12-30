@@ -511,7 +511,7 @@ pub(super) fn paint(
     let lang = d.config.lang;
     let word = |key| checklist::word(lang, key);
     let accent = accent_of(&d.config);
-    let dark = [0x10, 0x10, 0x12];
+    let dark = crate::gui::on(accent);
     let ps = playstation(d.device);
     let (w, view) = (c.w as f32, c.h as f32 / k);
     let mut spots: Vec<(Spot, [f32; 4])> = Vec::new();
@@ -638,6 +638,7 @@ pub(super) fn paint(
     let m = Measures::of(p, view);
     let mut list = paint::Canvas::new((w - x0) as u32, (m.room * k) as u32)?;
     list.fill(pal().page);
+    list.copy(c, x0, BODY * k);
     let scroll = f32::from(p.scroll).min(m.far());
     for (i, line) in p.lines().iter().enumerate() {
         let y = (i as f32 * m.step - scroll) * k;
@@ -889,7 +890,10 @@ fn paint_wait(
     let half = c.width("?", qf) / 2.0;
     c.text(qx - half, small_top(cy, qf), "?", qf, accent);
     let (t, rgb) = match (refused, pad) {
-        (true, _) => (checklist::word(lang, "@b_refused"), [0xff, 0x8a, 0x80]),
+        (true, _) => (
+            checklist::word(lang, "@b_refused"),
+            crate::gui::word([0xff, 0x8a, 0x80]),
+        ),
         (_, true) => (checklist::word(lang, "@b_press"), pal().white),
         (_, false) => (words(lang).press_key, pal().white),
     };

@@ -1,0 +1,57 @@
+name: Discord
+
+# Posts what is new in a published release to the changelog channel.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  changelog:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post to Discord
+        shell: python
+        env:
+          HOOK: ${{ secrets.DISCORD_CHANGELOG }}
+        run: |
+          import json, os, re, sys, time, urllib.request
+
+          hook = os.environ["HOOK"].strip()
+          if not hook:
+              sys.exit("The secret DISCORD_CHANGELOG is not set.")
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              release = json.load(f).get("release")
+          if not release:  # started by hand: take the newest one
+              repo = os.environ["GITHUB_REPOSITORY"]
+              with urllib.request.urlopen(f"https://api.github.com/repos/{repo}/releases/latest") as r:
+                  release = json.load(r)
+
+          # only what is new: everything before "Which file", "Install" and so on
+          lines = []
+          for line in (release["body"] or "").replace("\r", "").split("\n"):
+              if re.match(r"#+ .*(which file|install|update|new here|sha-?256|good to know)", line, re.I):
+                  break
+              if not line.startswith(("|", "![", "<")):
+                  lines.append(line)
+          text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+          if release["tag_name"].lstrip("v") not in text.split("\n")[0]:
+              text = f"## {release['name'] or release['tag_name']}\n{text}"
+          text += f"\n\n**Download:** <{release['html_url']}>"
+
+          # Discord takes 2000 characters in a message
+          parts = [""]
+          for line in text.split("\n"):
+              line = line[:1900]
+              if len(parts[-1]) + len(line) > 1900:
+                  parts.append("")
+              parts[-1] += line + "\n"
+          for part in parts:
+              data = json.dumps({"content": part.strip(), "flags": 4, "allowed_mentions": {"parse": []}}).encode()
+              urllib.request.urlopen(urllib.request.Request(
+                  hook + "?wait=true", data=data,
+                  headers={"Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com, 1.0)"}))
+              time.sleep(1)

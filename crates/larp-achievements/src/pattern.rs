@@ -456,6 +456,7 @@ struct Of {
     size: (u32, u32),
     k: f32,
     page: Rgb,
+    theme: super::IconTheme,
 }
 
 #[derive(Default)]
@@ -490,6 +491,12 @@ fn made(of: Of) -> Option<Arc<Ground>> {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(ground) = kept.ground.as_ref().filter(|g| g.of == of) {
         return Some(ground.clone());
+    }
+    if of.pattern == Pattern::NONE {
+        let px = super::gui::ground_of(of.size, of.k);
+        let ground = Arc::new(Ground { of, px });
+        kept.ground = Some(ground.clone());
+        return Some(ground);
     }
     let tile = match &kept.tile {
         Some((p, k, tile)) if (*p, *k) == (of.pattern, of.k) => tile.clone(),
@@ -536,8 +543,10 @@ pub(crate) fn ground(c: &mut Canvas, at: (f32, f32), whole: (f32, f32), k: f32) 
         size: (whole.0 as u32, whole.1 as u32),
         k,
         page: pal().page,
+        theme: super::gui::theme(),
     };
-    let made = (of.pattern != Pattern::NONE).then(|| made(of)).flatten();
+    let plain = of.pattern == Pattern::NONE && !super::gui::worn();
+    let made = (!plain).then(|| made(of)).flatten();
     c.fill(of.page);
     let Some(ground) = made else {
         return;
@@ -736,6 +745,7 @@ mod tests {
             size: (900, 600),
             k: 1.0,
             page: [21, 21, 24],
+            theme: crate::IconTheme::Usual,
         };
         let ground = made(of).unwrap();
         let bare = |p: u32| [(p >> 16) as u8, (p >> 8) as u8, p as u8];

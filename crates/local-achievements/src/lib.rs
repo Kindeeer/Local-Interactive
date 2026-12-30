@@ -15,14 +15,18 @@
 
 mod drawn;
 mod game_map;
+mod gps;
 mod here;
 mod hook;
 mod icons;
 mod input;
+mod knows;
 mod leap;
+mod loot;
 mod mark;
 mod mouse;
 mod native;
+mod opened;
 mod overlay;
 mod pause;
 #[cfg(feature = "pilot")]
@@ -31,6 +35,7 @@ mod profile;
 mod ps;
 mod stats;
 mod straight;
+mod tele;
 
 /// The pictures and sounds the DLL carries (`build.rs`).
 mod bundle {

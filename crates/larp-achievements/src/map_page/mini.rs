@@ -13,8 +13,7 @@ const CORNER: (f32, f32) = (32.0, 28.0);
 /// The clock there while it is looked at: from the frame's right how far it
 /// goes, and from the frame's top.
 const CLOCK: (f32, f32, f32, f32) = (88.0, 4.0, 6.0, 42.0);
-/// How many pins show, and how far they are at the most (metres).
-const MOST: usize = 12;
+/// How far the places are that show, at the most (metres).
 const FAR: f32 = 400.0;
 /// The minimap has the ground flatter than it is: of a place's height, this
 /// much. (The player's, as read of it, is so already.)
@@ -83,15 +82,18 @@ pub fn minimap_place((w, h): (u32, u32), shown: Shown) -> (i32, i32, u32, u32) {
 #[derive(Default)]
 pub struct MiniMap {
     pins: Vec<usize>,
-    of: Option<(Vec<usize>, bool, u64)>,
+    /// Those with a note of the user's.
+    noted: std::collections::HashSet<usize>,
+    visited: std::collections::HashSet<usize>,
+    of: Option<map::Over>,
     painted: Vec<(i32, i32, i32, i32)>,
 }
 
-/// How much of a pin at `(x, y)` shows, 0 to 1, the signs and texts as large
-/// as `sizes`: it comes and goes at the frame's edge, and at the clock's.
-fn shows_at((x, y): (f32, f32), shown: Shown, sizes: Sizes) -> f32 {
+/// How much of a pin of radius `r` at `(x, y)` shows, 0 to 1, the signs and
+/// texts as large as `sizes`: it comes and goes at the frame's edge, and at
+/// the clock's.
+fn shows_at((x, y): (f32, f32), shown: Shown, sizes: Sizes, r: f32) -> f32 {
     let f = shown.frame();
-    let r = f.pin * sizes.on_the_minimap();
     // (It grows by less than the other texts.)
     let grown = sizes.text.min(1.2);
     let edge = x.min(f.wide - x).min(y).min(f.high - y) - r * 0.7;
@@ -125,18 +127,26 @@ impl MiniMap {
         let now = map::over_for();
         if self.of.as_ref() != Some(&now) {
             // (What is done, or robbed and not back yet, is not looked for.)
-            let lists = map::over(&now.0, true);
+            let lists = map::over(&now.0, true, &now.3);
             self.pins = (lists.pins.iter())
                 .filter(|(p, done)| !done && !lists.cooling.contains(p))
                 .map(|p| p.0)
                 .collect();
+            self.noted = lists.noted;
+            self.visited = lists.visited;
             self.of = Some(now);
         }
         let data = map::data();
+        let on = map::circles::circles();
         let frame = shown.frame();
         let sizes = crate::sizes::sizes();
         let large = sizes.on_the_minimap();
-        let (r, arrow) = (frame.pin * large, frame.arrow * large);
+        let r = frame.pin * large * config().icons();
+        let arrow = frame.arrow * large;
+        let most = match config().minimap_most {
+            crate::ALL_ICONS => usize::MAX,
+            n => n.into(),
+        };
         let k = h as f32 / frame.high;
         let [mx, my, mz] = map.middle();
         // Where a place is in the frame, in units.
@@ -148,30 +158,51 @@ impl MiniMap {
                 (y - size.1 / 2.0) * frame.shown + frame.high / 2.0,
             ))
         };
+        // (The minimap may show more of the world.)
+        let far = FAR * config().gps.farther();
         let mut near: Vec<(f32, usize)> = (self.pins.iter())
-            .map(|&p| ((data.places[p].x - mx).hypot(data.places[p].y - my), p))
-            .filter(|p| p.0 < FAR)
+            .map(|&p| {
+                let (x, y) = on.at(p);
+                ((x - mx).hypot(y - my), p)
+            })
+            .filter(|p| p.0 < far)
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // The circles first, as many of the nearest as pins (the player may be
+        // in one whose middle is not on it); nothing over the clock.
+        let area = (w as i32, h as i32);
+        let all = shown.much.clamp(0.0, 1.0);
+        let by = frame.shown * k;
+        let from = |whole: f32, own: f32| whole * k / 2.0 - own * by / 2.0;
+        let size = map.size();
+        let from = (from(frame.wide, size.0), from(frame.high, size.1));
+        let ground = map.ground(mz, (by, by), from);
+        let circles = (near.iter().map(|p| p.1))
+            .filter(|&p| on.radius(p).is_some())
+            .take(most);
+        let looks = (r * k, 1.3 * k, all);
+        if let Some(it) = rounds::rounds(px, area, &ground, (&on, circles), looks) {
+            gone_at_the_edge(px, area, k, |at| shows_at(at, shown, sizes, 0.0));
+            self.painted.push(it);
+        }
         let mut put: Vec<(usize, (f32, f32), f32)> = Vec::new();
         for (_, p) in near {
-            let place = &data.places[p];
-            let z = place.z.map_or(mz, |z| z as f32 * FLAT);
-            let Some(at) = at([place.x, place.y, z]) else {
+            let (x, y, z) = on.spot(p);
+            let z = z.map_or(mz, |z| z * FLAT);
+            let Some(at) = at([x, y, z]) else {
                 continue;
             };
-            let much = shows_at(at, shown, sizes);
+            let much = shows_at(at, shown, sizes, r);
             // (Of those that would cover one another, the nearest.)
             let free = |q: &(usize, (f32, f32), f32)| (q.1.0 - at.0).hypot(q.1.1 - at.1) > r * 1.5;
             if much > 0.0 && put.iter().all(free) {
                 put.push((p, at, much));
-                if put.len() == MOST {
+                if put.len() >= most {
                     break;
                 }
             }
         }
         let accent = accent_of(config());
-        let area = (w as i32, h as i32);
         // (The nearest over the others.)
         for &(p, (x, y), much) in put.iter().rev() {
             let looks = Looks::Sign {
@@ -181,9 +212,10 @@ impl MiniMap {
                 robbed: false,
                 cooling: false,
                 chosen: true,
+                marks: marks_of(self.noted.contains(&p), self.visited.contains(&p)) | vague(&on, p),
             };
             if let Some(pin) = pin(looks, r * k, k, accent) {
-                let part = (much * shown.much.clamp(0.0, 1.0) * 256.0) as u32;
+                let part = (much * all * 256.0) as u32;
                 self.painted
                     .push(over::put_part(px, area, (x * k, y * k), &pin, part));
             }
@@ -192,6 +224,20 @@ impl MiniMap {
             keep_free(px, area, (x * k, y * k), arrow * k);
         }
         put.len()
+    }
+}
+
+/// Of what is painted as much stays as `shows` has it (0 to 1) of each spot
+/// of the frame, in units, `k` pixels each.
+fn gone_at_the_edge(px: &mut [u32], (w, h): (i32, i32), k: f32, shows: impl Fn((f32, f32)) -> f32) {
+    for y in 0..h {
+        for x in 0..w {
+            let p = &mut px[(y * w + x) as usize];
+            if *p != 0 {
+                let much = shows(((x as f32 + 0.5) / k, (y as f32 + 0.5) / k));
+                *p = over::part(*p, (much * 256.0) as u32);
+            }
+        }
     }
 }
 
@@ -282,7 +328,11 @@ mod tests {
             large: true,
             ..clock
         };
-        let at = |x: f32, y: f32, s: Shown| shows_at((x, y), s, Sizes::of(2, 0, 0));
+        let of = |x: f32, y: f32, s: Shown, sizes: Sizes| {
+            let r = s.frame().pin * sizes.on_the_minimap() * config().icons();
+            shows_at((x, y), s, sizes, r)
+        };
+        let at = |x: f32, y: f32, s: Shown| of(x, y, s, Sizes::of(2, 0, 0));
         assert_eq!(at(150.0, 90.0, clock), 1.0);
         assert_eq!(at(2.0, 90.0, shown(1.0)), 0.0);
         assert_eq!(at(250.0, 25.0, clock), 0.0);
@@ -292,7 +342,7 @@ mod tests {
         assert_eq!(at(370.0, 25.0, large), 0.0);
         // Large signs go farther from the edge.
         assert_eq!(at(18.0, 90.0, shown(1.0)), 1.0);
-        assert_eq!(shows_at((14.0, 90.0), shown(1.0), Sizes::of(4, 0, 1)), 0.0);
+        assert_eq!(of(14.0, 90.0, shown(1.0), Sizes::of(4, 0, 1)), 0.0);
     }
 
     #[test]
@@ -309,7 +359,7 @@ mod tests {
             ..MiniMap::default()
         };
         let n = mini.draw(&map, shown(1.0), &mut px, (w, h));
-        assert!((1..=MOST).contains(&n), "{n} pins");
+        assert!((1..=10).contains(&n), "{n} pins");
         assert!(px.iter().any(|p| p >> 24 == 0xff));
         // It is straight ahead, over the player's arrow.
         let (x, y) = map.pixel([p.x, p.y, z]).unwrap();
@@ -333,5 +383,23 @@ mod tests {
         assert!(px.iter().all(|p| p >> 24 <= 0x81));
         mini.draw(&map, shown(0.0), &mut px, (w, h));
         assert!(px.iter().all(|&p| p == 0));
+    }
+
+    /// A circle's ground is the map's own: each spot of it is where the game
+    /// has it.
+    #[test]
+    fn a_circle_lies_on_the_games_ground() {
+        let me = [-640.0, 210.0, 6.0];
+        let map = seen(me);
+        let (w, h) = (302i32, 168i32);
+        let (by, z) = (USUAL.shown, me[2]);
+        let from = ((w as f32 - 994.0 * by) / 2.0, (h as f32 - 624.0 * by) / 2.0);
+        let ground = map.ground(z, (by, by), from);
+        for (dx, dy) in [(0.0, 0.0), (30.0, 20.0), (-45.0, 60.0), (10.0, -8.0)] {
+            let (x, y) = map.pixel([me[0] + dx, me[1] + dy, z]).unwrap();
+            let at = ground.place((me[0] + dx, me[1] + dy)).unwrap();
+            let far = (x * by + from.0 - at.0).hypot(y * by + from.1 - at.1);
+            assert!(far < 0.05, "{dx} {dy}: {far}");
+        }
     }
 }

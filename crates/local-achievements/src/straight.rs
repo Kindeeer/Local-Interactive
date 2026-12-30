@@ -52,6 +52,24 @@ static STATE: Mutex<State> = Mutex::new(State {
     wanted: None,
     asked: None,
 });
+
+/// The player's own destination, kept while a trip sets others
+/// (`gps_keep_destination`).
+struct Goal {
+    /// Where it was as the trip began to set its own.
+    own: Option<At>,
+    /// What the trip set last.
+    trips: Option<At>,
+    /// The trip is over: it is to be there again.
+    back: bool,
+}
+
+static GOAL: Mutex<Goal> = Mutex::new(Goal {
+    own: None,
+    trips: None,
+    back: false,
+});
+
 /// Something is to be done on the game's thread (as cheap as a load): one
 /// waits to be set, or to be seen there.
 static WAITS: AtomicBool = AtomicBool::new(false);
@@ -62,6 +80,41 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn goal() -> std::sync::MutexGuard<'static, Goal> {
+    GOAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn near(a: At, b: At) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) < NEAR
+}
+
+impl Goal {
+    /// `to` is about to be set, the destination now being `now`: what is not
+    /// of the trip is the player's own.
+    fn before(&mut self, to: At, now: Option<At>, trip: bool) {
+        if !trip {
+            (self.own, self.trips) = (None, None);
+            return;
+        }
+        if let Some(now) = now
+            && self.trips.is_none_or(|t| !near(t, now))
+        {
+            self.own = Some(now);
+        }
+        self.trips = Some(to);
+    }
+
+    /// What is to be set once the trip is over, the player being at `me` and
+    /// the destination `now`: their own, but not where they are, nor over
+    /// another they chose since.
+    fn after(&mut self, now: Option<At>, me: Option<At>) -> Option<At> {
+        let (own, trips) = (self.own.take(), self.trips.take());
+        self.back = false;
+        let theirs = now.is_some_and(|now| trips.is_none_or(|t| !near(t, now)));
+        own.filter(|&own| !theirs && me.is_none_or(|me| !near(own, me)))
+    }
+}
+
 /// A number made of some bytes, another for others (FNV-1a).
 pub fn sum(bytes: &[u8]) -> u64 {
     (bytes.iter()).fold(0xcbf2_9ce4_8422_2325, |h, &b| {
@@ -69,10 +122,11 @@ pub fn sum(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Whether the function is in the game's image as it is known.
-fn known(image: usize) -> bool {
+/// Whether functions are in the game's image as they are known: where each
+/// is, how long, and what `sum` makes of its code.
+pub fn known(image: usize, code: &[(usize, usize, u64)]) -> bool {
     image != 0
-        && CODE.iter().all(|&(at, long, is)| {
+        && code.iter().all(|&(at, long, is)| {
             let mut code = vec![0u8; long];
             read_into(image + at, &mut code) && sum(&code) == is
         })
@@ -86,7 +140,7 @@ pub fn can() -> bool {
             if image == 0 {
                 return false;
             }
-            let can = known(image);
+            let can = known(image, &CODE);
             CAN.store(if can { 1 } else { 2 }, Ordering::Release);
             tracing::info!(can, "asking the game for a destination");
             can
@@ -99,10 +153,14 @@ pub fn can() -> bool {
 pub fn want(to: Option<At>) {
     let mut s = state();
     s.wanted = to;
+    let mut back = false;
     if to.is_none() {
         s.asked = None;
+        let mut goal = goal();
+        goal.back = goal.own.is_some() && !larp_achievements::keeps_goal();
+        back = goal.back && larp_achievements::gps().keep_goal;
     }
-    WAITS.store(to.is_some(), Ordering::Release);
+    WAITS.store(to.is_some() || back, Ordering::Release);
 }
 
 /// Something waits for the game's thread.
@@ -110,17 +168,23 @@ pub fn waits() -> bool {
     WAITS.load(Ordering::Acquire)
 }
 
+/// Words as the game's functions may want them: from an even place.
+#[repr(C, align(32))]
+struct Even<const N: usize>([u64; N]);
+
 /// Calls the function of the game's at `at` with these arguments, as its
 /// scripts do; what it returns.
 ///
 /// # Safety
-/// `at` is one of `SET` and `GET`, their code known (`can`), and the thread
-/// is one of the game's.
-unsafe fn ask(at: usize, arguments: &[u64]) -> [u64; 4] {
-    let mut returns = [0u64; 4];
+/// `at` is one of the game's functions for its scripts whose code is `known`,
+/// it returns no more than four words, and the thread is one of the game's.
+pub unsafe fn ask(at: usize, arguments: &[u64]) -> [u64; 4] {
+    let mut returns = Even([0u64; 4]);
+    let mut with = Even([0u64; 8]);
+    with.0[..arguments.len()].copy_from_slice(arguments);
     let mut call = Call {
-        arguments: arguments.as_ptr(),
-        returns: returns.as_mut_ptr(),
+        arguments: with.0.as_ptr(),
+        returns: returns.0.as_mut_ptr(),
         count: arguments.len() as i32,
         rest: [0; 13],
     };
@@ -130,7 +194,7 @@ unsafe fn ask(at: usize, arguments: &[u64]) -> [u64; 4] {
             std::mem::transmute(crate::here::image() + at);
         f(&raw mut call);
     }
-    returns
+    returns.0
 }
 
 /// Where the destination is, if there is one. On the game's thread.
@@ -175,8 +239,17 @@ pub fn on_the_games_thread() {
     if !waits() || !can() {
         return;
     }
+    let back = {
+        let mut goal = goal();
+        (goal.back).then(|| goal.after(destination(), crate::here::here().map(|h| (h.x, h.y))))
+    };
+    if let Some(own) = back.flatten() {
+        set(own);
+        tracing::info!(x = own.0, y = own.1, "the player's own destination again");
+    }
     let mut s = state();
     if let Some(to) = s.wanted.take() {
+        goal().before(to, destination(), larp_achievements::keeps_goal());
         s.asked = Some((to, Instant::now(), false));
         set(to);
     }
@@ -219,6 +292,25 @@ pub fn tick() -> Option<At> {
     Some(to)
 }
 
+/// For the tests: such code is in the game's own file, where there is one
+/// (`LOCAL_ACHIEVEMENTS_GAME`).
+#[cfg(test)]
+pub fn in_the_games_file(code: &[(usize, usize, u64)]) {
+    let Some(path) = std::env::var_os("LOCAL_ACHIEVEMENTS_GAME") else {
+        return;
+    };
+    let file = std::fs::read(path).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+    let pe = u32_at(0x3c);
+    let first = pe + 24 + (u32_at(pe + 20) & 0xffff);
+    // (The code is the first section.)
+    let (from, raw) = (u32_at(first + 12), u32_at(first + 20));
+    for &(at, long, is) in code {
+        let at = at - from + raw;
+        assert_eq!(sum(&file[at..at + long]), is);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,10 +319,10 @@ mod tests {
     fn only_the_code_known_is_called() {
         assert_eq!(sum(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(sum(b"a"), 0xaf63_dc4c_8601_ec8c);
-        assert!(!known(0));
+        assert!(!known(0, &CODE));
         // Another program's image.
         let made = [0u8; 64];
-        assert!(!known(made.as_ptr() as usize));
+        assert!(!known(made.as_ptr() as usize, &CODE));
         assert!(!can());
         // One asked for waits, and is taken back.
         want(Some((1.0, 2.0)));
@@ -248,21 +340,41 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Call, count), 0x10);
     }
 
+    #[test]
+    fn the_players_own_destination_comes_back() {
+        let mut g = Goal {
+            own: None,
+            trips: None,
+            back: false,
+        };
+        let (own, a, b) = ((900.0, 0.0), (100.0, 0.0), (200.0, 0.0));
+        // A trip sets two of its own; the second goes over the first.
+        g.before(a, Some(own), true);
+        g.before(b, Some(a), true);
+        assert_eq!(g.after(Some(b), Some((0.0, 0.0))), Some(own));
+        assert_eq!(g.after(None, None), None);
+        // The game took the trip's away (the player was there).
+        g.before(a, Some(own), true);
+        assert_eq!(g.after(None, Some(a)), Some(own));
+        // The player set another meanwhile: that is their own now...
+        g.before(a, Some(own), true);
+        g.before(b, Some((500.0, 500.0)), true);
+        assert_eq!(g.after(Some(b), None), Some((500.0, 500.0)));
+        // ...and stays if it was the last.
+        g.before(a, Some(own), true);
+        assert_eq!(g.after(Some((500.0, 500.0)), None), None);
+        // They are at it already.
+        g.before(a, Some(own), true);
+        assert_eq!(g.after(Some(a), Some((905.0, 5.0))), None);
+        // No trip, or none that keeps it: nothing.
+        g.before(a, Some(own), true);
+        g.before(b, Some(a), false);
+        assert_eq!(g.after(Some(b), None), None);
+    }
+
     /// In the game's own file, where there is one (`LOCAL_ACHIEVEMENTS_GAME`).
     #[test]
     fn it_is_in_the_games_file() {
-        let Some(path) = std::env::var_os("LOCAL_ACHIEVEMENTS_GAME") else {
-            return;
-        };
-        let file = std::fs::read(path).unwrap();
-        let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-        let pe = u32_at(0x3c);
-        let first = pe + 24 + (u32_at(pe + 20) & 0xffff);
-        // (The code is the first section.)
-        let (from, raw) = (u32_at(first + 12), u32_at(first + 20));
-        for (at, long, is) in CODE {
-            let at = at - from + raw;
-            assert_eq!(sum(&file[at..at + long]), is);
-        }
+        in_the_games_file(&CODE);
     }
 }

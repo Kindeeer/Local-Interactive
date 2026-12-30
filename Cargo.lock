@@ -125,7 +125,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "local-achievements"
-version = "5.2.0"
+version = "6.0.0"
 dependencies = [
  "larp-achievements",
  "tracing",

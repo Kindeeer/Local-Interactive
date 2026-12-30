@@ -1,7 +1,7 @@
-//! The window the mod greets with, once, in five pages: how the list opens
+//! The window the mod greets with, once, in eight pages: how the list opens
 //! (and what is general), how the notices look, what shows over the game,
-//! the places on the game's own map, and the list's window. Each setting is
-//! there once. The settings' last row opens it again.
+//! the places on the game's own map, their icons and what else the maps can
+//! show, the game's GPS, and the list's window. Each setting is there once. The settings' last row opens it again.
 
 pub(crate) mod news;
 
@@ -9,14 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::checklist::{self, word};
+use super::gps::Part as GpsPart;
 use super::map::MapOn;
+use super::map_page::Shot;
 use super::{
     ACCENT_CHOICES, Board, BoardData, Capture, Config, DEFAULT_ACCENT, Device, GREEN, Glyph, Image,
     Lang, NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_FILTER, NAV_FILTER_BACK, NAV_LEFT, NAV_MENU,
     NAV_PAGE_DOWN, NAV_PAGE_UP, NAV_RIGHT, NAV_UP, Notice, NoticeData, NoticeTheme, Press, Prompts,
-    ROWS, Row, Settings, accent_of, change_config, choose_theme, config, end_capture, gear, glyph,
-    glyphs_own, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal, pattern, press,
-    pressed_prompt, rounded_mask, sample_data, scale, settings_step, small_top, use_list_look,
+    ROWS, Row, Settings, accent_of, album, change_config, choose_theme, config, end_capture, gear,
+    glyph, glyphs_own, gui, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal,
+    pattern, press, pressed_prompt, sample_data, scale, settings_step, small_top, use_list_look,
     words,
 };
 
@@ -51,32 +53,78 @@ pub(crate) enum Spot {
     News(bool),
 }
 
-const PAGES: usize = 5;
+const PAGES: usize = 8;
 /// The pages' names.
-const TABS: [&str; PAGES] = ["@wp_start", "@wp_look", "@wp_game", "@map_tab", "@wp_list"];
+const TABS: [&str; PAGES] = [
+    "@wp_start",
+    "@wp_look",
+    "@wp_game",
+    "@map_tab",
+    "@wp_icons",
+    "@wp_extras",
+    "@gps",
+    "@wp_list",
+];
 /// What each is about, under the title.
-const ABOUT: [&str; PAGES] = ["@w_about", "@wa_look", "@wa_game", "@wa_map", "@wa_list"];
-/// The page of what shows over the game, of the places on the game's map.
+const ABOUT: [&str; PAGES] = [
+    "@w_about",
+    "@wa_look",
+    "@wa_game",
+    "@wa_map",
+    "@wa_icons",
+    "@wa_extras",
+    "@wa_gps",
+    "@wa_list",
+];
+/// The page of what shows over the game, of the places on the game's map, of
+/// their icons, of what else the maps can show.
 const GAME_PAGE: usize = 2;
 const MAP_PAGE: usize = 3;
+const ICONS_PAGE: usize = 4;
+const EXTRAS_PAGE: usize = 5;
+/// "Better GPS".
+const GPS_PAGE: usize = 6;
 /// What is new: not one of the tutorial's pages.
 const NEWS_PAGE: usize = PAGES;
 
 /// The settings of the first page (under the openers), of the second
 /// (under the themes, the accents and the sound), what shows over the game
-/// (side by side), the places on the game's map and the list's window's.
-const START: [Row; 4] = [Row::Language, Row::Checklist, Row::Veil, Row::Edit];
-const LOOK: [Row; 3] = [Row::Position, Row::Seconds, Row::Sound];
+/// (side by side), the places on the game's map, their icons, what else the
+/// maps can show and the list's window's. ("Better GPS" has `GpsPart::ALL`.)
+const START: [Row; 5] = [
+    Row::Language,
+    Row::Checklist,
+    Row::Veil,
+    Row::Achievements,
+    Row::Edit,
+];
+const LOOK: [Row; 4] = [Row::FoundSound, Row::Position, Row::Seconds, Row::Sound];
 const GAME: [Row; 3] = [Row::LinePopup, Row::Summary, Row::Nearby];
-const MAP: [Row; 2] = [Row::Minimap, Row::Mark];
+const MAP: [Row; 3] = [Row::SameFilter, Row::Minimap, Row::Mark];
+const ICONS: [Row; 6] = [
+    Row::IconTheme,
+    Row::IconSize,
+    Row::IconOpacity,
+    Row::MinimapMost,
+    Row::SearchCircle,
+    Row::TourLength,
+];
+const EXTRAS: [Row; 5] = [
+    Row::MapColors,
+    Row::Panel,
+    Row::Trail,
+    Row::Visits,
+    Row::Teleport,
+];
 /// The maps the places can be on, side by side.
 const MAPS: [MapOn; 3] = [MapOn::Page, MapOn::Game, MapOn::Both];
-const LIST: [Row; 5] = [
+const LIST: [Row; 6] = [
     Row::Second,
     Row::WindowSize,
     Row::WindowSide,
     Row::Pattern,
     Row::SimpleView,
+    Row::AlbumHides,
 ];
 
 /// What up and down go through, each list on its page (down from the last
@@ -88,11 +136,13 @@ const DOWNS: [&[Spot]; PAGES] = [
         Spot::Set(Row::Language),
         Spot::Set(Row::Checklist),
         Spot::Set(Row::Veil),
+        Spot::Set(Row::Achievements),
         Spot::Set(Row::Edit),
         Spot::Next(0),
     ],
     &[
         Spot::Sound,
+        Spot::Set(Row::FoundSound),
         Spot::Set(Row::Position),
         Spot::Set(Row::Seconds),
         Spot::Set(Row::Sound),
@@ -105,9 +155,39 @@ const DOWNS: [&[Spot]; PAGES] = [
     ],
     &[
         Spot::Maps(0),
+        Spot::Set(Row::SameFilter),
         Spot::Set(Row::Minimap),
         Spot::Set(Row::Mark),
         Spot::Next(MAP_PAGE),
+    ],
+    &[
+        Spot::Set(Row::IconTheme),
+        Spot::Set(Row::IconSize),
+        Spot::Set(Row::IconOpacity),
+        Spot::Set(Row::MinimapMost),
+        Spot::Set(Row::SearchCircle),
+        Spot::Set(Row::TourLength),
+        Spot::Next(ICONS_PAGE),
+    ],
+    &[
+        Spot::Set(Row::MapColors),
+        Spot::Set(Row::Panel),
+        Spot::Set(Row::Trail),
+        Spot::Set(Row::Visits),
+        Spot::Set(Row::Teleport),
+        Spot::Next(EXTRAS_PAGE),
+    ],
+    &[
+        Spot::Set(Row::OfGps(GpsPart::ALL[0])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[1])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[2])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[3])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[4])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[5])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[6])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[7])),
+        Spot::Set(Row::OfGps(GpsPart::ALL[8])),
+        Spot::Next(GPS_PAGE),
     ],
     &[
         Spot::Set(Row::Second),
@@ -115,6 +195,7 @@ const DOWNS: [&[Spot]; PAGES] = [
         Spot::Set(Row::WindowSide),
         Spot::Set(Row::Pattern),
         Spot::Set(Row::SimpleView),
+        Spot::Set(Row::AlbumHides),
         Spot::Arrange,
         Spot::Go,
     ],
@@ -131,6 +212,9 @@ fn page_of(spot: Spot) -> usize {
         Spot::Set(row) if GAME.contains(&row) || row == Row::NearbyRange => GAME_PAGE,
         Spot::Maps(_) => MAP_PAGE,
         Spot::Set(row) if MAP.contains(&row) => MAP_PAGE,
+        Spot::Set(row) if ICONS.contains(&row) => ICONS_PAGE,
+        Spot::Set(row) if EXTRAS.contains(&row) => EXTRAS_PAGE,
+        Spot::Set(Row::OfGps(_)) => GPS_PAGE,
         Spot::Set(_) | Spot::Arrange | Spot::Go => PAGES - 1,
         Spot::Next(p) | Spot::Back(p) | Spot::Tab(p) => p.min(PAGES - 1),
     }
@@ -144,6 +228,9 @@ fn first(page: usize, theme: usize) -> Spot {
         1 => Spot::Theme(theme),
         GAME_PAGE => Spot::Set(GAME[0]),
         MAP_PAGE => Spot::Maps(map_now(config())),
+        ICONS_PAGE => Spot::Set(ICONS[0]),
+        EXTRAS_PAGE => Spot::Set(EXTRAS[0]),
+        GPS_PAGE => Spot::Set(Row::OfGps(GpsPart::ALL[0])),
         _ => Spot::Set(LIST[0]),
     }
 }
@@ -194,9 +281,25 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
             let half = about.split([';', '；', '。', '.']).next();
             (name, half.unwrap_or(about).trim_end())
         }
+        Row::SameFilter => checklist::text(lang, "@same_filter"),
+        Row::AlbumHides => checklist::text(lang, "@album_hides"),
         Row::Minimap => (word(lang, "@minimap"), word(lang, "@wm_mini")),
         Row::Mark => checklist::text(lang, "@game_map"),
+        Row::IconTheme => checklist::text(lang, "@icon_theme"),
+        Row::MinimapMost => checklist::text(lang, "@minimap_most"),
+        Row::IconSize => checklist::text(lang, "@icon_size"),
+        Row::IconOpacity => checklist::text(lang, "@icon_opacity"),
+        Row::SearchCircle => checklist::text(lang, "@search_circle"),
+        Row::TourLength => checklist::text(lang, "@tour_length"),
+        Row::MapColors => checklist::text(lang, "@map_colors"),
+        Row::Panel => checklist::text(lang, "@panel"),
+        Row::Trail => checklist::text(lang, "@trail"),
+        Row::Visits => checklist::text(lang, "@visits"),
+        Row::OfGps(part) => checklist::text(lang, part.word()),
+        Row::FoundSound => checklist::text(lang, "@found_sound"),
+        Row::Achievements => checklist::text(lang, "@achievements"),
         Row::Edit => checklist::text(lang, "@edit"),
+        Row::Teleport => checklist::text(lang, "@teleport"),
         Row::Pattern => checklist::text(lang, "@pattern"),
         Row::WindowSize => checklist::text(lang, "@w_size"),
         Row::WindowSide => checklist::text(lang, "@w_side"),
@@ -213,9 +316,17 @@ fn switch(c: &Config, row: Row) -> Option<bool> {
         Row::Summary => Some(c.summary),
         Row::Nearby => Some(c.nearby),
         Row::Veil => Some(c.veil),
+        Row::Achievements => Some(c.achievements),
         Row::Edit => Some(c.edit),
+        Row::Teleport => Some(c.teleport),
+        Row::SameFilter => Some(c.same_filter),
+        Row::AlbumHides => Some(c.album_hides),
         Row::Minimap => Some(c.on_minimap()),
         Row::Mark => Some(c.mark),
+        Row::Panel => Some(c.progress_panel),
+        Row::Trail => Some(c.trail),
+        Row::Visits => Some(c.shop_visits),
+        Row::OfGps(part) => part.switch(&c.gps),
         _ => None,
     }
 }
@@ -245,8 +356,17 @@ fn value_word(c: &Config, row: Row) -> String {
         Row::SimpleView => word(c.lang, "@view_full").to_owned(),
         Row::NearbyRange => format!("{} m", c.nearby_range),
         Row::Second => super::chosen_screen(c, true),
+        Row::IconTheme
+        | Row::MinimapMost
+        | Row::IconSize
+        | Row::IconOpacity
+        | Row::SearchCircle
+        | Row::TourLength
+        | Row::MapColors
+        | Row::FoundSound => c.own_word(row),
         Row::Pattern => word(c.lang, c.pattern.word()).to_owned(),
         Row::WindowSize => size_word(c),
+        Row::OfGps(part) => part.value(&c.gps, c.lang),
         _ => side_word(c).to_owned(),
     }
 }
@@ -954,11 +1074,12 @@ pub(crate) fn paint(d: &BoardData, w: &Welcome, ow: u32, oh: u32) -> Option<Imag
         .into_iter()
         .map(|(spot, [l, t, r, b], back)| (spot, [x(l), y(t), x(r), y(b)], back))
         .collect();
+    let mask = gui::mask(&mut s.c, 18.0 * k, k);
     Some(Image {
         width: iw,
         height: ih,
         pixels: s.c.finish(),
-        mask: Some(rounded_mask(iw, ih, 18.0 * k)),
+        mask: Some(mask),
         alpha: None,
     })
 }
@@ -968,7 +1089,7 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
     let lang = d.config.lang;
     let accent = accent_of(&d.config);
     let k = s.k;
-    s.c.fill(pal().page);
+    gui::ground(&mut s.c, k);
     let (left, right) = (32.0, WIDE - 32.0);
     // The title.
     s.area([left, 28.0, left + 72.0, 100.0], 14.0, pal().badge);
@@ -998,6 +1119,9 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
         1 => look_page(s, d, w.spot, body, &mut spots)?,
         GAME_PAGE => game_page(s, d, w.spot, body, &mut spots)?,
         MAP_PAGE => map_tab(s, d, w.spot, body, &mut spots)?,
+        ICONS_PAGE => icons_page(s, d, w.spot, body, &mut spots)?,
+        EXTRAS_PAGE => extras_page(s, d, w.spot, body, &mut spots)?,
+        GPS_PAGE => gps_page(s, d, w.spot, body, &mut spots)?,
         _ => list_page(s, d, w.spot, body, &mut spots)?,
     }
 
@@ -1042,7 +1166,7 @@ fn tabs(s: &mut Sheet, d: &BoardData, page: usize, at: Area, spots: &mut Vec<Hit
         let x = x0 + i as f32 * (wide + gap);
         let tab = [x, y0, x + wide, y1];
         let (back, front, disc, number) = if i == page {
-            (accent, DARK, DARK, accent)
+            (accent, gui::on(accent), gui::on(accent), accent)
         } else {
             (pal().card, pal().muted, pal().track, pal().muted)
         };
@@ -1083,7 +1207,7 @@ fn button(
     let waits = d.settings.is_some_and(|s| s.capture.is_some());
     let (back, front) = match (waits, first) {
         (true, _) => (pal().track, pal().subtle),
-        (false, true) => (accent_of(&d.config), DARK),
+        (false, true) => (accent_of(&d.config), gui::on(accent_of(&d.config))),
         (false, false) => (pal().tile, pal().white),
     };
     s.area(at, 25.0, back);
@@ -1105,38 +1229,51 @@ fn start_page(
 ) -> Option<()> {
     let lang = d.config.lang;
     let [x0, y0, x1, y1] = at;
+    // (A little closer and lower: there are seven of them.)
+    let (tall, gap) = (54.0, 7.5);
     s.heading(x0, y0, word(lang, "@w_open"));
     for (i, opens) in [Spot::Key, Spot::Pad].into_iter().enumerate() {
-        let y = y0 + 32.0 + i as f32 * (ROW + GAP);
-        let at = [x0, y, x1, y + ROW];
+        let y = y0 + 32.0 + i as f32 * (tall + gap);
+        let at = [x0, y, x1, y + tall];
         opener(s, d, opens, at, spot == opens)?;
         spots.push((opens, at, false));
     }
-    let y = y0 + 32.0 + 2.0 * (ROW + GAP) + 22.0;
+    let y = y0 + 32.0 + 2.0 * (tall + gap) + 16.0;
     s.heading(x0, y, &word(lang, "@head_general").to_uppercase());
     let mid = x0 + 1_010.0;
     for (i, &row) in START.iter().enumerate() {
-        let y = y + 32.0 + i as f32 * (ROW + GAP);
-        setting(s, d, row, [x0, y, mid, y + ROW], spot, spots);
+        let y = y + 32.0 + i as f32 * (tall + gap);
+        setting(s, d, row, [x0, y, mid, y + tall], spot, spots);
     }
     // What they make of the checklist and the list.
     let x = mid + 24.0;
     s.heading(x, y, word(lang, "@w_preview"));
     let k = s.k;
-    let tall = START.len() as f32 * (ROW + GAP) - GAP;
+    let tall = 4.0 * (ROW + GAP) - GAP;
     let f = tall / 240.0;
     let mut rows = super::checklist_page::sample_rows(d, (x1 - x) * k, f * k)?;
     use_list_look(&d.config);
     let size = (rows.w, rows.h);
-    s.c.lay(x * k, (y + 32.0) * k, size, rows.words(), 9.0 * k);
-    let at = |i: f32| [x0, y1 - 56.0 - i * (56.0 + GAP), x1, y1 - i * (56.0 + GAP)];
+    let to = (x * k, (y + 32.0) * k);
+    gui::see_through(&mut s.c, to, size, rows.words());
+    s.c.lay(to.0, to.1, size, rows.words(), 9.0 * k);
+    let (tall, gap) = (54.0, 7.0);
+    let at = |i: f32| {
+        let bottom = y1 - i * (tall + gap);
+        [x0, bottom - tall, x1, bottom]
+    };
+    let [left, top, right, bottom] = at(2.0);
+    let middle = (left + right) / 2.0;
     of_the_gear(
         s,
         lang,
         "@w_binds",
         checklist::text(lang, "@binds").0,
-        at(2.0),
+        [left, top, middle - GAP / 2.0, bottom],
     );
+    let profile = checklist::text(lang, "@own_profile").0;
+    let beside = [middle + GAP / 2.0, top, right, bottom];
+    of_the_gear(s, lang, "@w_profile", profile, beside);
     of_the_gear(s, lang, "@w_copy", words(lang).set_backup, at(1.0));
     of_the_gear(s, lang, "@w_again", word(lang, "@tutorial"), at(0.0));
     Some(())
@@ -1167,13 +1304,15 @@ fn look_page(
     }
     let mut y = y0 + 32.0 + 2.0 * (high + gap);
     accents(s, d, [x0, y, mid, y + ROW], spot, spots);
-    y += ROW + GAP;
+    // (A little closer: there are six of them.)
+    let step = ROW + 9.0;
+    y += step;
     let at = [x0, y, mid, y + ROW];
     let back = sound(s, d, at, spot == Spot::Sound);
     spots.push((Spot::Sound, back, true));
     spots.push((Spot::Sound, at, false));
     for &row in &LOOK {
-        y += ROW + GAP;
+        y += step;
         setting(s, d, row, [x0, y, mid, y + ROW], spot, spots);
     }
     // The screen, with a notice as large as it is where it shows.
@@ -1334,7 +1473,7 @@ fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<H
         s.disc(x + 34.0, cy, 9.0, pal().card);
         if c.maps == on {
             s.disc(x + 34.0, cy, 11.0, accent);
-            s.disc(x + 34.0, cy, 4.5, DARK);
+            s.disc(x + 34.0, cy, 4.5, gui::on(accent));
         }
         let about = word(c.lang, ["@wm_mod", "@wm_game", "@wm_both"][i]);
         labels(
@@ -1347,12 +1486,12 @@ fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<H
         spots.push((Spot::Maps(i), at, false));
     }
     // The minimap's switch and the route's, and what can be done there.
-    let high = 62.0;
+    let high = 56.0;
     for (i, &row) in MAP.iter().enumerate() {
-        let y = top + i as f32 * (high + 10.0);
+        let y = top + i as f32 * (high + 7.0);
         setting(s, d, row, [x0, y, mid, y + high], spot, spots);
     }
-    let y = top + MAP.len() as f32 * (high + 10.0) + 2.0;
+    let y = top + MAP.len() as f32 * (high + 7.0);
     let pad = d.device != Device::Keys;
     let confirm = glyphs_own(d.device, c).confirm;
     let tips = [
@@ -1381,6 +1520,148 @@ fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<H
         }
         s.line((left, cy), word(c.lang, key), (17.0, 400), rgb, mid - left);
     }
+    Some(())
+}
+
+/// The fifth page: how the places' icons are drawn, how large and how opaque
+/// they are, how many are on the minimap and how long a tour is, over some of
+/// them from near and beside both maps with them so.
+fn icons_page(
+    s: &mut Sheet,
+    d: &BoardData,
+    spot: Spot,
+    at: Area,
+    spots: &mut Vec<Hit>,
+) -> Option<()> {
+    let (c, k) = (&d.config, s.k);
+    let [x0, y0, x1, y1] = at;
+    let mid = x0 + 736.0;
+    s.heading(x0, y0, &word(c.lang, "@wp_icons").to_uppercase());
+    let high = 70.0;
+    for (i, &row) in ICONS.iter().enumerate() {
+        let y = y0 + 32.0 + i as f32 * (high + 14.0);
+        setting(s, d, row, [x0, y, mid, y + high], spot, spots);
+    }
+    // Some of them from near, on a piece of the map.
+    let from = y0 + 32.0 + ICONS.len() as f32 * (high + 14.0) + 8.0;
+    let near = (
+        ((mid - x0) * k).round() as u32,
+        ((y1 - from) * k).round() as u32,
+    );
+    let icons = map_page::icons_near(c, near, k)?;
+    s.c.lay(x0 * k, from * k, near, &icons, 9.0 * k);
+    let x = mid + 32.0;
+    s.heading(x, y0, word(c.lang, "@w_preview"));
+    // The game's map, and its minimap under it.
+    let (top, low) = (y0 + 32.0, y1 - 272.0);
+    let px = |w: f32, h: f32| ((w * k).round() as u32, (h * k).round() as u32);
+    let (wide, tall) = (x1 - x - 18.0, low - 16.0 - top - 18.0);
+    let mini_h = y1 - low - 32.0;
+    let mini_w = mini_h * 1.8;
+    let (map, mini) = (px(wide, tall), px(mini_w, mini_h));
+    let shown = map_page::icons(c, map, mini)?;
+    use_list_look(c);
+    s.area([x, top, x1, low - 16.0], 9.0, pal().card);
+    s.c.lay((x + 9.0) * k, (top + 9.0) * k, map, &shown[0], 7.0 * k);
+    s.area([x, low, x1, y1], 9.0, SCENE);
+    let left = (x + x1 - mini_w) / 2.0;
+    s.c.lay(left * k, (low + 16.0) * k, mini, &shown[1], 9.0 * k);
+    Some(())
+}
+
+/// What else the maps can show, over a corner of the game's and beside the
+/// mod's own with it.
+fn extras_page(
+    s: &mut Sheet,
+    d: &BoardData,
+    spot: Spot,
+    at: Area,
+    spots: &mut Vec<Hit>,
+) -> Option<()> {
+    let (c, k) = (&d.config, s.k);
+    let [x0, y0, x1, y1] = at;
+    let mid = x0 + 736.0;
+    s.heading(x0, y0, &word(c.lang, "@wp_extras").to_uppercase());
+    let high = 60.0;
+    for (i, &row) in EXTRAS.iter().enumerate() {
+        let y = y0 + 32.0 + i as f32 * (high + 11.0);
+        setting(s, d, row, [x0, y, mid, y + high], spot, spots);
+    }
+    let low = y0 + 32.0 + EXTRAS.len() as f32 * (high + 11.0) + 12.0;
+    s.heading(x0, low, &word(c.lang, "@w_game_map").to_uppercase());
+    let x = mid + 32.0;
+    s.heading(x, y0, &word(c.lang, "@w_page_map").to_uppercase());
+    let areas = [[x, y0 + 32.0, x1, y1], [x0, low + 32.0, mid, y1]];
+    let sizes = areas.map(|[x0, y0, x1, y1]| {
+        let px = |v: f32| ((v - 18.0) * k).round() as u32;
+        (px(x1 - x0), px(y1 - y0))
+    });
+    let shown = map_page::extras(c, sizes, k)?;
+    use_list_look(c);
+    for ((at, size), picture) in areas.into_iter().zip(sizes).zip(shown.iter()) {
+        s.area(at, 9.0, pal().card);
+        let (x, y) = ((at[0] + 9.0) * k, (at[1] + 9.0) * k);
+        s.c.lay(x, y, size, picture, 7.0 * k);
+    }
+    Some(())
+}
+
+/// "Better GPS": what it has, beside pictures of what each does.
+fn gps_page(
+    s: &mut Sheet,
+    d: &BoardData,
+    spot: Spot,
+    at: Area,
+    spots: &mut Vec<Hit>,
+) -> Option<()> {
+    let (c, k) = (&d.config, s.k);
+    let accent = accent_of(c);
+    let [x0, y0, x1, y1] = at;
+    let mid = x0 + 736.0;
+    s.heading(x0, y0, &word(c.lang, "@gps").to_uppercase());
+    let high = 57.0;
+    for (i, part) in GpsPart::ALL.into_iter().enumerate() {
+        let y = y0 + 32.0 + i as f32 * (high + 9.0);
+        setting(s, d, Row::OfGps(part), [x0, y, mid, y + high], spot, spots);
+    }
+    let end = y0 + 32.0 + GpsPart::ALL.len() as f32 * (high + 9.0);
+    let note = word(c.lang, "@gps_note");
+    s.line(
+        (x0 + 4.0, end + 14.0),
+        note,
+        (16.0, 400),
+        pal().subtle,
+        mid - x0 - 8.0,
+    );
+    let x = mid + 32.0;
+    s.heading(x, y0, word(c.lang, "@w_preview"));
+    // Two small ones, the road, two maps of ways, and a tour beside it.
+    let (top, gap) = (y0 + 32.0, 12.0);
+    let (row, half) = ((y1 - top - 2.0 * gap) / 3.0, (x1 - x - gap) / 2.0);
+    let of = |across: usize, down: usize| {
+        let (x, y) = (
+            x + across as f32 * (half + gap),
+            top + down as f32 * (row + gap),
+        );
+        [x, y, x + half, y + row]
+    };
+    for (what, at) in [
+        (Shot::OnFoot, of(0, 0)),
+        (Shot::InVehicle, of(1, 0)),
+        (Shot::Road, of(0, 1)),
+        (Shot::Tour, of(1, 1)),
+        (Shot::Motorways, of(0, 2)),
+        (Shot::OneWay, of(1, 2)),
+    ] {
+        let on = matches!(spot, Spot::Set(Row::OfGps(part)) if part.shot() == what);
+        s.area(at, 9.0, if on { accent } else { pal().card });
+        let [x0, y0, x1, y1] = grown(at, -4.0);
+        let px = |v: f32| (v * k).round() as u32;
+        let size = (px(x1 - x0), px(y1 - y0));
+        let picture = map_page::shot(c, what, size)?;
+        s.c.lay(x0 * k, y0 * k, size, &picture, 6.0 * k);
+    }
+    use_list_look(c);
     Some(())
 }
 
@@ -1441,6 +1722,30 @@ fn list_page(
         pal().muted,
         x1 - x,
     );
+    // The album's tiles, the found ones with their names always.
+    let gap = 12.0;
+    let wide = (x1 - x - 3.0 * gap) / 4.0;
+    let (top, under) = (cy + 24.0, 34.0);
+    let accent = accent_of(c);
+    for (i, name) in album::examples(c.lang).into_iter().enumerate() {
+        let had = i % 2 == 0;
+        let x = x + i as f32 * (wide + gap);
+        let bottom = top + 62.0 + under;
+        s.area([x, top, x + wide, bottom], 9.0, pal().card);
+        let rgb = if had {
+            paint::mix(pal().card, accent, 0.6)
+        } else {
+            pal().track
+        };
+        s.area([x, top, x + wide, bottom - under], 9.0, rgb);
+        let (name, rgb) = match (had, c.album_hides) {
+            (true, _) => (name.as_str(), pal().white),
+            (false, true) => ("???", pal().subtle),
+            (false, false) => (name.as_str(), pal().muted),
+        };
+        let at = (x + wide / 2.0, bottom - under / 2.0);
+        s.middle(at, name, (14.5, 600), rgb, wide - 16.0);
+    }
     Some(())
 }
 
@@ -1575,15 +1880,18 @@ fn window(s: &mut Sheet, c: &Config, at: Area, f: f32) {
     let [x0, y0, x1, y1] = at;
     let round = (18.0 * f).max(3.0);
     s.area(at, round, pal().page);
-    if c.pattern != pattern::Pattern::NONE {
+    let patterned = c.pattern != pattern::Pattern::NONE;
+    if patterned || gui::worn() {
         let k = s.k;
         let (w, h) = (((x1 - x0) * k).round(), ((y1 - y0) * k).round());
         if let Some(mut own) = paint::Canvas::new(w as u32, h as u32) {
             pattern::ground(&mut own, (0.0, 0.0), (w, h), f * k);
             let size = (own.w, own.h);
             s.c.lay(x0 * k, y0 * k, size, own.words(), round * k);
-            *GROUND.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(((x0 * k).round() as u32, (y0 * k).round() as u32));
+            if patterned {
+                *GROUND.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(((x0 * k).round() as u32, (y0 * k).round() as u32));
+            }
         }
     }
     let p = 28.0 * f;
@@ -1721,7 +2029,7 @@ fn sample(d: &BoardData, config: Config) -> NoticeData {
 }
 
 /// A line of the checklist gone up, made up.
-fn rose() -> checklist::Rose {
+pub(super) fn rose() -> checklist::Rose {
     checklist::Rose {
         key: "doubloons",
         have: 34,
@@ -1754,8 +2062,7 @@ fn picture(
     }
     let (w, h) = (c.w as f32 / k, c.h as f32 / k);
     let (x, y) = place(w, h);
-    let wh = (c.w, c.h);
-    s.c.lay(x * k, y * k, wh, c.words(), r);
+    gui::lay(&mut s.c, (x * k, y * k), &mut c, r, size * k * fit.min(1.0));
     use_list_look(look);
     Some([x, y, x + w, y + h])
 }
@@ -1860,7 +2167,7 @@ fn setting(s: &mut Sheet, d: &BoardData, row: Row, at: Area, spot: Spot, spots: 
         let right = if arrows { end - arrow_w - 12.0 } else { end };
         let at = [right - pill, cy - 14.0, right, cy + 14.0];
         let (back, front) = if lit {
-            (accent, DARK)
+            (accent, gui::on(accent))
         } else {
             (pal().track, pal().muted)
         };
@@ -1996,7 +2303,7 @@ fn theme(s: &mut Sheet, d: &BoardData, i: usize, at: Area, on: bool) -> Option<(
         }
     }
     let (back, front) = if theme_now(&d.config) == Some(i) {
-        (accent, DARK)
+        (accent, gui::on(accent))
     } else {
         (pal().track, pal().muted)
     };
@@ -2024,7 +2331,7 @@ fn accents(s: &mut Sheet, d: &BoardData, at: Area, spot: Spot, spots: &mut Vec<H
         s.area(grown(pill, 2.5), 17.5, under);
     }
     let (back, front) = if now == Some(0) {
-        (accent, DARK)
+        (accent, gui::on(accent))
     } else {
         (pal().track, pal().muted)
     };
@@ -2065,12 +2372,18 @@ fn preview(s: &mut Sheet, d: &BoardData, at: Area) -> Option<()> {
     s.area(
         [left, cy - 3.0, right, cy + 3.0],
         3.0,
-        paint::mix(SCENE, pal().white, 0.18),
+        paint::mix(SCENE, [0xff; 3], 0.18),
     );
     let till = left + (right - left) * part;
-    s.area([left, cy - 3.0, till, cy + 3.0], 3.0, accent_of(&d.config));
-    s.line((right + 12.0, cy), &long, pen, pal().white, 60.0);
-    let shown = word(d.config.lang, "@w_shown");
+    let mut accent = accent_of(&d.config);
+    let mut shown = word(d.config.lang, "@w_shown");
+    if gui::worn() {
+        accent = gui::read_on(SCENE, accent);
+        // (The list has the theme's colours then, not the notice's.)
+        shown = shown.split(['.', '。', '，']).next().unwrap_or(shown);
+    }
+    s.area([left, cy - 3.0, till, cy + 3.0], 3.0, accent);
+    s.line((right + 12.0, cy), &long, pen, [0xff; 3], 60.0);
     let room = x1 - x0 - 40.0;
     s.middle((mx, y1 - 25.0), shown, DETAIL, [0xd9, 0xcf, 0xe2], room);
     Some(())
@@ -2199,10 +2512,12 @@ mod tests {
     fn every_spot_is_reached() {
         let seen = reached();
         // The openers, four settings and the button; the themes, accents,
-        // the sound, three settings and two buttons; four settings and two
-        // buttons; three maps, two settings and two buttons; five, the places' editor and two buttons.
-        let look = THEMES + ACCENTS + 1 + 3 + 2;
-        assert_eq!(seen.len(), 7 + look + 6 + 7 + 8);
+        // the sound, four settings and two buttons; four settings and two
+        // buttons; three maps, three settings and two buttons; six settings
+        // and two buttons; five and two; nine and two; six, the places' editor and two
+        // buttons.
+        let look = THEMES + ACCENTS + 1 + 4 + 2;
+        assert_eq!(seen.len(), 8 + look + 6 + 8 + 8 + 7 + 11 + 9);
         for page in 0..PAGES {
             assert!(seen.contains(&first(page, 4)));
             assert!(seen.contains(&forward_button(page)));
@@ -2235,7 +2550,7 @@ mod tests {
         assert_eq!(moved(Spot::Go, NAV_LEFT, 4, 2), back);
         assert_eq!(moved(back, NAV_RIGHT, 4, 2), Spot::Go);
         assert_eq!(moved(back, NAV_UP, 4, 2), Spot::Arrange);
-        let view = Spot::Set(Row::SimpleView);
+        let view = Spot::Set(Row::AlbumHides);
         assert_eq!(moved(view, NAV_DOWN, 4, 2), Spot::Arrange);
         assert_eq!(moved(Spot::Arrange, NAV_DOWN, 4, 2), Spot::Go);
         assert_eq!(page_of(Spot::Arrange), PAGES - 1);
@@ -2249,6 +2564,12 @@ mod tests {
         assert_eq!(back_button(0), Spot::Next(0));
     }
 
+    /// The settings of a page's list.
+    fn page_list(page: usize) -> Vec<Spot> {
+        let list = DOWNS[page].iter().copied();
+        list.filter(|s| matches!(s, Spot::Set(_))).collect()
+    }
+
     /// All the gear has is here, once (what is not set but done is told of
     /// on the first page), and no text of a page is there twice.
     #[test]
@@ -2256,11 +2577,20 @@ mod tests {
         let mut here = vec![Row::Key, Row::Pad, Row::Theme, Row::SoundStyle];
         here.extend([Row::NearbyRange, Row::Arrange, Row::Maps]);
         here.extend(START.into_iter().chain(LOOK).chain(GAME));
-        here.extend(MAP.into_iter().chain(LIST));
+        here.extend(MAP.into_iter().chain(ICONS).chain(EXTRAS).chain(LIST));
+        // (Those of "Better GPS" are on its own page of the settings.)
+        let gps = GpsPart::ALL.map(Row::OfGps);
+        here.extend(gps);
+        let on_page = page_list(GPS_PAGE);
+        assert_eq!(on_page, gps.map(Spot::Set));
         for (i, row) in here.iter().enumerate() {
             assert!(!here[..i].contains(row), "{row:?} twice");
         }
-        let told = [Row::Binds, Row::Backup, Row::Restore, Row::Tutorial];
+        let mut told = vec![Row::Binds, Row::Backup, Row::Restore, Row::Tutorial];
+        told.push(Row::Gps);
+        told.extend([Row::Export, Row::Import, Row::Fit, Row::FitAll]);
+        told.extend([Row::ClearTrail, Row::LangFile]);
+        told.extend([Row::Profile, Row::ProfileDrop]);
         for row in ROWS.iter().filter(|r| !r.is_head()) {
             assert!(here.contains(row) != told.contains(row), "{row:?}");
         }
@@ -2277,6 +2607,9 @@ mod tests {
                 .chain(LOOK)
                 .chain(GAME)
                 .chain(MAP)
+                .chain(ICONS)
+                .chain(EXTRAS)
+                .chain(gps)
                 .chain(LIST)
             {
                 let (name, about) = named(&c, row);
@@ -2291,7 +2624,7 @@ mod tests {
     #[test]
     fn what_steps_is_a_row_of_the_gear() {
         let rows = START.into_iter().chain(LOOK).chain(GAME).chain(MAP);
-        for row in rows.chain(LIST) {
+        for row in rows.chain(ICONS).chain(EXTRAS).chain(LIST) {
             assert_eq!(steps(Spot::Set(row)), Some(row));
         }
         assert_eq!(steps(Spot::Sound), Some(Row::SoundStyle));
@@ -2358,6 +2691,8 @@ mod tests {
             settings: Some(Settings::default()),
             welcome: Some(Welcome { spot, again: false }),
             arrange: None,
+            entry: None,
+            more: None,
             on_gear: false,
             whole: None,
             found: None,
@@ -2372,6 +2707,7 @@ mod tests {
             deep: false,
             line: None,
             group: None,
+            album: album::At::NEW,
             icons: BTreeMap::new(),
             offset: 0,
         }
@@ -2384,6 +2720,7 @@ mod tests {
             checklist: checklist::Source::Button,
             veil: false,
             edit: true,
+            achievements: false,
             theme: NoticeTheme::PlayStation,
             accent: ACCENT_CHOICES[4],
             position: 5,
@@ -2393,7 +2730,32 @@ mod tests {
             nearby_range: 100,
             maps: MapOn::Game,
             minimap: Some(false),
+            same_filter: false,
+            album_hides: true,
             mark: false,
+            found_sound: super::super::FoundSound::Off,
+            icon_theme: super::super::IconTheme::Pixelart,
+            icon_size: 150,
+            icon_opacity: 50,
+            minimap_most: super::super::ALL_ICONS,
+            search_circle: 60,
+            tour_length: 20,
+            map_colors: map_page::MapColors::Night,
+            progress_panel: true,
+            trail: true,
+            shop_visits: true,
+            teleport: true,
+            gps: super::super::Gps {
+                on_foot: 50,
+                in_vehicle: 200,
+                arrows: true,
+                arrow_color: super::super::ArrowColor::Yellow,
+                keep_goal: true,
+                short_tours: true,
+                no_motorways: true,
+                wrong_way: true,
+                signals: true,
+            },
             list_w: 70,
             list_h: 70,
             list_side: 1,
@@ -2407,7 +2769,8 @@ mod tests {
     #[test]
     fn each_change_is_seen() {
         type Change = fn(&mut Config);
-        let changes: [(Spot, Change); 20] = [
+        let of_gps = |part| Spot::Set(Row::OfGps(part));
+        let changes: [(Spot, Change); 43] = [
             (Spot::Set(Row::Second), |c| c.second = 99),
             (Spot::Set(Row::Checklist), |c| {
                 c.checklist = checklist::Source::Button
@@ -2416,6 +2779,9 @@ mod tests {
                 c.checklist = checklist::Source::Hand
             }),
             (Spot::Set(Row::Veil), |c| c.veil = !c.veil),
+            (Spot::Set(Row::Achievements), |c| {
+                c.achievements = !c.achievements
+            }),
             (Spot::Set(Row::Edit), |c| c.edit = !c.edit),
             (Spot::Theme(2), |c| c.theme = NoticeTheme::PlayStation),
             (Spot::Accent(4), |c| c.accent = accent_at(4)),
@@ -2428,8 +2794,39 @@ mod tests {
             (Spot::Set(Row::Minimap), |c| {
                 c.minimap = Some(!c.on_minimap())
             }),
+            (Spot::Set(Row::SameFilter), |c| {
+                c.same_filter = !c.same_filter
+            }),
             (Spot::Set(Row::Mark), |c| c.mark = !c.mark),
+            (Spot::Set(Row::IconTheme), |c| {
+                c.icon_theme = super::super::IconTheme::Glass
+            }),
+            (Spot::Set(Row::IconSize), |c| c.icon_size = 110),
+            (Spot::Set(Row::IconOpacity), |c| c.icon_opacity = 90),
+            (Spot::Set(Row::MinimapMost), |c| c.minimap_most = 5),
+            (Spot::Set(Row::SearchCircle), |c| c.search_circle = 50),
+            (Spot::Set(Row::TourLength), |c| c.tour_length = 15),
+            (Spot::Set(Row::MapColors), |c| {
+                c.map_colors = map_page::MapColors::Night
+            }),
+            (Spot::Set(Row::Panel), |c| c.progress_panel = true),
+            (Spot::Set(Row::Trail), |c| c.trail = true),
+            (Spot::Set(Row::Visits), |c| c.shop_visits = true),
+            (Spot::Set(Row::Teleport), |c| c.teleport = true),
             (Spot::Maps(0), |c| c.maps = MapOn::Page),
+            (of_gps(GpsPart::OnFoot), |c| c.gps.on_foot = 110),
+            (of_gps(GpsPart::InVehicle), |c| c.gps.in_vehicle = 90),
+            (of_gps(GpsPart::Arrows), |c| c.gps.arrows = true),
+            // (Seen with the arrows.)
+            (of_gps(GpsPart::ArrowColor), |c| {
+                c.gps.arrows = true;
+                c.gps.arrow_color = super::super::ArrowColor::Blue;
+            }),
+            (of_gps(GpsPart::Signals), |c| c.gps.signals = true),
+            (of_gps(GpsPart::NoMotorways), |c| c.gps.no_motorways = true),
+            (of_gps(GpsPart::WrongWay), |c| c.gps.wrong_way = true),
+            (of_gps(GpsPart::KeepGoal), |c| c.gps.keep_goal = true),
+            (of_gps(GpsPart::ShortTours), |c| c.gps.short_tours = true),
             (Spot::Set(Row::WindowSize), |c| {
                 (c.list_w, c.list_h) = (80, 80)
             }),
@@ -2438,6 +2835,9 @@ mod tests {
                 c.pattern = c.pattern.step(true)
             }),
             (Spot::Set(Row::SimpleView), |c| c.simple = !c.simple),
+            (Spot::Set(Row::AlbumHides), |c| {
+                c.album_hides = !c.album_hides
+            }),
         ];
         let drawn = |config: &Config, spot: Spot| {
             let d = data(config.clone(), Device::Xbox, spot);
@@ -2622,6 +3022,9 @@ mod tests {
             Spot::Theme(0),
             Spot::Set(Row::Summary),
             Spot::Set(Row::Minimap),
+            Spot::Set(Row::IconSize),
+            Spot::Set(Row::Panel),
+            Spot::Set(Row::OfGps(GpsPart::Arrows)),
             Spot::Set(Row::Pattern),
         ];
         for (page, spot) in spots.into_iter().enumerate() {
@@ -2647,6 +3050,19 @@ mod tests {
             let name = format!("page{}-after.png", page + 1);
             png(&dir.join(name), image.width, image.height, &image.pixels);
         }
+        // The icons in each theme.
+        for theme in super::super::IconTheme::ALL {
+            let spot = Spot::Set(Row::IconTheme);
+            let config = Config {
+                lang: Lang::Pl,
+                icon_theme: theme,
+                ..Config::default()
+            };
+            let d = data(config, Device::Xbox, spot);
+            let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
+            let name = format!("icons-{}.png", theme.name());
+            png(&dir.join(name), image.width, image.height, &image.pixels);
+        }
         // The list on another screen than the game.
         let spot = Spot::Set(Row::Second);
         let config = Config {
@@ -2656,7 +3072,7 @@ mod tests {
         let d = data(config, Device::Xbox, spot);
         let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
         png(
-            &dir.join("page5-screen.png"),
+            &dir.join("page7-screen.png"),
             image.width,
             image.height,
             &image.pixels,
@@ -2670,7 +3086,7 @@ mod tests {
         let d = data(config, Device::Xbox, spot);
         let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
         png(
-            &dir.join("page5-arrange.png"),
+            &dir.join("page7-arrange.png"),
             image.width,
             image.height,
             &image.pixels,

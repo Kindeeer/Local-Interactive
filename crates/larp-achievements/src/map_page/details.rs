@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use super::beside::{SHOWN, Slab};
 use super::*;
 use crate::binds::{GAME_DETAILS, GAME_MARK, OVER_DETAILS, OVER_MARK};
-use crate::{Config, config, device_now};
+use crate::{Config, config, device_now, own};
 
 /// The place whose card shows there now, and one more (0: none).
 static POINTED: AtomicUsize = AtomicUsize::new(0);
@@ -50,6 +50,7 @@ pub(crate) fn shut_details() {
 fn word_for(place: usize) -> Option<&'static str> {
     match map::timer_of(place) {
         Some(on) => Some(map::timer_word(on)),
+        None if map::encounter(place) => map::press_word(place),
         None => map::can_tick_now(place).map(|on| if on { "@map_done" } else { "@map_undo" }),
     }
 }
@@ -137,6 +138,10 @@ pub fn over_tick(pad: u32, held: &dyn Fn(u8) -> bool, mods: u8, opens: bool) {
         return;
     };
     if pressed & OVER_DETAILS != 0 {
+        // (Of a circle there are none: its exact place, then them.)
+        if map::circles::reveal(place) {
+            return;
+        }
         *details() = Details {
             place,
             photo: 0,
@@ -196,10 +201,14 @@ pub(super) struct Painted {
     /// The two buttons' own, as they are set.
     pads: [u32; 2],
     keys: [(u8, u8); 2],
+    /// The look of the icons.
+    theme: IconTheme,
     /// The details: their place and photo.
     pub(super) open: Option<(usize, usize)>,
     /// The second, where a timer of the place is told.
     second: Option<u64>,
+    /// Whether the place is only a circle.
+    circle: bool,
 }
 
 /// The same with no details open: of the card.
@@ -223,8 +232,10 @@ pub(super) fn painted_of() -> Painted {
         device: device_now(),
         pads: both.map(|i| binds.pad[i]),
         keys: both.map(|i| binds.key[i]),
+        theme: config().icon_theme,
         open,
         second: place.and_then(cooldown::status).map(|_| crate::now()),
+        circle: place.and_then(map::circles::vague).is_some(),
     }
 }
 
@@ -255,7 +266,12 @@ fn does(c: &Config, device: Device, place: usize, open: bool) -> Vec<Does> {
         });
         all.push((back, word("@b_close")));
     } else {
-        all.push((on(GAME_DETAILS), word("@details")));
+        let key = if map::circles::vague(place).is_some() {
+            "@circle_show"
+        } else {
+            "@details"
+        };
+        all.push((on(GAME_DETAILS), word(key)));
     }
     all.retain(|d| !d.0.is_empty());
     all
@@ -331,6 +347,13 @@ pub(super) fn details_card(
         }
     }
     said_of(&mut put, lang, place);
+    if let Some(been) = went::been(lang, place) {
+        put(&been, 1, accent);
+    }
+    if let Some(note) = own::note(place) {
+        let word = checklist::word(lang, "@note");
+        put(&format!("{word}: {note}"), 5, accent);
+    }
     let photos = map::photos_of(place);
     let n = photos.len();
     let photo = photo.min(n.saturating_sub(1));
@@ -343,8 +366,12 @@ pub(super) fn details_card(
         + step * (lines.len() + usize::from(done)) as f32
         + 16.0 * k
         + foot;
-    let mut cv = Canvas::new(w.round() as u32, tall.round() as u32)?;
-    cv.fill(pal().page);
+    // What there is to take from a hideout has a column beside all that.
+    let take = !map::gangs::things(place).is_empty();
+    let beside = if take { TAKE_WIDE * k } else { 0.0 };
+    let tall = tall.max(take_column(None, lang, place, (0.0, k), accent));
+    let mut cv = Canvas::new((w + beside).round() as u32, tall.round() as u32)?;
+    gui::ground(&mut cv, k);
     let mut arrows = [None; 2];
     if let Some(&i) = photos.get(photo) {
         let _ = put_photo(&mut cv, i, (0.0, 0.0, w, photo_h), 0.0);
@@ -391,8 +418,12 @@ pub(super) fn details_card(
         cv.text(m, top, l.trim_end(), text_f, *rgb);
         y += step;
     }
-    // What its buttons do, under a line.
-    y += 16.0 * k;
+    if take {
+        cv.rect(w, 0.0, w + (1.0 * k).max(1.0), tall, pal().track);
+        take_column(Some(&mut cv), lang, place, (w, k), accent);
+    }
+    // What its buttons do, under a line, at the foot.
+    y = (y + 16.0 * k).max(tall - foot);
     cv.rect(m, y, w - m, y + (1.0 * k).max(1.0), pal().track);
     let cy = y + foot / 2.0;
     let all = does(c, of.device, place, true);
@@ -414,8 +445,69 @@ pub(super) fn details_card(
         x += cv.width(word, f) + gap;
     }
     let r = 16.0 * k;
-    cv.outline(r, 1.5 * k, pal().track);
-    Some((Slab::of(cv, r, 255.0), arrows))
+    if !gui::worn() {
+        cv.outline(r, 1.5 * k, pal().track);
+    }
+    Some((Slab::of(cv, r, 255.0, photo_h, k), arrows))
+}
+
+/// How wide the column of what there is to take is, in units.
+const TAKE_WIDE: f32 = 380.0;
+
+/// How wide the details of `place` are, in units.
+pub(super) fn details_wide(place: usize) -> f32 {
+    let take = !map::gangs::things(place).is_empty();
+    WIDE + if take { TAKE_WIDE } else { 0.0 }
+}
+
+/// What there is to take from the hideout `place`, from `x` on, each with
+/// its box and where it lies; how high it is. Without a picture only that.
+fn take_column(
+    mut on: Option<&mut Canvas>,
+    lang: Lang,
+    place: usize,
+    (x, k): (f32, f32),
+    accent: Rgb,
+) -> f32 {
+    let Some(mut one) = Canvas::new(1, 1) else {
+        return 0.0;
+    };
+    let (pad, boxed) = (24.0 * k, 28.0 * k);
+    let (x0, x1) = (x + pad, x + TAKE_WIDE * k - pad);
+    let head_f = paint::font(19.0 * k, 600);
+    let at_f = paint::font(17.0 * k, 400);
+    let (row, line) = (27.0 * k, 22.0 * k);
+    let mut y = pad;
+    if let Some(cv) = on.as_deref_mut() {
+        let (n, of) = map::gangs::had_of(place);
+        let (top, count) = (small_top(y + row / 2.0, head_f), format!("{n}/{of}"));
+        cv.text_right(x1, top, &count, head_f, accent);
+        let room = x1 - x0 - cv.width(&count, head_f) - 12.0 * k;
+        let word = cv.fitted(checklist::word(lang, "@take"), head_f, room);
+        cv.text(x0, top, &word, head_f, accent);
+    }
+    y += row + 10.0 * k;
+    let had = checklist::places_had();
+    for &t in map::gangs::things(place) {
+        if let Some(cv) = on.as_deref_mut() {
+            let cy = y + row / 2.0;
+            had_box(cv, (x0, cy), 19.0 * k, k, had[t], accent);
+            let name = map::gangs::thing_name(lang, t);
+            let name = cv.fitted(&name, head_f, x1 - x0 - boxed);
+            let top = small_top(cy, head_f);
+            cv.text(x0 + boxed, top, &name, head_f, pal().white);
+        }
+        y += row;
+        for l in wrapped(&mut one, map::place_hint(lang, t), at_f, x1 - x0 - boxed, 5) {
+            if let Some(cv) = on.as_deref_mut() {
+                let top = small_top(y + line / 2.0, at_f);
+                cv.text(x0 + boxed, top, l.trim_end(), at_f, pal().muted);
+            }
+            y += line;
+        }
+        y += 12.0 * k;
+    }
+    y + pad - 12.0 * k
 }
 
 /// What is said of a place, whole, and what it is near.
@@ -557,6 +649,14 @@ mod tests {
                 assert!((s.h as f32) < TALL, "{lang:?} {}", s.h);
                 crate::map_page::beside::card_about(&c, &of, place, 1.0).unwrap();
             }
+            // And of every hideout with what there is to take from it.
+            let hideouts = 0..map::data().places.len();
+            for place in hideouts.filter(|&p| !map::gangs::things(p).is_empty()) {
+                let of = painted(Device::Keys, Some((place, 0)));
+                let (s, _) = details_card(&c, &of, (place, 0), 1.0).unwrap();
+                assert!((s.h as f32) < TALL, "{lang:?} {place} {}", s.h);
+                assert_eq!(s.w as f32, details_wide(place));
+            }
         }
     }
 
@@ -579,7 +679,9 @@ mod tests {
                 ..Config::default()
             };
             let turned = (0..map::data().places.len()).find(|&p| map::photos_of(p).len() > 1);
-            for (i, place) in [told_most(lang), turned.unwrap()].into_iter().enumerate() {
+            let hideout = map::place_of("native_operation_region_f8768000_3655776105").unwrap();
+            let places = [told_most(lang), turned.unwrap(), hideout];
+            for (i, place) in places.into_iter().enumerate() {
                 for device in [Device::Keys, Device::PlayStation] {
                     let of = painted(device, Some((place, 0)));
                     let large = details_card(&c, &of, (place, 0), 1.0).unwrap().0;

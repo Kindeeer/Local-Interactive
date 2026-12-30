@@ -57,6 +57,21 @@ pub struct Screen {
 /// `Host::slide_toast`'s notice wholly out of sight.
 pub const SLIDE_GONE: u32 = 4096;
 
+/// Where the player is to be taken at once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Teleport {
+    pub x: f32,
+    pub y: f32,
+    /// How high it is, where that is known.
+    pub z: Option<f32>,
+    /// How high what is known around there is, the lowest of it: where `z` is
+    /// not known, what is much higher is a roof.
+    pub street: Option<f32>,
+    /// It is a thing to pick up: as near as one can stand. Else somewhere
+    /// beside it, out in the open.
+    pub close: bool,
+}
+
 /// The program around the achievements.
 pub trait Host: Send + Sync {
     /// The program's name, for the settings' file ("VODKA").
@@ -143,6 +158,16 @@ pub trait Host: Send + Sync {
     /// the page while the game is paused for it, else once the page is shut.
     /// None: the one that still waits is not to be set.
     fn mark(&self, _place: Option<(f32, f32)>) {}
+    /// Whether the player can be taken elsewhere at once.
+    fn teleports(&self) -> bool {
+        false
+    }
+    /// Takes the player there, once the page is shut and the game goes on.
+    fn teleport(&self, _to: Teleport) {}
+    /// Where the destination on the game's own map is, if there is one.
+    fn destination(&self) -> Option<(f32, f32)> {
+        None
+    }
     /// How long the game went on (its clocks running: not paused, not in
     /// its menus) since the program started, in milliseconds; None where
     /// that cannot be told. The places' timers go by it.
@@ -183,7 +208,7 @@ impl Host for NoHost {
     }
     #[cfg(test)]
     fn credit(&self) -> Option<String> {
-        Some("Local-Interactive 5.2.0 · by Kindeeer".into())
+        Some("Local-Interactive 6.0.0 · by Kindeeer".into())
     }
     fn title_id(&self) -> u32 {
         0

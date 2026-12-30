@@ -7,8 +7,8 @@ use std::sync::{Mutex, PoisonError};
 use super::checklist::{self, Goal, Had, Reading};
 use super::{
     BAR_GAP, Board, BoardData, Column, Filter, GAP, GEAR_FOCUS, Item, PAD, PLATINUM, Place, Press,
-    accent_of, arc, chevron, inner_place, layout, magnifier, map, map_page, paint, pal, press,
-    progress_bar, scroll_bar, small_top, trip, words,
+    accent_of, album, arc, chevron, gui, inner_place, layout, magnifier, map, map_page, paint, pal,
+    press, progress_bar, scroll_bar, small_top, trip, words,
 };
 
 /// Where the columns' lists start on the page, under a card of each column's
@@ -230,14 +230,14 @@ fn title(c: &mut paint::Canvas, d: &BoardData, goal: &Goal, (x0, x1): Span, k: f
     let detail = paint::font(16.0 * k, 400);
     let count = goal.count(lang);
     let rgb = if goal.all_done() {
-        PLATINUM
+        gui::word(PLATINUM)
     } else {
         pal().white
     };
     c.text_right(right, small_top(top + 24.0 * k, f), &count, f, rgb);
     let room = right - c.width(&count, f) - 24.0 * k - x;
     let (part, part_rgb) = if goal.done() {
-        (goal.part(), PLATINUM)
+        (goal.part(), gui::word(PLATINUM))
     } else {
         (goal.need_part(), accent)
     };
@@ -262,7 +262,7 @@ fn title(c: &mut paint::Canvas, d: &BoardData, goal: &Goal, (x0, x1): Span, k: f
             let bold = paint::font(16.0 * k, 600);
             let until = c.fitted(until, bold, right - x);
             let y = small_top(top + 47.0 * k, bold);
-            c.text(x, y, &until, bold, RED_WORD);
+            c.text(x, y, &until, bold, gui::word(RED_WORD));
             19.0 * k
         };
         let most = if until.is_empty() { 2 } else { 1 };
@@ -281,17 +281,17 @@ fn title(c: &mut paint::Canvas, d: &BoardData, goal: &Goal, (x0, x1): Span, k: f
     }
     let (name, about) = checklist::text(lang, goal.line.key);
     let name = c.fitted(name, f, room);
-    c.text(x, small_top(top + 24.0 * k, f), &name, f, pal().white);
+    c.text(x, small_top(top + 22.0 * k, f), &name, f, pal().white);
     // What there is in all, beside the sentence.
     let mut room = right - x;
     if let Some(t) = goal.beyond(lang) {
         c.text_right(
             right,
-            small_top(top + 52.0 * k, detail),
+            small_top(top + 48.0 * k, detail),
             &t,
             detail,
             if goal.all_done() {
-                PLATINUM
+                gui::word(PLATINUM)
             } else {
                 pal().muted
             },
@@ -301,12 +301,12 @@ fn title(c: &mut paint::Canvas, d: &BoardData, goal: &Goal, (x0, x1): Span, k: f
     let about = c.fitted(about, detail, room);
     c.text(
         x,
-        small_top(top + 52.0 * k, detail),
+        small_top(top + 48.0 * k, detail),
         &about,
         detail,
         pal().muted,
     );
-    progress_bar(c, (x, right), top + 77.0 * k, k, part, part_rgb);
+    progress_bar(c, (x, right), top + 71.0 * k, k, part, part_rgb);
     // The milestones on the bar, and how far the next one is.
     let of = if goal.done() {
         goal.line_all()
@@ -318,13 +318,13 @@ fn title(c: &mut paint::Canvas, d: &BoardData, goal: &Goal, (x0, x1): Span, k: f
     if !goal.counts_things() {
         return;
     }
-    milestone_ticks(c, (x, right), top + 77.0 * k, 5.0 * k, k, (goal.have, of));
+    milestone_ticks(c, (x, right), top + 71.0 * k, 5.0 * k, k, (goal.have, of));
     if let Some(m) = milestones(of).find(|&m| m > goal.have) {
         let f = paint::font(12.5 * k, 600);
         let t = checklist::word(lang, "@milestone")
             .replacen("{}", &(m - goal.have).to_string(), 1)
             .replacen("{}", &m.to_string(), 1);
-        c.text_right(right, small_top(top + 90.0 * k, f), &t, f, GOLD);
+        c.text_right(right, small_top(top + 88.0 * k, f), &t, f, gui::word(GOLD));
     }
 }
 
@@ -353,7 +353,11 @@ fn milestone_ticks(
 ) {
     for m in milestones(of) {
         let x = x0 + (x1 - x0) * m as f32 / of as f32;
-        let rgb = if have >= m { GOLD } else { pal().subtle };
+        let rgb = if have >= m {
+            gui::word(GOLD)
+        } else {
+            pal().subtle
+        };
         let r = 1.5 * k;
         c.rounded(x - r, y - 3.0 * k, x + r, y + t + 3.0 * k, r, rgb);
     }
@@ -469,7 +473,7 @@ fn aim_row(c: &mut paint::Canvas, aim: &checklist::Aim, at: &Row, d: &BoardData)
         let (bg, fg) = if guiding || aim.far.is_none() {
             (pal().track, pal().white)
         } else {
-            (accent, [0x10, 0x10, 0x12])
+            (accent, gui::on(accent))
         };
         let bw = if aim.first {
             (c.width(word, f) + 24.0 * k).min(right - 14.0 * k - glyph_w)
@@ -537,7 +541,7 @@ fn near_row(c: &mut paint::Canvas, near: &super::corner::Near, at: &Row, d: &Boa
         let (bg, fg) = if guiding {
             (pal().track, pal().white)
         } else {
-            (accent, [0x10, 0x10, 0x12])
+            (accent, gui::on(accent))
         };
         let text = c.fitted(word, f, bw - 23.0 * k);
         c.rounded(bx, by, bx + bw, by + bh, bh / 2.0, bg);
@@ -667,7 +671,7 @@ fn view_row(c: &mut paint::Canvas, words: [&str; 3], first: bool, at: &Row, d: &
         }
         let word = c.fitted(checklist::word(lang, key), f, half - 12.0 * k);
         let tw = c.width(&word, f);
-        let rgb = if on { [0x10, 0x10, 0x12] } else { pal().white };
+        let rgb = if on { gui::on(accent) } else { pal().white };
         c.text(x + (half - tw) / 2.0, small_top(cy, f), &word, f, rgb);
     }
 }
@@ -706,7 +710,7 @@ fn trip_row(c: &mut paint::Canvas, trip: &trip::Row, at: &Row, d: &BoardData) {
         let bw = (c.width(word, f) + 24.0 * k).min(w * 0.4);
         let (bx, by, bh) = (right - bw, cy - 13.0 * k, 26.0 * k);
         let (bg, fg) = if matches!(trip, trip::Row::Go(_)) {
-            (accent, [0x10, 0x10, 0x12])
+            (accent, gui::on(accent))
         } else {
             (pal().track, pal().white)
         };
@@ -742,20 +746,22 @@ pub(crate) fn trip_words(lang: super::Lang, trip: &trip::Row) -> (String, String
             match kind {
                 trip::Kind::Route => "@trip_route",
                 trip::Kind::Tour => "@trip_tour",
+                trip::Kind::Own => "@trip_own",
             },
         )
     };
     match trip {
         trip::Row::Go(kind) | trip::Row::Not(kind) => {
             let (name, about) = of(*kind);
-            (name.to_owned(), about.to_owned())
+            let many = super::config().tour_length.to_string();
+            (name.to_owned(), about.replacen("{}", &many, 1))
         }
         trip::Row::Stop { kind, at, of: all } => {
             let about = match kind {
                 trip::Kind::Route => {
                     checklist::word(lang, "@aim_left").replacen("{}", &at.to_string(), 1)
                 }
-                trip::Kind::Tour => format!("{at} / {all}"),
+                trip::Kind::Tour | trip::Kind::Own => format!("{at} / {all}"),
             };
             (of(*kind).0.to_owned(), about)
         }
@@ -852,7 +858,7 @@ pub(crate) fn tick_box(
     c.rounded(x, y, x + size, y + size, r, accent);
     let cx = x + size / 2.0;
     let (s, t) = (size * 0.18, size * 0.12);
-    let rgb = [0x10, 0x10, 0x12];
+    let rgb = gui::on(accent);
     c.line((cx - 1.4 * s, cy), (cx - 0.4 * s, cy + s), t, rgb);
     c.line((cx - 0.4 * s, cy + s), (cx + 1.5 * s, cy - s), t, rgb);
 }
@@ -1153,7 +1159,7 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             tick_box(c, (x + 12.0 * k, cy), 18.0 * k, k, goal.done(), accent);
             let count = goal.count(lang);
             let rgb = if goal.all_done() {
-                PLATINUM
+                gui::word(PLATINUM)
             } else {
                 pal().muted
             };
@@ -1166,7 +1172,10 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
                 c.line((x + r * 0.5, cy), (x - r * 0.5, cy + r), 2.0 * k, rgb);
                 end -= 16.0 * k;
             }
-            c.text_right(end, small_top(cy, small_f), &count, small_f, rgb);
+            // In the simple view a thin bar under each, with its milestones.
+            let simple = d.config.simple;
+            let ny = if simple { cy - 5.0 * k } else { cy };
+            c.text_right(end, small_top(ny, small_f), &count, small_f, rgb);
             let x = x + 42.0 * k;
             let f = paint::font(16.0 * k, 400);
             let room = end - c.width(&count, small_f) - 12.0 * k - x;
@@ -1176,9 +1185,6 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             } else {
                 pal().name_locked
             };
-            // In the simple view a thin bar under each, with its milestones.
-            let simple = d.config.simple;
-            let ny = if simple { cy - 5.0 * k } else { cy };
             c.text(x, small_top(ny, f), &name, f, rgb);
             if simple {
                 let of = if goal.done() {
@@ -1190,7 +1196,9 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
                 let t = 3.0 * k;
                 let part = goal.have as f32 / of.max(1) as f32;
                 let bar = if goal.done() { PLATINUM } else { accent };
-                c.rounded(x, by, end, by + t, t / 2.0, pal().track);
+                // (The track's own colour is some looks' page or lit row.)
+                let track = paint::mix(pal().track, pal().muted, 0.35);
+                c.rounded(x, by, end, by + t, t / 2.0, track);
                 if part > 0.0 {
                     let fill = ((end - x) * part.min(1.0)).max(t);
                     c.rounded(x, by, x + fill, by + t, t / 2.0, bar);
@@ -1251,6 +1259,7 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
         }
         Item::Map(of) => map_page::row(c, of, at, d),
         Item::StatGroup(_) | Item::Stat(_) => super::stats_page::row(c, item, at, d),
+        Item::AlbumSection(_) | Item::Tiles(_) => super::album::row(c, item, at, d),
         Item::Dots { have, need, all } => {
             // As many as it is of, so many to a row.
             let step = w / DOTS as f32;
@@ -1322,7 +1331,7 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
             let mut r = w - 12.0 * k;
             if s.next {
                 let word = checklist::word(lang, "@next");
-                let dark = [0x10, 0x10, 0x12];
+                let dark = gui::on(accent);
                 r = pill(c, r, cy, k, word, (accent, dark)) - 8.0 * k;
             }
             if let Some(who) = s.step.who.filter(|_| !s.veiled) {
@@ -1374,9 +1383,9 @@ fn row(c: &mut paint::Canvas, item: &Item, at: &Row, d: &BoardData) {
                     let rgb = if timer.is_some() {
                         accent
                     } else if s.had == Had::Tried {
-                        ROBBED
+                        gui::word(ROBBED)
                     } else if alarmed {
-                        RED_WORD
+                        gui::word(RED_WORD)
                     } else {
                         pal().muted
                     };
@@ -1460,7 +1469,7 @@ pub(crate) fn sample_rows(d: &BoardData, w: f32, k: f32) -> Option<paint::Canvas
         cv.text(46.0 * k, small_top(cy, small), &number, small, pal().subtle);
         let (x, mut right) = (80.0 * k, w - 12.0 * k);
         if !done {
-            let dark = [0x10, 0x10, 0x12];
+            let dark = gui::on(accent);
             let next = checklist::word(lang, "@next");
             right = pill(&mut cv, right, cy, k, next, (accent, dark)) - 8.0 * k;
         }
@@ -1484,7 +1493,10 @@ pub(crate) fn sample_rows(d: &BoardData, w: f32, k: f32) -> Option<paint::Canvas
             cv.blur((x - 10.0 * k, cy - half, x1, cy + half), 4.5 * k);
         }
     }
-    // The achievement.
+    // The achievement, unless they are off.
+    if !c.achievements {
+        return Some(cv);
+    }
     let at = at(3);
     let cy = at.cy();
     card(&mut cv, &at, 0.0, pal().card, accent);
@@ -1544,15 +1556,34 @@ pub(crate) fn sample_trip(d: &BoardData, size: Span, k: f32, on: bool) -> Option
     sample_list(d, size, k, rows.into_iter().map(Item::Trip).collect())
 }
 
+/// The user's own route about to begin, over places.
+pub(crate) fn sample_own(d: &BoardData, size: Span, k: f32) -> Option<paint::Canvas> {
+    let row = Item::Trip(trip::Row::Go(trip::Kind::Own));
+    sample_list(d, size, k, vec![row])
+}
+
+/// Things of the kinds that tick themselves here, most of them had.
+pub(crate) fn sample_done(d: &BoardData, size: Span, k: f32) -> Option<paint::Canvas> {
+    let layers = &map::data().layers;
+    let kinds: Vec<_> = (["lootboxes", "scoops", "safes", "labs", "bottles"].into_iter())
+        .filter_map(|key| layers.iter().find(|l| l.key == key))
+        .filter(|l| !map::by_hand(l.places.start))
+        .collect();
+    let of = |i: usize| {
+        let place = (kinds.get(i % kinds.len().max(1))?.places.clone()).nth(i / 2)?;
+        Some(Item::Map(map::Row::Place {
+            place,
+            done: i % 5 != 3,
+            far: None,
+        }))
+    };
+    painted_list(d, size, k, (0..12).filter_map(of))
+}
+
 /// A line's places, made up, with `over` over them, the first of it chosen.
-fn sample_list(d: &BoardData, (w, h): Span, k: f32, over: Vec<Item>) -> Option<paint::Canvas> {
-    let mut cv = paint::Canvas::new(w as u32, h as u32)?;
-    cv.fill(pal().page);
+fn sample_list(d: &BoardData, size: Span, k: f32, over: Vec<Item>) -> Option<paint::Canvas> {
     let layers = &map::data().layers;
     let layer = layers.iter().find(|l| l.key == "flamingos")?;
-    let (x, wide) = (12.0 * k, w - 24.0 * k);
-    let mut list = paint::Canvas::new(wide as u32, h as u32)?;
-    list.fill(pal().page);
     let far = [45, 120, 260, 410, 780, 950, 1_300, 1_600, 2_100, 2_400];
     let places = layer.places.clone().step_by(7).zip(far);
     let places = places.map(|(place, far)| {
@@ -1562,8 +1593,23 @@ fn sample_list(d: &BoardData, (w, h): Span, k: f32, over: Vec<Item>) -> Option<p
             far: Some(far),
         })
     });
+    painted_list(d, size, k, over.into_iter().chain(places))
+}
+
+/// `items` one under another, as many as have room, the first chosen.
+fn painted_list(
+    d: &BoardData,
+    (w, h): Span,
+    k: f32,
+    items: impl Iterator<Item = Item>,
+) -> Option<paint::Canvas> {
+    let mut cv = paint::Canvas::new(w as u32, h as u32)?;
+    cv.fill(pal().page);
+    let (x, wide) = (12.0 * k, w - 24.0 * k);
+    let mut list = paint::Canvas::new(wide as u32, h as u32)?;
+    list.fill(pal().page);
     let mut y = 12.0 * k;
-    for (i, item) in over.into_iter().chain(places).enumerate() {
+    for (i, item) in items.enumerate() {
         let ch = (item.height() - GAP) * k;
         // (Whole rows only.)
         if y + ch > h - 8.0 * k {
@@ -1588,6 +1634,9 @@ fn sample_list(d: &BoardData, (w, h): Span, k: f32, over: Vec<Item>) -> Option<p
 /// The mouse at `(x, y)` on the page moved or clicked: in the left column a
 /// click chooses; in the right one it ticks. Whether to show it again.
 pub(crate) fn pointer(b: &mut Board, x: f32, y: f32, click: bool) -> bool {
+    if b.album.open.is_some() {
+        return album::pointer(b, x, y, click);
+    }
     let l = b.layout();
     let (left, right) = spans(l.bw);
     // (The statistics have no map, whatever line the checklist was last on.)
@@ -1615,8 +1664,15 @@ pub(crate) fn pointer(b: &mut Board, x: f32, y: f32, click: bool) -> bool {
         }
         return false;
     };
-    let moved = GEAR_FOCUS.swap(false, Ordering::Relaxed) || crossed || b.selected != i;
+    let mut moved = GEAR_FOCUS.swap(false, Ordering::Relaxed) || crossed || b.selected != i;
     b.selected = i;
+    if let Item::Tiles(row) = &b.items[i] {
+        // (Between two of them, or past the last one: none.)
+        let Some(col) = album::tile_at(row, right.1 - right.0, x - right.0) else {
+            return moved;
+        };
+        moved |= std::mem::replace(&mut b.album.col, col) != col;
+    }
     if !click {
         return moved;
     }
@@ -1639,7 +1695,10 @@ pub(crate) fn pointer(b: &mut Board, x: f32, y: f32, click: bool) -> bool {
     }
     // A line (or a group of the statistics) is shown, and gone into only by
     // the right column itself (or, where a map is there, by another click).
-    if matches!(b.items[i], Item::Goal(_) | Item::StatGroup(_)) {
+    if matches!(
+        b.items[i],
+        Item::Goal(_) | Item::StatGroup(_) | Item::AlbumSection(_)
+    ) {
         b.settle(false);
         if !moved && map {
             b.go_in();

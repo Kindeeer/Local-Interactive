@@ -10,7 +10,7 @@ use super::details::{
     shut_details,
 };
 use super::*;
-use crate::{Config, Element, PadOpen, device_now, element_place, words};
+use crate::{Config, Element, PadOpen, custom_spot, device_now, filter_spot, spot_place, words};
 
 /// A picture to lay on the sheet over the map: premultiplied, its corners
 /// round.
@@ -21,16 +21,24 @@ pub(super) struct Slab {
 }
 
 impl Slab {
-    /// Of what is painted, its corners `r` round, so opaque (of 255).
-    pub(super) fn of(mut c: Canvas, r: f32, opaque: f32) -> Slab {
+    /// Of what is painted at scale `k`, its corners `r` round, so opaque (of
+    /// 255) but for a photo in its topmost rows, down to `photo`, which is
+    /// not seen through; in a theme, in its shape and with its edge.
+    pub(super) fn of(mut c: Canvas, r: f32, opaque: f32, photo: f32, k: f32) -> Slab {
         let (w, h) = (c.w, c.h);
+        if let Some(px) = gui::framed(&mut c, r, opaque, photo, k) {
+            let (w, h) = (w as i32, h as i32);
+            return Slab { w, h, px };
+        }
         let (fw, fh) = (w as f32, h as f32);
+        let photo = photo.round() as u32;
         let words = c.words().iter().enumerate();
         let px = words
             .map(|(i, &word)| {
                 let (x, y) = (i as u32 % w, i as u32 / w);
                 let d =
                     paint::rounded_distance(0.0, 0.0, fw, fh, r, x as f32 + 0.5, y as f32 + 0.5);
+                let opaque = if y < photo { 255.0 } else { opaque };
                 let a = ((0.5 - d).clamp(0.0, 1.0) * opaque).round() as u32;
                 let part = |by: u32| (((word >> by & 0xff) * a + 127) / 255) << by;
                 a << 24 | part(16) | part(8) | part(0)
@@ -100,7 +108,7 @@ impl Slab {
 }
 
 /// How opaque the two are.
-const OPAQUE: f32 = 244.0;
+const OPAQUE: f32 = 250.0;
 
 // ------------------------------------------------------------ the card
 
@@ -151,7 +159,7 @@ pub(super) fn card_about(c: &Config, now: &Painted, place: usize, k: f32) -> Opt
         + m
         + foot;
     let mut cv = Canvas::new(w.round() as u32, tall.round() as u32)?;
-    cv.fill(pal().page);
+    gui::ground(&mut cv, k);
     if let Some(i) = photo {
         // (Without the pack of photos their room stays, as on the page.)
         let _ = put_photo(&mut cv, i, (0.0, 0.0, w, photo_h), 0.0);
@@ -187,31 +195,75 @@ pub(super) fn card_about(c: &Config, now: &Painted, place: usize, k: f32) -> Opt
     cv.rect(m, y, w - m, y + k.max(1.0), pal().track);
     buttons(c, now, place, Some((&mut cv, m, y + 5.0 * k)), inner, k);
     let r = 12.0 * k;
-    cv.outline(r, 1.5 * k, pal().track);
-    Some(Slab::of(cv, r, OPAQUE))
+    if !gui::worn() {
+        cv.outline(r, 1.5 * k, pal().track);
+    }
+    Some(Slab::of(cv, r, OPAQUE, photo_h, k))
+}
+
+/// How much of `a` is under `b`, in pixels of each: left, top, right, bottom.
+pub(super) fn shared(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let wide = a[2].min(b[2]) - a[0].max(b[0]);
+    let high = a[3].min(b[3]) - a[1].max(b[1]);
+    wide.max(0.0) * high.max(0.0)
 }
 
 /// Where a card `size` big goes for a pin at `(x, y)`: at its left (the
-/// game's own cards are at the right), else at its right; on the screen,
-/// under the game's bar and not on the filter (which ends at `from`).
+/// game's own cards are at the right), else at its right, else over or under
+/// it; on the screen, under the game's bar and on none of `kept` (what else
+/// is there), or on as little of it as can be.
 pub(super) fn card_place(
     (x, y): (f32, f32),
     (iw, ih): (f32, f32),
     (w, h): (f32, f32),
-    from: f32,
+    kept: &[[f32; 4]],
     k: f32,
 ) -> (i32, i32) {
     // (Clear of the game's cross and of how far it is, under that: they are
-    // as large as the screen is wide.)
-    let gap = (36.0 * k).max(42.0 * w / 1920.0);
-    let left = x - gap - iw;
-    let left = if left >= from + 8.0 * k {
-        left
-    } else {
-        (x + gap).min(w - iw).max(0.0)
-    };
+    // as large as the screen is wide. The distance is wider than the cross,
+    // and ends further down.)
+    let wide = (w / 1920.0).max(k * 0.86);
+    let (gap, beside, below) = (42.0 * wide, 84.0 * wide, 108.0 * wide);
     let low = (h - 24.0 * k - ih).max(0.0);
-    let top = (y - ih / 2.0).clamp((104.0 * k).min(low), low);
+    let high = (112.0 * k).min(low);
+    let level = (y - ih / 2.0).clamp(high, low);
+    let across = (x - iw / 2.0).clamp(0.0, (w - iw).max(0.0));
+    let (left, right) = (x - beside - iw, x + beside);
+    let (over, under) = (y - gap - ih, y + below);
+    let near = [
+        (left, level),
+        (right, level),
+        (across, over),
+        (across, under),
+        (left, over),
+        (left, under),
+        (right, over),
+        (right, under),
+    ];
+    let covered = |&(left, top): &(f32, f32)| {
+        let edge = 8.0 * k;
+        let card = [left - edge, top - edge, left + iw + edge, top + ih + edge];
+        kept.iter().map(|&r| shared(card, r)).sum::<f32>()
+    };
+    let there = |&(left, top): &(f32, f32)| {
+        (0.0..=(w - iw).max(0.0)).contains(&left) && (high..=low).contains(&top)
+    };
+    // (The first of those on the least; all on something, the nearest place
+    // further away that is on nothing, or on the least.)
+    let best =
+        (near.iter().copied().filter(there)).min_by(|a, b| covered(a).total_cmp(&covered(b)));
+    let best = best.filter(|at| covered(at) <= 0.0).or_else(|| {
+        let far = |&(left, top): &(f32, f32)| (left - x + iw / 2.0).hypot(top - y + ih / 2.0);
+        let step = 8.0 * k;
+        (0..=((w - iw) / step).max(0.0) as u32)
+            .flat_map(|i| (0..=((low - high) / step) as u32).map(move |j| (i, j)))
+            .map(|(i, j)| (i as f32 * step, high + j as f32 * step))
+            .map(|at| (covered(&at), at))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(far(&a.1).total_cmp(&far(&b.1))))
+            .map(|(_, at)| at)
+            .or(best)
+    });
+    let (left, top) = best.unwrap_or((right.min(w - iw).max(0.0), level));
     (left.round() as i32, top.round() as i32)
 }
 
@@ -220,6 +272,8 @@ pub(super) fn card_place(
 /// A row of the filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Line {
+    /// Ours are on the game's map at all; the lock does not stop it.
+    Icons,
     /// What shows is locked: the others do nothing.
     Lock,
     HideDone,
@@ -229,41 +283,57 @@ enum Line {
     Trip(trip::Kind),
     /// The place a trip guides to now is left out.
     Skip,
+    /// The heading over the filter's sets, which folds them; and one of them.
+    Sets,
+    Set(map::sets::Which),
+    /// The heading over the regions, which folds them; all of them, or one.
+    Regions,
+    Everywhere,
+    Region(usize),
     /// A group's name, never chosen.
     Group(usize),
     Layer(usize),
 }
 
-/// The filter's rows: the kinds of places that show on the game's map.
-fn lines() -> &'static [Line] {
-    static ALL: std::sync::OnceLock<Vec<Line>> = std::sync::OnceLock::new();
-    ALL.get_or_init(|| {
-        let mut all = vec![
-            Line::Lock,
-            Line::HideDone,
-            Line::Whole,
-            Line::Trip(trip::Kind::Route),
-            Line::Trip(trip::Kind::Tour),
-            Line::Skip,
-        ];
-        for (i, g) in map::data().groups.iter().enumerate() {
-            let ours = g.layers.clone().filter(|&l| !map::games_own(l));
-            let ours: Vec<Line> = ours.map(Line::Layer).collect();
-            if !ours.is_empty() {
-                all.push(Line::Group(i));
-                all.extend(ours);
-            }
+/// The filter's rows: its sets and the regions where those are unfolded, and
+/// the kinds of places that show on the game's map.
+fn lines((sets, regions): (bool, bool)) -> Vec<Line> {
+    let mut all = vec![Line::Icons, Line::Lock, Line::Sets];
+    if sets {
+        all.extend(map::sets::all().into_iter().map(Line::Set));
+    }
+    all.push(Line::Regions);
+    if regions {
+        all.push(Line::Everywhere);
+        all.extend((0..map::region::count()).map(Line::Region));
+    }
+    all.extend([
+        Line::HideDone,
+        Line::Whole,
+        Line::Trip(trip::Kind::Route),
+        Line::Trip(trip::Kind::Tour),
+    ]);
+    // (The user's own route, where there is one.)
+    let own = !own::route().is_empty();
+    all.extend(own.then_some(Line::Trip(trip::Kind::Own)));
+    all.push(Line::Skip);
+    for (i, g) in map::data().groups.iter().enumerate() {
+        let ours = g.layers.clone().filter(|&l| !map::games_own(l));
+        let ours: Vec<Line> = ours.map(Line::Layer).collect();
+        if !ours.is_empty() {
+            all.push(Line::Group(i));
+            all.extend(ours);
         }
-        all
-    })
+    }
+    all
 }
 
 /// How high a row and a group's name are, in units.
 fn high(line: Line) -> f32 {
-    if matches!(line, Line::Group(_)) {
-        28.0
-    } else {
-        34.0
+    match line {
+        Line::Group(_) => 28.0,
+        Line::Region(_) => 44.0,
+        _ => 34.0,
     }
 }
 
@@ -281,6 +351,8 @@ struct Filter {
     /// The row chosen, and how far down it is scrolled, in units.
     at: usize,
     scroll: f32,
+    /// Its sets are unfolded, and its regions.
+    open: (bool, bool),
     /// What was held at the last look, and when that is taken again.
     held: u32,
     again: Option<Instant>,
@@ -289,6 +361,7 @@ struct Filter {
 static FILTER: Mutex<Filter> = Mutex::new(Filter {
     at: 0,
     scroll: 0.0,
+    open: (false, false),
     held: u32::MAX,
     again: None,
 });
@@ -323,6 +396,11 @@ pub fn over_map_shown(on: bool) {
         shut_details();
         points_at(None);
     }
+}
+
+/// Whether they are.
+pub fn over_map_is_shown() -> bool {
+    SHOWN.load(Ordering::Acquire)
 }
 
 /// The page's key over the game's map: the filter opens, or shuts. False:
@@ -370,6 +448,21 @@ fn scrolled(lines: &[Line], at: usize, scroll: f32) -> f32 {
 
 fn chosen(line: Line) {
     match line {
+        Line::Sets | Line::Regions => {
+            let mut f = filter();
+            // (One of them at a time: the row chosen stays where it is.)
+            f.open = match line {
+                Line::Sets => (!f.open.0, false),
+                _ => (false, !f.open.1),
+            };
+            let lines = lines(f.open);
+            f.at = lines.iter().position(|&l| l == line).unwrap_or(0);
+            f.scroll = scrolled(&lines, f.at, f.scroll);
+        }
+        Line::Everywhere => map::over_region(None),
+        Line::Region(r) => map::over_region(Some(r)),
+        Line::Set(which) => map::sets::put_on(which, true),
+        Line::Icons => map::over_hidden_switch(),
         Line::Lock => map::over_lock(),
         Line::HideDone => map::over_hide(),
         Line::Whole => map::over_whole(),
@@ -380,6 +473,21 @@ fn chosen(line: Line) {
         Line::Skip => trip::skip(),
         Line::Layer(l) => map::over_layer(l),
         Line::Group(_) => {}
+    }
+    // (The mod's own map, beside the game on another screen, shows it too.)
+    if crate::config().same_filter
+        && matches!(
+            line,
+            Line::Lock
+                | Line::HideDone
+                | Line::Whole
+                | Line::Layer(_)
+                | Line::Set(_)
+                | Line::Everywhere
+                | Line::Region(_)
+        )
+    {
+        crate::refresh_board();
     }
 }
 
@@ -399,12 +507,14 @@ fn filter_input(held: u32, now: Instant) -> bool {
         f.again = Some(now + Duration::from_millis(70));
     }
     f.held = held;
-    let lines = lines();
+    let lines = lines(f.open);
+    // (A set was removed on the page meanwhile.)
+    f.at = f.at.min(lines.len() - 1);
     let go = |f: &mut Filter, down: bool, n: usize| {
         for _ in 0..n {
-            f.at = next(lines, f.at, down);
+            f.at = next(&lines, f.at, down);
         }
-        f.scroll = scrolled(lines, f.at, f.scroll);
+        f.scroll = scrolled(&lines, f.at, f.scroll);
     };
     for (nav, down, n) in [
         (crate::NAV_UP, false, 1),
@@ -460,7 +570,8 @@ pub fn over_filter_pointer((x, y): (f32, f32), pressed: bool) {
             |s: &&(usize, [f32; 4])| (s.1[0]..s.1[2]).contains(&x) && (s.1[1]..s.1[3]).contains(&y);
         spots.iter().find(on).map(|s| s.0)
     };
-    let Some(line) = at.and_then(|i| lines().get(i).map(|l| (i, *l))) else {
+    let open = filter().open;
+    let Some(line) = at.and_then(|i| lines(open).get(i).map(|l| (i, *l))) else {
         return;
     };
     if matches!(line.1, Line::Group(_)) {
@@ -474,21 +585,28 @@ pub fn over_filter_pointer((x, y): (f32, f32), pressed: bool) {
 
 /// The mouse's wheel: so many rows up (or down, below 0).
 pub fn over_filter_wheel(rows: i32) {
-    let all: f32 = lines().iter().map(|&l| high(l)).sum();
     let mut f = filter();
+    let all: f32 = lines(f.open).iter().map(|&l| high(l)).sum();
     f.scroll = (f.scroll - rows as f32 * 34.0).clamp(0.0, (all - ROOM).max(0.0));
 }
 
 /// What the filter (or the sign of how to open it) is painted of.
 #[derive(Clone, PartialEq)]
 pub(super) struct FilterFor {
-    open: bool,
+    pub(super) open: bool,
     at: usize,
     scroll: f32,
-    layers: (Vec<usize>, bool, u64),
+    layers: map::Over,
+    icons: bool,
     locked: bool,
     trip: TripFor,
+    /// The sets, while they are unfolded, and the one that shows now.
+    sets: Option<Vec<(String, bool)>>,
+    set: Option<String>,
+    /// The regions are unfolded.
+    regions: bool,
     device: Device,
+    theme: IconTheme,
     k: u32,
 }
 
@@ -508,14 +626,33 @@ pub(crate) fn over_filter_for() -> impl PartialEq + use<> {
     (filter_for(1.0), painted_of())
 }
 
+/// The sets as the filter shows them, and the one that shows now.
+fn sets_for(open: bool) -> (Option<Vec<(String, bool)>>, Option<String>) {
+    let lang = crate::config().lang;
+    let all: Vec<(String, bool)> = (map::sets::all().into_iter())
+        .map(|w| (map::sets::name(lang, w), map::sets::on(w, true)))
+        .collect();
+    let now = all.iter().find(|s| s.1).map(|s| s.0.clone());
+    (open.then_some(all), now)
+}
+
 pub(super) fn filter_for(k: f32) -> FilterFor {
     let f = *filter();
     let open = over_filter_open();
+    let (sets, set) = if open {
+        sets_for(f.open.0)
+    } else {
+        (None, None)
+    };
     FilterFor {
+        sets,
+        set,
+        regions: open && f.open.1,
         open,
         at: if open { f.at } else { 0 },
         scroll: if open { f.scroll } else { 0.0 },
         layers: map::over_for(),
+        icons: !map::over_hidden(),
         locked: map::over_locked(),
         trip: if open {
             trip_for()
@@ -523,6 +660,7 @@ pub(super) fn filter_for(k: f32) -> FilterFor {
             (None, None, false)
         },
         device: device_now(),
+        theme: crate::config().icon_theme,
         k: k.to_bits(),
     }
 }
@@ -533,7 +671,7 @@ pub(super) fn filter_picture(c: &Config, of: &FilterFor) -> Option<Slab> {
     if of.open {
         let (cv, spots) = filter_canvas(c, of)?;
         *SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = spots;
-        Some(Slab::of(cv, FILTER_ROUND * k, OPAQUE))
+        Some(Slab::of(cv, FILTER_ROUND * k, OPAQUE, 0.0, k))
     } else {
         SPOTS.lock().unwrap_or_else(PoisonError::into_inner).clear();
         let cv = shut_canvas(c, of.device, k)?;
@@ -541,13 +679,22 @@ pub(super) fn filter_picture(c: &Config, of: &FilterFor) -> Option<Slab> {
     }
 }
 
-/// Where it goes on a sheet `area` big; its rows are there too.
-pub(super) fn filter_place(size: (i32, i32), area: (u32, u32)) -> (i32, i32) {
-    let (x, y) = element_place(Element::Filter, (size.0 as u32, size.1 as u32), area);
+/// Where it goes on a sheet `area` big, the game's strip opened so wide.
+pub(super) fn filter_place(
+    size: (i32, i32),
+    area: (u32, u32),
+    open: bool,
+    strip: Option<f32>,
+) -> (i32, i32) {
+    let size = (size.0 as u32, size.1 as u32);
+    let (x, y) = match custom_spot(Element::Filter) {
+        Some(at) => spot_place(at, size, area),
+        None => filter_spot(size, area, open, strip),
+    };
     (x as i32, y as i32)
 }
 
-/// Its rows' places, from its own top left to the sheet's.
+/// Its rows' places moved by so much: from its own top left to the sheet's.
 pub(super) fn filter_put((x, y): (i32, i32)) {
     let (x, y) = (x as f32, y as f32);
     let mut spots = SPOTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -604,16 +751,60 @@ pub(super) fn shut_canvas(c: &Config, device: Device, k: f32) -> Option<Canvas> 
     Some(cv)
 }
 
+/// An eye `w` wide about `(cx, cy)`; not `open`, a line is across it.
+fn eye(cv: &mut Canvas, (cx, cy): (f32, f32), w: f32, open: bool, rgb: Rgb) {
+    let t = (w * 0.105).max(1.0);
+    let (half, high) = (w / 2.0, w * 0.3);
+    let lid = |up: f32| {
+        (0..=12).map(move |i| {
+            let x = i as f32 / 6.0 - 1.0;
+            (cx + x * half, cy + up * high * (1.0 - x * x))
+        })
+    };
+    for up in [-1.0, 1.0] {
+        let points: Vec<(f32, f32)> = lid(up).collect();
+        for two in points.windows(2) {
+            cv.line(two[0], two[1], t, rgb);
+        }
+    }
+    cv.disc(cx, cy, w * 0.15, rgb);
+    if !open {
+        let d = w * 0.36;
+        cv.line((cx - d, cy + d), (cx + d, cy - d), t * 1.2, rgb);
+    }
+}
+
+/// A switch, its right end at `x1`; how wide it is.
+fn switch(cv: &mut Canvas, (x1, cy): (f32, f32), k: f32, on: bool, accent: Rgb) -> f32 {
+    let (w, r) = (32.0 * k, 9.0 * k);
+    let ground = if on {
+        accent
+    } else {
+        paint::mix(pal().track, pal().white, 0.3)
+    };
+    cv.rounded(x1 - w, cy - r, x1, cy + r, r, ground);
+    let at = if on { x1 - r } else { x1 - w + r };
+    let knob = if on { gui::on(accent) } else { pal().page };
+    cv.disc(at, cy, r - 3.0 * k, knob);
+    w
+}
+
 /// The open filter, and where its rows are on it.
 fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
     crate::use_list_look(c);
     let k = f32::from_bits(of.k);
     let (lang, accent) = (c.lang, accent_of(c));
-    let lines = lines();
+    let lines = lines((of.sets.is_some(), of.regions));
+    let found = if of.regions {
+        map::region::tally()
+    } else {
+        Vec::new()
+    };
+    let sets = of.sets.as_deref().unwrap_or_default();
+    let first_set = lines.iter().position(|l| matches!(l, Line::Set(_)));
     let (w, m) = (FILTER_WIDE * k, 12.0 * k);
     let mut cv = Canvas::new(w.round() as u32, ((HEAD + ROOM + FOOT) * k).round() as u32)?;
-    cv.fill(pal().page);
-    let had = checklist::places_had();
+    gui::ground(&mut cv, k);
     let name_f = paint::font(15.5 * k, 400);
     let small_f = paint::font(13.5 * k, 400);
     let group_f = paint::font(13.0 * k, 600);
@@ -656,7 +847,15 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
             let (a, b, c, d) = (inside.0 + t, inside.1 + t, inside.2 - t, inside.3 - t);
             cv.rounded(a, b, c, d, r - t, pal().card);
         }
+        let set = first_set.and_then(|first| sets.get(i.checked_sub(first)?));
+        let set = set.filter(|_| matches!(line, Line::Set(_)));
         let on = match line {
+            Line::Sets => of.sets.is_some(),
+            Line::Set(_) => set.is_some_and(|s| s.1),
+            Line::Regions => of.regions,
+            Line::Everywhere => of.layers.3.is_empty(),
+            Line::Region(r) => of.layers.3.contains(&r),
+            Line::Icons => of.icons,
             Line::Lock => of.locked,
             Line::HideDone => of.layers.1,
             Line::Whole => all_on,
@@ -666,14 +865,44 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
         };
         // (What the lock stops is grey.)
         let stopped = match line {
-            Line::Lock => false,
+            Line::Icons | Line::Lock | Line::Sets | Line::Regions => false,
+            Line::Trip(trip::Kind::Own) => false,
             Line::Trip(_) => !of.trip.2,
             Line::Skip => of.trip.1.is_none(),
             _ => of.locked,
         };
-        if line == Line::Lock {
+        if line == Line::Icons {
+            let rgb = if on { accent } else { pal().muted };
+            eye(&mut cv, (x + 8.5 * k, cy), 17.0 * k, on, rgb);
+            end -= switch(&mut cv, (end, cy), k, on, accent) + 8.0 * k;
+        } else if line == Line::Lock {
             let rgb = if on { accent } else { pal().muted };
             cv.lock(x + 8.5 * k, cy, 18.0 * k, rgb, pal().page);
+        } else if line == Line::Sets {
+            chevron(&mut cv, (x + 8.5 * k, cy), 6.0 * k, on, pal().white);
+            if let Some(set) = &of.set {
+                let word = checklist::word(lang, "@sets");
+                let left = x + 26.0 * k + cv.width(word, name_f) + 12.0 * k;
+                let now = cut(&mut cv, set, small_f, end - left);
+                cv.text_right(end, small_top(cy, small_f), &now, small_f, accent);
+                end -= cv.width(&now, small_f) + 8.0 * k;
+            }
+        } else if line == Line::Regions {
+            chevron(&mut cv, (x + 8.5 * k, cy), 6.0 * k, on, pal().white);
+            let word = checklist::word(lang, "@regions");
+            let left = x + 26.0 * k + cv.width(word, name_f) + 12.0 * k;
+            let now = map::region::told(&of.layers.3, lang);
+            let now = cut(&mut cv, &now, small_f, end - left);
+            cv.text_right(end, small_top(cy, small_f), &now, small_f, accent);
+            end -= cv.width(&now, small_f) + 8.0 * k;
+        } else if let Line::Set(_) | Line::Everywhere = line {
+            let rgb = if stopped { pal().subtle } else { accent };
+            let (cx, r) = (x + 20.0 * k, 7.5 * k);
+            cv.ring(cx, cy, r, 2.0 * k, if on { rgb } else { pal().muted });
+            if on {
+                cv.disc(cx, cy, r * 0.5, rgb);
+            }
+            x += 12.0 * k;
         } else if line == Line::Skip {
             let rgb = if stopped { pal().subtle } else { accent };
             let t = 2.0 * k;
@@ -689,11 +918,21 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
         x += 26.0 * k;
         let skipped;
         let name = match line {
+            Line::Sets => checklist::word(lang, "@sets"),
+            Line::Regions => checklist::word(lang, "@regions"),
+            Line::Everywhere => checklist::word(lang, "@whole_leonida"),
+            Line::Region(r) => {
+                end = region_found(&mut cv, found[r], (end, cy), k);
+                map::region::name(r)
+            }
+            Line::Set(_) => set.map_or("", |s| s.0.as_str()),
+            Line::Icons => checklist::word(lang, "@map_icons"),
             Line::Lock => checklist::word(lang, "@lock_layers"),
             Line::HideDone => checklist::word(lang, "@hide_done"),
             Line::Whole => checklist::word(lang, "@show_all"),
             Line::Trip(trip::Kind::Route) => checklist::word(lang, "@trip_route"),
             Line::Trip(trip::Kind::Tour) => checklist::word(lang, "@trip_tour"),
+            Line::Trip(trip::Kind::Own) => checklist::word(lang, "@trip_own"),
             Line::Skip => {
                 let skip = checklist::word(lang, "@trip_skip");
                 skipped = match of.trip.1 {
@@ -709,9 +948,8 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
                 sign(&mut cv, (x + r, cy), r, layer.icon, style, false);
                 x += 30.0 * k;
                 if layer.ticks {
-                    let done = layer.places.clone();
-                    let done = done.filter(|&p| map::is_first(p) && had[p].done()).count();
-                    let text = format!("{done}/{}", map::things(l));
+                    let (done, n) = map::region::of_layer(&of.layers.3, l);
+                    let text = format!("{done}/{n}");
                     let at = small_top(cy, small_f);
                     cv.text_right(end, at, &text, small_f, pal().subtle);
                     end -= cv.width(&text, small_f) + 8.0 * k;
@@ -732,8 +970,9 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
     }
     // Its heading and its buttons, over the rows that go on under them.
     let foot = (HEAD + ROOM) * k;
-    cv.rect(0.0, 0.0, w, HEAD * k, pal().page);
-    cv.rect(0.0, foot, w, cv.h as f32, pal().page);
+    let below = cv.h as f32;
+    gui::ground_in(&mut cv, (0.0, 0.0, w, HEAD * k), k);
+    gui::ground_in(&mut cv, (0.0, foot, w, below), k);
     for y in [HEAD * k, foot] {
         cv.rect(0.0, y - 0.5 * k, w, y + 0.5 * k, pal().track);
     }
@@ -783,17 +1022,37 @@ fn filter_canvas(c: &Config, of: &FilterFor) -> Option<(Canvas, Spots)> {
 
 /// The filter as the editor of the places shows it, and how round it is.
 pub(crate) fn filter_sample(c: &Config, k: f32) -> Option<(Canvas, f32)> {
+    Some((filter_as(c, k, !map::over_hidden())?, FILTER_ROUND * k))
+}
+
+/// The upper part of the filter, its switch on, in the middle of `w` by `h`.
+pub(crate) fn filter_switch(c: &Config, (w, h): (f32, f32), k: f32) -> Option<Canvas> {
+    let mut cv = Canvas::new(w as u32, h as u32)?;
+    let mut of = filter_as(c, k, true)?;
+    gui::ground(&mut cv, k);
+    let at = (((w - of.w as f32) / 2.0).round(), (14.0 * k).round());
+    gui::lay(&mut cv, at, &mut of, FILTER_ROUND * k, k);
+    Some(cv)
+}
+
+/// The filter open, its first row chosen.
+fn filter_as(c: &Config, k: f32, icons: bool) -> Option<Canvas> {
     let of = FilterFor {
         open: true,
         at: 0,
         scroll: 0.0,
+        sets: None,
+        set: sets_for(false).1,
+        regions: false,
         layers: map::over_for(),
+        icons,
         locked: map::over_locked(),
         trip: (None, None, true),
         device: device_now(),
+        theme: c.icon_theme,
         k: k.to_bits(),
     };
-    Some((filter_canvas(c, &of)?.0, FILTER_ROUND * k))
+    Some(filter_canvas(c, &of)?.0)
 }
 
 #[cfg(test)]
@@ -802,7 +1061,10 @@ mod tests {
 
     #[test]
     fn the_filter_has_what_the_game_does_not_show() {
-        let lines = lines();
+        let folded = lines((false, false));
+        let lines = &lines((true, true))[..];
+        let more = map::sets::all().len() + 1 + map::region::count();
+        assert_eq!(folded.len() + more, lines.len());
         for &l in lines {
             if let Line::Layer(l) = l {
                 assert!(!map::games_own(l));
@@ -819,7 +1081,10 @@ mod tests {
             seen += 1;
             scroll = scrolled(lines, at, scroll);
             let top: f32 = lines[..at].iter().map(|&l| high(l)).sum();
-            assert!(top >= scroll && top + 34.0 <= scroll + ROOM + 0.1, "{at}");
+            assert!(
+                top >= scroll && top + high(lines[at]) <= scroll + ROOM + 0.1,
+                "{at}"
+            );
         }
         assert_eq!(seen, can.count());
         for _ in 0..lines.len() {
@@ -831,21 +1096,22 @@ mod tests {
     #[test]
     fn a_card_keeps_off_the_pin_and_the_edges() {
         let (size, area) = ((340.0, 400.0), (1920.0, 1080.0));
-        let at = |x: f32, y: f32| card_place((x, y), size, area, 416.0, 1.0);
-        assert_eq!(at(960.0, 540.0), (578, 340));
+        let filter = [[110.0, 400.0, 428.0, 990.0]];
+        let at = |x: f32, y: f32| card_place((x, y), size, area, &filter, 1.0);
+        assert_eq!(at(960.0, 540.0), (536, 340));
         // No room at its left: at its right.
-        assert_eq!(at(700.0, 540.0), (742, 340));
-        assert_eq!((at(960.0, 110.0).1, at(960.0, 1070.0).1), (104, 656));
+        assert_eq!(at(700.0, 540.0), (784, 340));
+        assert_eq!((at(960.0, 110.0).1, at(960.0, 1070.0).1), (112, 656));
         // A wide screen's cross is larger than its height tells.
-        let wide = card_place((1720.0, 720.0), size, (3440.0, 1440.0), 0.0, 4.0 / 3.0);
-        assert!(wide.0 as f32 + size.0 <= 1720.0 - 59.0);
+        let wide = card_place((1720.0, 720.0), size, (3440.0, 1440.0), &[], 4.0 / 3.0);
+        assert!(wide.0 as f32 + size.0 <= 1720.0 - 149.0);
     }
 
     #[test]
     fn a_slab_lies_over_what_is_there() {
         let mut c = Canvas::new(20, 20).unwrap();
         c.fill([200, 100, 50]);
-        let slab = Slab::of(c, 6.0, 255.0);
+        let slab = Slab::of(c, 6.0, 255.0, 0.0, 1.0);
         let mut px = vec![0xff00_ff00u32; 40 * 40];
         assert_eq!(slab.lay(&mut px, (40, 40), (30, 30)), (30, 30, 40, 50));
         assert_eq!(px[35 * 40 + 38], 0xffc8_6432);
@@ -870,22 +1136,32 @@ mod tests {
             }
             std::fs::write(format!("{to}/{name}-{}x{}.bgra", s.w, s.h), bytes).unwrap();
         };
-        for (name, open, device, at) in [
+        for (i, (name, open, device, at)) in [
             ("open", true, Device::PlayStation, 3),
             ("low", true, Device::Keys, 30),
             ("shut", false, Device::PlayStation, 0),
             ("shut-keys", false, Device::Keys, 0),
             ("shut-xbox", false, Device::Xbox, 0),
-        ] {
-            let at = at.min(lines().len() - 1);
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (sets, set) = sets_for(i == 0);
+            let lines = lines((i == 0, i == 1));
+            let at = at.min(lines.len() - 1);
             let of = FilterFor {
                 open,
                 at,
-                scroll: scrolled(lines(), at, 0.0),
+                scroll: scrolled(&lines, at, 0.0),
+                sets,
+                set,
+                regions: i == 1,
                 layers: map::over_for(),
+                icons: i != 1,
                 locked: false,
                 trip: (Some(trip::Kind::Tour), Some(700), true),
                 device,
+                theme: c.icon_theme,
                 k: 1f32.to_bits(),
             };
             save(name, filter_picture(&c, &of).unwrap());

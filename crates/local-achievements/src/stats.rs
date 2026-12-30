@@ -47,10 +47,12 @@ const PROGRESS: u32 = 0xd352_6971;
 const THE_SAVE: u32 = 0x5b5e_effe;
 /// The statistics asked for that are yes or no: of those one byte is the
 /// value, and the rest of its place has what was there before.
-const YES_OR_NO: [u32; 11] = [
+const YES_OR_NO: [u32; 13] = [
     0x1a10_279d,
     0x61f9_7681,
+    0x6659_3d26,
     0x68ea_5b9f,
+    0x6d78_e0a1,
     0x7b9f_9321,
     0x88b7_a27f,
     0x9164_bfef,
@@ -717,10 +719,30 @@ impl Activities {
         }
         let m = mem.bytes(self.at, self.size)?;
         let (mut there, mut done, mut vaults) = (0, HashSet::new(), HashSet::new());
+        #[cfg(feature = "pilot")]
+        let mut all_flags = String::new();
+        #[cfg(feature = "pilot")]
+        let mut all_about: Vec<u8> = Vec::new();
         for row in m.chunks_exact(Self::ROW) {
             let (kinds, all) = row.split_at(Table::PLACES);
             for (place, &kind) in all.chunks_exact(Self::PLACE).zip(kinds) {
                 let hash = word(place, 0);
+                #[cfg(feature = "pilot")]
+                if kind < Table::EMPTY {
+                    let (flags, known) = (word(place, Self::FLAGS), places.contains(&hash));
+                    let (of, group) = (long(place, Self::DEFINITION), long(place, Self::GROUP));
+                    all_flags += &format!("{hash:08x}\t{flags:08x}\t{known}\t{of:x}\t{group:x}\n");
+                    let mut about = vec![0u8; 0x40];
+                    if copy(of as usize, &mut about) {
+                        all_about.extend_from_slice(&hash.to_le_bytes());
+                        for list in [0x20, 0x30] {
+                            let mut more = vec![0u8; 0x80];
+                            copy(long(&about, list) as usize, &mut more);
+                            about.extend_from_slice(&more);
+                        }
+                        all_about.extend_from_slice(&about);
+                    }
+                }
                 if kind < Table::EMPTY && word(place, 4) == 0 && places.contains(&hash) {
                     there += 1;
                     let flags = word(place, Self::FLAGS);
@@ -733,6 +755,10 @@ impl Activities {
                 }
             }
         }
+        #[cfg(feature = "pilot")]
+        let _ = std::fs::write("activities.tsv", all_flags);
+        #[cfg(feature = "pilot")]
+        let _ = std::fs::write("activities.bin", all_about);
         Some((there, done, vaults))
     }
 }

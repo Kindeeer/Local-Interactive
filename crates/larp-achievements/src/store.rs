@@ -27,8 +27,8 @@ fn name_in(line: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-/// The parts of the one file: their names and texts, in order.
-fn parts(text: &str) -> Vec<(String, String)> {
+/// The parts of a file: their names and texts, in order.
+pub(crate) fn parts(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
         if let Some(name) = name_in(line) {
@@ -47,8 +47,9 @@ fn parts(text: &str) -> Vec<(String, String)> {
     out
 }
 
-fn whole(parts: &[(String, String)]) -> String {
-    let mut out = ABOUT.to_owned();
+/// A file of these parts, `about` before them.
+pub(crate) fn whole(about: &str, parts: &[(String, String)]) -> String {
+    let mut out = about.to_owned();
     for (name, text) in parts {
         out.push_str(&format!("\n[[{name}]]\n{text}"));
         if !text.ends_with('\n') {
@@ -78,7 +79,7 @@ fn put_at(path: &Path, change: impl FnOnce(&mut Vec<(String, String)>)) -> Resul
         std::fs::copy(path, aside)?;
     }
     change(&mut parts);
-    write_whole(path, &whole(&parts))
+    write_whole(path, &whole(ABOUT, &parts))
 }
 
 fn set(parts: &mut Vec<(String, String)>, name: &str, text: &str) {
@@ -161,7 +162,7 @@ fn move_in_to(folder: &Path, one: &Path) -> bool {
     let Some(parts) = old.filter(|parts| !parts.is_empty()) else {
         return false;
     };
-    match write_whole(one, &whole(&parts)) {
+    match write_whole(one, &whole(ABOUT, &parts)) {
         Ok(()) => {
             tracing::info!(from = %folder.display(), to = %one.display(), "achievements: brought over");
             true
@@ -323,14 +324,14 @@ mod tests {
         set(&mut all, "a.ini", "; x\nkey = [1]\n\n; y\nb = 2\n");
         set(&mut all, "b.txt", "# none\n1\t100\t5\n");
         set(&mut all, "c.txt", "no end");
-        let text = whole(&all);
+        let text = whole(ABOUT, &all);
         all[2].1.push('\n');
         assert_eq!(parts(&text), all);
         assert_eq!(parts(&text.replace('\n', "\r\n")), all);
-        assert_eq!(whole(&parts(&text)), text);
+        assert_eq!(whole(ABOUT, &parts(&text)), text);
         // Another in its place; the others stay.
         set(&mut all, "b.txt", "# none\n");
-        let again = parts(&whole(&all));
+        let again = parts(&whole(ABOUT, &all));
         assert_eq!(again[1].1, "# none\n");
         assert_eq!((again.len(), &again[0]), (3, &all[0]));
         assert!(parts("what\nis this\n").is_empty());

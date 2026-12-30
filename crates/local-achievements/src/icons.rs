@@ -167,6 +167,8 @@ struct Want {
 struct Picture {
     look: u64,
     side: u16,
+    /// How large it is to be, 1 as usual.
+    size: f32,
     px: Vec<u8>,
 }
 
@@ -218,13 +220,17 @@ pub fn can() -> bool {
 #[cfg(feature = "pilot")]
 pub static OFF: AtomicBool = AtomicBool::new(false);
 
+/// There is no room for more pictures (each theme and size of the icons has
+/// its own): from then on the places are drawn by us.
+static FULL: AtomicBool = AtomicBool::new(false);
+
 /// Whether the game draws our places: chosen so, and it can.
 pub fn drawn_by_the_game() -> bool {
     #[cfg(feature = "pilot")]
     if OFF.load(Ordering::Acquire) {
         return false;
     }
-    larp_achievements::signs_by_the_game() && can()
+    larp_achievements::signs_by_the_game() && can() && !FULL.load(Ordering::Acquire)
 }
 
 fn give_up(why: &'static str) {
@@ -265,6 +271,9 @@ impl Asks {
         }
         let mut pictures = Vec::new();
         let mut icons = Vec::with_capacity(signs.len());
+        // (Larger than usual they have more pixels, too.)
+        let size = larp_achievements::icons_size();
+        let side = if size > 1.0 { SIDES.2 } else { self.side };
         for s in signs {
             let (mut s, mut look) = (*s, s.look());
             if self.pictures.len() >= FEW && !self.pictures.contains(&look) {
@@ -272,12 +281,19 @@ impl Asks {
                 look = s.look();
             }
             if !self.pictures.contains(&look) {
-                let px = (self.pictures.len() < PICTURES).then(|| s.picture(self.side));
+                let px = (self.pictures.len() < PICTURES).then(|| s.picture(side));
                 let Some(px) = px.flatten() else {
+                    if self.pictures.len() >= PICTURES && !FULL.swap(true, Ordering::AcqRel) {
+                        tracing::info!("no room for more pictures of icons");
+                    }
                     continue;
                 };
-                let side = self.side as u16;
-                pictures.push(Picture { look, side, px });
+                pictures.push(Picture {
+                    look,
+                    side: side as u16,
+                    size,
+                    px,
+                });
                 self.pictures.insert(look);
             }
             icons.push(Want {
@@ -726,9 +742,14 @@ impl Made {
             }
             Ready::No => self.fails = FAILS,
         }
-        let wanted: HashMap<usize, u64> = self.want.iter().map(|w| (w.place, w.look)).collect();
-        // Those that go: no longer asked for, or looking otherwise.
-        let goes = |i: (&usize, &Icon)| wanted.get(i.0) != Some(&i.1.look);
+        let wanted: HashMap<usize, (u64, [f32; 2])> = (self.want.iter())
+            .map(|w| (w.place, (w.look, [w.at[0], w.at[1]])))
+            .collect();
+        // Those that go: no longer asked for, looking otherwise, or to be
+        // somewhere else (the middle of a circle, or the exact place).
+        let is = |i: &Icon| (i.look, [i.at[0], i.at[1]]);
+        let goes = |i: (&usize, &Icon)| wanted.get(i.0) != Some(&is(i.1));
+        let moved = |i: (&usize, &Icon)| wanted.get(i.0).is_some_and(|w| w.1 != is(i.1).1);
         if self.icons.iter().any(goes) {
             // (It may have been chosen just now.)
             self.look_for_the_chosen(now);
@@ -746,7 +767,10 @@ impl Made {
             .then(crate::game_map::pointed_at)
             .flatten();
         let mut go: Vec<usize> = (self.icons.iter())
-            .filter(|&(place, i)| goes((place, i)) && !stays(place) && under != Some(i.number))
+            .filter(|&(place, i)| {
+                let stays = stays(place) && !moved((place, i));
+                goes((place, i)) && !stays && under != Some(i.number)
+            })
             .map(|i| *i.0)
             .collect();
         let mut more = false;
@@ -904,7 +928,7 @@ impl Made {
                 part.as_ptr() as u64
             };
             // (White: as painted.)
-            let scale = u64::from(SCALE.to_bits());
+            let scale = u64::from((SCALE * picture.size).to_bits());
             let parts: &'static [u64; 5] = Box::leak(Box::new([
                 part(OF_SPRITE, u64::from(key), 0),
                 part(OF_COLOUR, 0x08, 0x1_ffff_ffff),

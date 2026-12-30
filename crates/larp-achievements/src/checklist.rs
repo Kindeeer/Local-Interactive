@@ -298,6 +298,13 @@ fn wanted() -> Wanted {
                 }
             }
         }
+        let d = map::data();
+        let flagged = d.places.iter().filter(|p| flagged(d, p));
+        for of in flagged.flat_map(|p| &p.game) {
+            if !places.contains(of) {
+                places.push(*of);
+            }
+        }
         places
     });
     let races = RACES.get_or_init(|| {
@@ -373,6 +380,7 @@ fn wanted() -> Wanted {
                     Some(Mark::Set(name, whose)) => Some((name, whose)),
                     _ => None,
                 })
+                .chain(gangs_of(d).map(|of| (CLEARED, of)))
                 .collect(),
             found,
         )
@@ -537,9 +545,22 @@ const DRIVEN: [u32; 5] = [
 ];
 /// For each weapon: how often it was picked up.
 const PICKED_UP: u32 = 0xda88_7430;
-const ANY: [u32; 7] = {
+/// The laboratories' layer.
+const LABS: &str = "labs";
+/// Whether a place is known by the game's table of places, as completed: the
+/// laboratories, a few encounters and easter eggs, and one of the robberies
+/// somebody tells of.
+fn flagged(d: &map::Data, p: &map::Place) -> bool {
+    matches!(d.layers[p.layer].key, LABS | "encounters" | "eggs") || p.key == "job_starlet_motel"
+}
+const GANGS: &str = "gangs";
+/// Whether a thing was found, for some things: each of the bottles too.
+const FOUND: u32 = 0x6659_3d26;
+/// Whether somebody trained at a gym.
+const TRAINED: u32 = 0x6d78_e0a1;
+const ANY: [u32; 9] = {
     let [a, b, c, d, e] = DRIVEN;
-    [COMPLETED, PICKED_UP, a, b, c, d, e]
+    [COMPLETED, FOUND, TRAINED, PICKED_UP, a, b, c, d, e]
 };
 
 /// The statistic of a step.
@@ -605,7 +626,7 @@ impl Step {
     }
 
     /// Its key among the user's ticks.
-    fn tick_key(&self) -> String {
+    pub(crate) fn tick_key(&self) -> String {
         format!("{}/{}", self.line, self.key)
     }
 }
@@ -730,6 +751,22 @@ fn parse_steps(text: &'static str) -> Steps {
         }
     }
     out
+}
+
+/// The steps of a line that the map has no place of, by their numbers among
+/// all.
+pub(crate) fn unplaced(line: &str) -> impl Iterator<Item = usize> {
+    let all = &listed().steps;
+    steps_of(line).filter(|&i| map::place_of_step(&all[i].tick_key()).is_none())
+}
+
+pub(crate) fn step_at(i: usize) -> &'static Step {
+    &listed().steps[i]
+}
+
+/// How far each step is.
+pub(crate) fn steps_had() -> Vec<Had> {
+    goals().1
 }
 
 #[cfg(test)]
@@ -1063,8 +1100,29 @@ pub(crate) fn about(lang: Lang, key: &str) -> (&'static str, &'static str) {
     )
 }
 
+/// The English ones, whole.
+pub(crate) fn english() -> &'static str {
+    TEXTS[0].1
+}
+
+/// What the English ones tell of each step and layer: its key, what it is
+/// about, and when it has to be done.
+pub(crate) fn english_about() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    let lines = include_str!("checklist/about.txt").lines();
+    lines.filter(|l| !l.starts_with('#')).filter_map(|l| {
+        let mut fields = l.split('|');
+        let (key, what) = (fields.next()?, fields.next()?);
+        Some((key, what, fields.nth(1).unwrap_or_default()))
+    })
+}
+
 /// What `key` is called in `lang`, and the sentence about it.
 pub(crate) fn text(lang: Lang, key: &str) -> (&'static str, &'static str) {
+    if let Lang::File(i) = lang {
+        let english = text(Lang::En, key);
+        let own = super::lang_file::of(i).and_then(|l| l.text(key));
+        return own.map_or(english, |own| map::both(own, english));
+    }
     static READ: OnceLock<Vec<Texts>> = OnceLock::new();
     let all = READ.get_or_init(|| {
         TEXTS
@@ -1095,7 +1153,7 @@ pub(crate) fn word(lang: Lang, key: &str) -> &'static str {
 /// `n` with its thousands apart, as `lang` writes them.
 pub(crate) fn grouped(n: u32, lang: Lang) -> String {
     let apart = match lang {
-        Lang::Pl | Lang::Fr | Lang::Ru | Lang::Uk => '\u{a0}',
+        Lang::Pl | Lang::Fr | Lang::Ru | Lang::Uk | Lang::File(_) => '\u{a0}',
         Lang::De | Lang::Es | Lang::It | Lang::Pt | Lang::Tr => '.',
         _ => ',',
     };
@@ -1233,15 +1291,17 @@ fn parse_ticks(text: &str) -> BTreeMap<String, u32> {
         // A place on the map, and what else the map keeps.
         if let Some(place) = key.strip_prefix(PLACE) {
             if let Some(i) = map::place_of(place) {
-                // (Some were places alone before they were steps: those are
-                // their steps' ticks now, which can be taken back.)
-                let steps = map::data().places[i].steps();
+                // (Some were places alone before they were steps, or on the
+                // map twice: those are their steps' ticks now, which can be
+                // taken back.)
+                let now = &map::data().places[i];
+                let twice = now.key != place;
                 let things = ["standout/", "variants/"];
-                let mixed: Vec<&str> = steps
-                    .filter(|s| things.iter().any(|t| s.starts_with(t)))
+                let mixed: Vec<&str> = (now.steps())
+                    .filter(|s| twice || things.iter().any(|t| s.starts_with(t)))
                     .collect();
                 if mixed.is_empty() {
-                    out.insert(key.to_owned(), 1);
+                    out.insert(format!("{PLACE}{}", now.key), 1);
                 }
                 out.extend(mixed.into_iter().map(|s| (s.to_owned(), 1)));
             }
@@ -1296,6 +1356,9 @@ const BESIDE: &str = "@beside/";
 /// of its line right after: it does not flag each of those it counts.
 const COUNTED: &str = "@counted/";
 
+/// What an encounter's place has before it once the user began it.
+const BEGUN: &str = "@started/";
+
 /// Whether a key is a tick of the user's: not a choice of the map's.
 fn is_tick(key: &str) -> bool {
     !key.starts_with('@') || key.starts_with(PLACE) || key.starts_with(MET)
@@ -1321,8 +1384,7 @@ pub(crate) fn flags() -> BTreeSet<String> {
 /// The map's choices are `flags`, in place of those before.
 pub(crate) fn set_flags(flags: &[String]) {
     change(|ticks| {
-        let own = |k: &str| is_tick(k) || k.starts_with(BESIDE) || k.starts_with(COUNTED);
-        ticks.retain(|k, _| own(k));
+        ticks.retain(|k, _| of_a_save(k));
         ticks.extend(flags.iter().map(|k| (k.clone(), 1)));
     });
 }
@@ -1341,6 +1403,34 @@ pub(crate) fn ticks_in(text: &str) -> BTreeMap<String, u32> {
     let mut all = parse_ticks(text);
     all.retain(|k, _| of_a_save(k));
     all
+}
+
+/// The user's ticks alone, without the map's choices, as `mine_restored`
+/// takes them; None when they could not be read.
+pub(crate) fn mine_text() -> Option<String> {
+    let mut s = state();
+    ticks(&mut s);
+    (!s.ticks_frozen).then(|| of_a_save_in(&file_text(&s), true))
+}
+
+/// The ticks are those of `text`; the map's choices stay.
+pub(crate) fn mine_restored(text: &str) {
+    let choices = {
+        let mut s = state();
+        ticks(&mut s);
+        of_a_save_in(&file_text(&s), false)
+    };
+    restore(&(choices + text));
+}
+
+/// The lines of a file's `text` that are ticks, or those that are not.
+fn of_a_save_in(text: &str, ticks: bool) -> String {
+    let key = |l: &str| l.split_whitespace().next().is_some_and(of_a_save);
+    let lines = text.lines().filter(|l| !l.starts_with('#'));
+    lines
+        .filter(|l| key(l) == ticks)
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// The ticks and the map's choices are those of a copy's `text`.
@@ -1364,6 +1454,95 @@ pub(crate) fn restore(text: &str) {
     tally::forget();
     changed();
     super::guide::ticked();
+}
+
+/// The user's ticks that are not of the save loaded, by what the game tells
+/// of it: those of things it says are not done; with `all` the others too,
+/// which nothing can tell (a box, a safe). None while the game was not read.
+fn stray(all: bool) -> Option<Vec<String>> {
+    let source = config().checklist;
+    let got = progress();
+    let mut s = state();
+    ticks(&mut s);
+    if source == Source::Hand {
+        return None;
+    }
+    let counts = s.counts.as_ref().filter(|_| !s.before)?;
+    let had = standing(&s, &got, source);
+    let game = places_found(&s, source);
+    let mets = mets(&s, source);
+    let d = map::data();
+    let same: HashSet<usize> = game.iter().map(|&i| d.places[i].same).collect();
+    // Of the steps ticked: whether the game would tell of it, were it done.
+    let listed = listed();
+    let mut own: Vec<(String, bool)> = Vec::new();
+    for line in &LINES {
+        let mine = || steps_of(line.key).filter(|&i| had[i] == Had::Own);
+        // (Of a place robbed not every one it counts is told by name: only
+        // when they are more than its count are they of another save.)
+        let has = |i: &usize| had[*i] == Had::Game;
+        let known = steps_of(line.key).filter(has).count();
+        let more = in_game(line, counts).is_some_and(|n| known + mine().count() > n as usize);
+        own.extend(mine().map(|i| {
+            let step = &listed.steps[i];
+            let told = match step.mark {
+                None => false,
+                Some(Mark::Mission(_) | Mark::Every(_)) => !counts.missions.is_empty(),
+                Some(Mark::Robbed(_)) => counts.completed.is_some() && more,
+                Some(Mark::Met(_)) => counts.met,
+                Some(_) => true,
+            };
+            (step.tick_key(), told)
+        }));
+    }
+    let read = s.ticks.iter().flatten().map(|(key, _)| key);
+    for key in read {
+        if let Some(place) = key.strip_prefix(PLACE).and_then(map::place_of) {
+            let p = &d.places[place];
+            if !game.contains(&place) && !same.contains(&p.same) {
+                // (Something was read of such things at all.)
+                let read = match d.layers[p.layer].key {
+                    LABS => counts.completed.is_some(),
+                    // (Whether it never forgets an encounter is not known, and
+                    // one can be at a gym with no training there.)
+                    "gyms" => false,
+                    _ if flagged(d, p) => false,
+                    _ => !counts.found.is_empty(),
+                };
+                own.push((key.clone(), !p.game.is_empty() && read));
+            }
+        } else if let Some(i) = key.strip_prefix(MET).and_then(map::met_of)
+            && mets[i] == Had::Own
+        {
+            own.push((key.clone(), counts.met && !d.species[i].game.is_empty()));
+        } else if key.starts_with(BEGUN) {
+            own.push((key.clone(), false));
+        }
+    }
+    own.retain(|(_, told)| all || *told);
+    Some(own.into_iter().map(|(key, _)| key).collect())
+}
+
+/// How many ticks [`fit`] would take away.
+pub(crate) fn fits_not(all: bool) -> Option<usize> {
+    stray(all).map(|keys| keys.len())
+}
+
+/// The user's ticks fit the save loaded: those of things not done in it go
+/// (`all`: with those the game does not tell of). How many went.
+pub(crate) fn fit(all: bool) -> usize {
+    let keys = stray(all).unwrap_or_default();
+    if !keys.is_empty() {
+        change_as(|ticks| ticks.retain(|key, _| !keys.contains(key)), true);
+        // (Fewer are done by this, not by the player.)
+        tally::forget();
+    }
+    tracing::info!(
+        taken = keys.len(),
+        all,
+        "checklist: ticks fitted to the save"
+    );
+    keys.len()
 }
 
 /// The bottles' places that were ticked by where the player was.
@@ -1536,12 +1715,20 @@ fn places_had_of(goals: &[Goal], had: Vec<Had>) -> Vec<Had> {
     let d = map::data();
     let game = places_found(&s, source);
     // (One of a thing's places ticked: so are the others.)
-    // (The bottles known by where the player was, unless this save has fewer.)
+    // (The bottles known by where the player was, unless this save has fewer, or
+    // the game tells itself which they are.)
     let beside = s.ticks.as_ref().map(bottles_beside).unwrap_or_default();
     let counted = s.counts.as_ref().and_then(bottles_in).unwrap_or(0);
-    let fits = source != Source::Hand && beside.len() <= counted as usize;
+    let told = |i: &usize| d.layers[d.places[*i].layer].key == "bottles";
+    let fits = source != Source::Hand && beside.len() <= counted as usize && !game.iter().any(told);
     let own: HashSet<usize> = (s.ticks.iter().flat_map(places))
         .chain(beside.into_iter().filter(|_| fits))
+        .filter_map(map::place_of)
+        .map(|i| d.places[i].same)
+        .collect();
+    let begun: HashSet<usize> = (s.ticks.iter())
+        .flat_map(|t| t.range(BEGUN.to_owned()..))
+        .map_while(|(key, _)| key.strip_prefix(BEGUN))
         .filter_map(map::place_of)
         .map(|i| d.places[i].same)
         .collect();
@@ -1560,6 +1747,8 @@ fn places_had_of(goals: &[Goal], had: Vec<Had>) -> Vec<Had> {
                 Had::Own
             } else if filled(p, &all) {
                 Had::Game
+            } else if begun.contains(&p.same) {
+                Had::Tried
             } else {
                 Had::No
             }
@@ -1596,6 +1785,13 @@ fn all_of(steps: &[Had]) -> Had {
     }
 }
 
+/// What the game calls the gangs' places that are no step of the checklist's
+/// (there with one edition only).
+fn gangs_of(d: &map::Data) -> impl Iterator<Item = u32> {
+    let of = d.places.iter().filter(|p| d.layers[p.layer].key == GANGS);
+    of.flat_map(|p| &p.game).copied()
+}
+
 /// The places the game has: what lies there is in its list of the things
 /// found (all of it, where there is more), or its statistics tell.
 fn places_found(state: &State, source: Source) -> HashSet<usize> {
@@ -1608,11 +1804,29 @@ fn places_found(state: &State, source: Source) -> HashSet<usize> {
         counts,
         known().map(|(i, p)| (i, d.layers[p.layer].line)),
         |i| {
-            let done = |of: &u32| counts.any.contains(&(COMPLETED, *of));
+            // (A jump that was found is not one that was done.)
+            let name = match d.layers[d.places[i].layer].key {
+                "bottles" => FOUND,
+                _ => COMPLETED,
+            };
+            let done = |of: &u32| counts.any.contains(&(name, *of));
             d.places[i].game.iter().all(done)
         },
     );
     let found = |p: &map::Place| {
+        if flagged(d, p) {
+            let done = |of: &u32| counts.completed.as_ref().is_some_and(|c| c.contains(of));
+            return p.game.iter().all(done);
+        }
+        if d.layers[p.layer].key == GANGS {
+            return p
+                .game
+                .iter()
+                .all(|&of| counts.marks.contains(&(CLEARED, of)));
+        }
+        if d.layers[p.layer].key == "gyms" {
+            return p.game.iter().all(|&of| counts.any.contains(&(TRAINED, of)));
+        }
         if d.layers[p.layer].key == "jobs" {
             // A car somebody wants: one of its missions is enough.
             let done =
@@ -1765,16 +1979,43 @@ pub(crate) fn place_ticked(place: usize, on: bool) {
         return;
     }
     change(|ticks| {
+        let d = map::data();
+        let same = || d.places.iter().filter(|q| q.same == p.same);
+        for q in same() {
+            ticks.remove(&format!("{BEGUN}{}", q.key));
+        }
         if on {
             ticks.insert(format!("{PLACE}{}", p.key), 1);
             return;
         }
         // (Whichever of its places it was ticked at.)
-        let d = map::data();
-        for q in d.places.iter().filter(|q| q.same == p.same) {
+        for q in same() {
             ticks.remove(&format!("{PLACE}{}", q.key));
             ticks.remove(&format!("{BESIDE}{}", q.key));
         }
+    });
+}
+
+/// Ticks places the game told of as had, some while ago: all at once, and
+/// not as had today.
+pub(crate) fn places_told(places: &[usize]) {
+    let d = map::data();
+    change_as(
+        |ticks| {
+            for &i in places {
+                ticks.insert(format!("{PLACE}{}", d.places[i].key), 1);
+            }
+        },
+        true,
+    );
+    super::refresh_board();
+}
+
+/// An encounter is begun, not done yet.
+pub(crate) fn place_begun(place: usize) {
+    let key = map::data().places[place].key;
+    change(|ticks| {
+        ticks.insert(format!("{BEGUN}{key}"), 1);
     });
 }
 
@@ -1810,7 +2051,7 @@ fn how_far(counts: &Counts) -> u32 {
 /// Whether a key is of a save, not a choice of the map's that is the same
 /// for all of them.
 fn of_a_save(key: &str) -> bool {
-    is_tick(key) || key.starts_with(BESIDE) || key.starts_with(COUNTED)
+    is_tick(key) || [BESIDE, COUNTED, BEGUN].iter().any(|b| key.starts_with(b))
 }
 
 /// The third field of each line, how far the game was when it was ticked,
@@ -2575,8 +2816,8 @@ fn aims_from(goals: &[Goal], open: &[bool], me: Option<super::Here>) -> Vec<Aim>
             .filter(|&i| open.get(i).copied().unwrap_or(false));
         let mut best: Option<(usize, Option<f32>)> = None;
         for i in mine {
-            let p = &d.places[i];
-            let far = me.map(|m| (p.x - m.x).hypot(p.y - m.y));
+            let (x, y) = map::circles::shown_at(i);
+            let far = me.map(|m| (x - m.x).hypot(y - m.y));
             let nearer = match (best, far) {
                 (None, _) => true,
                 (Some((_, Some(b))), Some(f)) => f < b,
@@ -3162,7 +3403,9 @@ mod tests {
                             | "@read_kept"
                             | "@game_map"
                             | "@second"
+                            | "@achievements"
                             | "@edit"
+                            | "@teleport"
                             | "@tutorial"
                             | "@sound_style"
                             | "@map_pack"
@@ -3174,6 +3417,8 @@ mod tests {
                             | "@map_title"
                             | "@all_lines"
                             | "@stats_tab"
+                            | "@album_tab"
+                            | "@album_hides"
                             | "@line_popup"
                             | "@summary"
                             | "@simple_view"
@@ -3182,6 +3427,38 @@ mod tests {
                             | "@maps"
                             | "@pattern"
                             | "@minimap"
+                            | "@minimap_most"
+                            | "@icon_theme"
+                            | "@icon_size"
+                            | "@icon_opacity"
+                            | "@search_circle"
+                            | "@map_colors"
+                            | "@panel"
+                            | "@trail"
+                            | "@trail_clear"
+                            | "@visits"
+                            | "@gps"
+                            | "@gps_foot"
+                            | "@gps_vehicle"
+                            | "@gps_arrows"
+                            | "@gps_color"
+                            | "@gps_signals"
+                            | "@gps_motorways"
+                            | "@gps_wrong_way"
+                            | "@gps_keep"
+                            | "@gps_tours"
+                            | "@tour_length"
+                            | "@own_profile"
+                            | "@own_profile_new"
+                            | "@own_profile_drop"
+                            | "@export"
+                            | "@trip_own"
+                            | "@lang_file"
+                            | "@import"
+                            | "@fit"
+                            | "@fit_all"
+                            | "@found_sound"
+                            | "@same_filter"
                             | "@window_size"
                             | "@window_side"
                             | "@w_lines"
@@ -3204,6 +3481,16 @@ mod tests {
                             | "@n_binds"
                             | "@n_sort"
                             | "@n_fresh"
+                            | "@n_same"
+                            | "@n_eye"
+                            | "@n_places"
+                            | "@n_gps"
+                            | "@n_self"
+                            | "@n_album"
+                            | "@n_area"
+                            | "@n_own"
+                            | "@n_tele"
+                            | "@n_icons"
                             | "@binds"
                     )
                     || key.starts_with("@b_") && !PLAIN.contains(&&key[..]);
@@ -3374,7 +3661,7 @@ mod tests {
         marks.dedup();
         assert_eq!((marks.len(), n), (n, 39 + 22 + 7 + 35 + 114 + 3));
         assert_eq!(wanted().counters.len(), 11 + 178);
-        assert_eq!(wanted().marks.len(), 42);
+        assert_eq!(wanted().marks.len(), 43);
         // All of what is done one by one, each with its own row.
         for (line, n) in [
             ("races", 40),
@@ -3470,6 +3757,18 @@ mod tests {
             assert_eq!(places_found(&s, Source::Auto), [car].into());
             assert!(places_found(&s, Source::Hand).is_empty());
         }
+        // The boat that sank by its mission, the motel by the game's flag.
+        let place = |key: &str| map::place_of(key).unwrap();
+        let mut counts = shares(&[("tasks", 50.0)]).unwrap();
+        counts.missions.insert(0xec68_edb2);
+        let s = with(Some(counts), BTreeMap::new());
+        let boat = place("job_donnies_lost_drugs");
+        assert_eq!(places_found(&s, Source::Auto), [boat].into());
+        let mut counts = shares(&[("tasks", 50.0)]).unwrap();
+        counts.completed = Some([0xb6ce_ddb4].into());
+        let s = with(Some(counts), BTreeMap::new());
+        let motel = place("job_starlet_motel");
+        assert_eq!(places_found(&s, Source::Auto), [motel].into());
     }
 
     #[test]
@@ -3777,10 +4076,12 @@ mod tests {
         // As many robbed as the game counts done are not for that the same.
         assert_eq!(read(2.0 * one, Some(&[place(a)])), (Game, Tried, No));
         assert_eq!(read(2.0 * one, None), (Game, Game, No));
-        // The places first, the table is found by them; then the missions.
+        // The places first, the table is found by them; then the missions,
+        // the laboratories, and the encounters it flags as well (two of them
+        // are missions too).
         let robbed = 114 + 35 + 22 + 7;
         let places = wanted().places;
-        assert_eq!(places.len(), robbed + 110);
+        assert_eq!(places.len(), robbed + 110 + 20 + 7);
         let is_robbed = |p: &u32| {
             listed()
                 .steps
@@ -4096,6 +4397,72 @@ mod tests {
     }
 
     #[test]
+    fn each_bottle_and_laboratory_is_told_by_itself() {
+        let d = map::data();
+        let of = |key: &str| {
+            let layer = d.layers.iter().find(|l| l.key == key).unwrap();
+            let told = layer
+                .places
+                .clone()
+                .filter(|&i| !d.places[i].game.is_empty());
+            told.collect::<Vec<_>>()
+        };
+        let (bottles, labs) = (of("bottles"), of(LABS));
+        assert_eq!((bottles.len(), labs.len()), (6, 20));
+        assert!(labs.iter().all(|&i| !map::by_hand(i)));
+        let hash = |i: usize| d.places[i].game[0];
+        let counter = LINES.iter().find(|l| l.key == "bottles").unwrap();
+        let read = |n: u32, found: &[usize], done: &[usize]| {
+            let mut c = Counts::default();
+            c.counters.insert(counter.counter.unwrap(), n);
+            c.any.extend(found.iter().map(|&i| (FOUND, hash(i))));
+            c.completed = Some(done.iter().map(|&i| hash(i)).collect());
+            c
+        };
+        let ticks = format!("{BESIDE}{}\t1\n", d.places[bottles[0]].key);
+        let had = |c: Counts| {
+            let s = with(Some(c), parse_ticks(&ticks));
+            let mut all: Vec<usize> = places_found(&s, Source::Auto).into_iter().collect();
+            all.sort_unstable();
+            all
+        };
+        let (two, three) = ([bottles[1], bottles[4]], [labs[0], labs[7], labs[19]]);
+        assert_eq!(had(read(2, &two, &three)), [&two[..], &three].concat());
+        // More of them than the game counts: another thing is told there.
+        assert_eq!(had(read(1, &two, &[])), []);
+        assert_eq!(had(Counts::default()), []);
+        // An encounter the game flags the same way, and the gym with no
+        // membership once somebody trained there.
+        let met = map::place_of("encounter_f3c76b9b").unwrap();
+        assert_eq!(had(read(2, &[], &[met])), [met]);
+        let gyms = of("gyms");
+        assert_eq!(gyms.len(), 1);
+        let mut c = Counts::default();
+        assert_eq!(had(c.clone()), []);
+        c.any.insert((TRAINED, hash(gyms[0])));
+        assert_eq!(had(c), gyms);
+    }
+
+    #[test]
+    fn a_gangs_place_of_one_edition_is_told_too() {
+        let d = map::data();
+        let gangs = d.layers.iter().find(|l| l.key == GANGS).unwrap();
+        let mut told = gangs
+            .places
+            .clone()
+            .filter(|&i| !d.places[i].game.is_empty());
+        let place = told.next().unwrap();
+        assert!(told.next().is_none() && !map::by_hand(place));
+        let mark = (CLEARED, d.places[place].game[0]);
+        assert!(wanted().marks.contains(&mark));
+        let had = |c: Counts| places_found(&with(Some(c), BTreeMap::new()), Source::Auto);
+        assert!(!had(Counts::default()).contains(&place));
+        let mut c = Counts::default();
+        c.marks.insert(mark);
+        assert!(had(c).contains(&place));
+    }
+
+    #[test]
     fn every_mission_is_told_about() {
         let told = include_str!("checklist/about.txt");
         let keys: Vec<&str> = told
@@ -4290,6 +4657,23 @@ mod tests {
     }
 
     #[test]
+    fn a_place_that_was_on_the_map_twice_keeps_its_tick() {
+        let was = |key: &str| {
+            let ticks = parse_ticks(&format!("{PLACE}{key}\t1\n"));
+            ticks.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(was("scoop_n007"), ["@place/scoop_f96eba98"]);
+        assert_eq!(was("scoop_f96eba98"), ["@place/scoop_f96eba98"]);
+        // One that is a step of the checklist's.
+        let pool = "native_world_entity_4661667d3a6e6357";
+        assert_eq!(was(pool), ["pool/zoticos"]);
+        // The laboratories' doors on the street are those laboratories.
+        let lab = "@place/kitty_litter_lab_13";
+        assert_eq!(was("kitty_litter_lab_n001"), [lab]);
+        assert!(was("scoop_nowhere").is_empty());
+    }
+
+    #[test]
     fn vaults_are_ticked_by_bank() {
         let mut c = shares(&[("vaults", 25.0)]).unwrap();
         // Of the two the game counts one is of a bank whose vault is not
@@ -4314,9 +4698,9 @@ mod tests {
             .clone()
             .map(|i| &d.places[i])
             .partition(|p| p.steps().next().is_some());
-        // The 7 places of its opponents are as their steps; the other 42
+        // The 7 places of its opponents are as their steps; the other 32
         // tables are not done with it.
-        assert_eq!((mine.len(), other.len()), (7, 42));
+        assert_eq!((mine.len(), other.len()), (7, 32));
         assert!(other.iter().all(|p| !filled(p, &all)));
         let flamingos = d.layers.iter().find(|l| l.key == "flamingos").unwrap();
         assert!(filled(&d.places[flamingos.places.start], &all));

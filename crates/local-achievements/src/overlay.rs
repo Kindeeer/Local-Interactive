@@ -288,6 +288,15 @@ impl Host for Mod {
     fn mark(&self, place: Option<(f32, f32)>) {
         crate::mark::want(place);
     }
+    fn teleports(&self) -> bool {
+        crate::tele::can()
+    }
+    fn teleport(&self, to: page::Teleport) {
+        crate::tele::want(to);
+    }
+    fn destination(&self) -> Option<(f32, f32)> {
+        crate::tele::goal()
+    }
     fn played_ms(&self) -> Option<u64> {
         crate::pause::played_ms()
     }
@@ -1414,34 +1423,31 @@ fn toast_place(
             }
         });
     }
-    let (wide, high) = (iw + inset, ih + inset);
-    let (right, middle, bottom) = (w - wide, (w - iw) / 2, h - high);
-    let edge = i64::from(inset);
-    Some(match anchor {
-        1 => Place {
-            window: (middle, 0, iw, high),
-            at: (0, edge - off(high)),
-        },
-        2 => Place {
-            window: (middle, bottom, iw, high),
-            at: (0, off(high)),
-        },
-        3 => Place {
-            window: (right, bottom, wide, ih),
-            at: (off(wide), 0),
-        },
-        4 => Place {
-            window: (0, inset, wide, ih),
-            at: (edge - off(wide), 0),
-        },
-        5 => Place {
-            window: (0, bottom, wide, ih),
-            at: (edge - off(wide), 0),
-        },
-        _ => Place {
-            window: (right, inset, wide, ih),
-            at: (off(wide), 0),
-        },
+    // From the edge it is nearest to; in the middle, from the top or bottom.
+    let (x, y) = page::notice_place((iw, ih), (w, h), anchor);
+    let (wide, down, up) = (x + iw, y + ih, h - y);
+    Some(if x == (w - iw) / 2 {
+        if y < h / 2 {
+            Place {
+                window: (x, 0, iw, down),
+                at: (0, i64::from(y) - off(down)),
+            }
+        } else {
+            Place {
+                window: (x, y, iw, up),
+                at: (0, off(up)),
+            }
+        }
+    } else if x < w / 2 {
+        Place {
+            window: (0, y, wide, ih),
+            at: (i64::from(x) - off(wide), 0),
+        }
+    } else {
+        Place {
+            window: (x, y, w - x, ih),
+            at: (off(w - x), 0),
+        }
     })
 }
 
@@ -3857,13 +3863,13 @@ mod tests {
         // Never down at the subtitles: at the top, or just under a notice.
         // (Under the game's compass, by itself.)
         let top = page::guide_top_inset(1080);
-        assert_eq!(top, 84);
-        assert_eq!(guide_top(top, 14, 0, 80, 1080), 84);
+        assert_eq!(top, 108);
+        assert_eq!(guide_top(top, 14, 0, 80, 1080), 108);
         assert_eq!(guide_top(top, 14, 160, 80, 1080), 174);
         // A notice reaching too far down leaves it at the top.
-        assert_eq!(guide_top(top, 14, 500, 80, 1080), 84);
+        assert_eq!(guide_top(top, 14, 500, 80, 1080), 108);
         // One above the compass's bottom leaves it under the compass.
-        assert_eq!(guide_top(top, 14, 40, 80, 1080), 84);
+        assert_eq!(guide_top(top, 14, 40, 80, 1080), 108);
     }
 
     #[test]
@@ -4035,13 +4041,8 @@ mod tests {
             };
             let (shown, half, gone) = (at(0), at(page::SLIDE_GONE / 2), at(page::SLIDE_GONE));
             assert_eq!(seen(&shown), 620 * 130, "anchor {anchor}");
-            // (From a spot of the player's it comes from the nearer side,
-            // which may be further away than its own width.)
-            if spot.is_none() {
-                assert!((1..620 * 130).contains(&seen(&half)), "anchor {anchor}");
-            } else {
-                assert!(half.at != shown.at, "{spot:?}");
-            }
+            // (The edge it comes from may be further away than its own size.)
+            assert!(half.at != shown.at, "anchor {anchor}, {spot:?}");
             assert_eq!(seen(&gone), 0, "anchor {anchor}");
             // The window stays put: only the notice in it moves.
             assert_eq!(shown.window, gone.window);

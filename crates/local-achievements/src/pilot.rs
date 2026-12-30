@@ -125,6 +125,43 @@ fn line(l: &str) -> Option<()> {
             crate::icons::OFF.store(w.get(1) == Some(&"0"), std::sync::atomic::Ordering::Release)
         }
         "forget" => crate::pause::forget(),
+        "way" => {
+            let text = crate::gps::way_now();
+            std::fs::write(format!("way-{}.txt", w.get(1)?), text).ok()?;
+        }
+        // Where to, how high (900 and more: not known), whether a
+        // thing, how high the street is.
+        "tp" => crate::tele::want(larp_achievements::Teleport {
+            x: n(1)?,
+            y: n(2)?,
+            z: n(3).filter(|z| *z < 900.0),
+            close: n(4) == Some(1.0),
+            street: n(5),
+        }),
+        "goal" => crate::straight::want(n(1).zip(n(2))),
+        // On foot, in a vehicle, arrows (0 none, else which colour), signals,
+        // no motorways, both ways.
+        "gps" => {
+            let on = |i| n(i) == Some(1.0);
+            let colour = n(3)? as usize;
+            crate::gps::try_it(larp_achievements::Gps {
+                on_foot: n(1)? as u8,
+                in_vehicle: n(2)? as u8,
+                arrows: colour > 0,
+                arrow_color: larp_achievements::ArrowColor::ALL[colour.max(1) - 1],
+                signals: on(4),
+                no_motorways: on(5),
+                wrong_way: on(6),
+                ..larp_achievements::Gps::OFF
+            });
+        }
+        // `gangs <hash>...`: what the game has as looted of each hideout.
+        "gangs" => {
+            let all = w[1..].iter().filter_map(|h| h.parse().ok()).collect();
+            *GANGS.lock().unwrap_or_else(PoisonError::into_inner) = all;
+        }
+        // `families`: which kinds of encounters wait, or are over.
+        "families" => std::fs::write("families.tsv", families()?).ok()?,
         "front" => FRONT.store(w.get(1) == Some(&"1"), std::sync::atomic::Ordering::Release),
         // Meanwhile: the lines after it are done as it lasts.
         "&" => {
@@ -134,6 +171,40 @@ fn line(l: &str) -> Option<()> {
         _ => return None,
     }
     Some(())
+}
+
+static GANGS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+pub fn on_the_games_thread() {
+    const FLAGS: usize = 0x3c0_b860;
+    const CODE: [(usize, usize, u64); 1] = [(FLAGS, 0x52, 0x5467_fedd_0760_9796)];
+    let all = std::mem::take(&mut *GANGS.lock().unwrap_or_else(PoisonError::into_inner));
+    if all.is_empty() || !crate::straight::known(crate::here::image(), &CODE) {
+        return;
+    }
+    // SAFETY: known, on the game's thread.
+    let flags = |&h: &u32| unsafe { crate::straight::ask(FLAGS, &[u64::from(h)]) }[0];
+    let told: Vec<String> = all.iter().map(|h| format!("{h}={:x}", flags(h))).collect();
+    tracing::info!("GANGS {}", told.join(" "));
+}
+
+/// The table of the encounters' kinds: a hash and what is kept of it.
+fn families() -> Option<String> {
+    let image = crate::here::image();
+    let mut head = [0u8; 16];
+    crate::stats::copy(image + 0x7bd_6130, &mut head).then_some(())?;
+    let word = |m: &[u8], i: usize| u64::from_le_bytes(m[i..i + 8].try_into().unwrap());
+    let (groups, first) = (word(&head, 0) as u32 as usize, word(&head, 8) as usize);
+    let mut all = vec![0u8; groups.min(4096) * 0x110];
+    crate::stats::copy(first, &mut all).then_some(())?;
+    let mut out = String::new();
+    for g in all.chunks_exact(0x110) {
+        for i in (0..16).filter(|&i| g[i] < 0x80) {
+            let at = 0x10 + i * 0x10;
+            out += &format!("{:016x}\t{:016x}\n", word(g, at), word(g, at + 8));
+        }
+    }
+    Some(out)
 }
 
 pub fn run(folder: &std::path::Path) {
