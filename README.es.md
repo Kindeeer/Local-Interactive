@@ -27,9 +27,21 @@
   <a href="https://github.com/Kindeeer/Local-Interactive/releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**Todo lo que se puede hacer en GTA VI, en el mapa del propio juego. La mayor parte se marca sola mientras juegas.**
+## El mapa que se marca solo
 
-- 🗺️ **Un mapa que se marca solo.** Más de 10 000 lugares, la mayoría con foto, en el mapa y el minimapa del juego. Recoges algo y, casi siempre, la marca aparece sola.
+Todo lo que se puede hacer en GTA VI, en el mapa del propio juego. Es un mod completo para terminar el juego: mapa, GPS, seguimiento automático del progreso, logros, 100 % y True 100%, estadísticas y segundo monitor.
+
+- **Mod independiente.** No necesita VISE ni ViceHook. Tu port lo carga desde su carpeta `mods`.
+- **Lectura directa de la memoria del juego.** Tu progreso viene del juego en marcha. Tus partidas guardadas nunca se abren.
+- **Windows y Linux.** En Linux funciona con PengVIn, sin el segundo monitor.
+
+| 10 800+ | unos 9 100 | unos 5 400 | 14 | 243 | casi 191 000 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| lugares en el mapa | fotos de lugares | seguidos automáticamente | idiomas | especies de animales | sitios con animales |
+
+Cerca del 67 % de los lugares que se pueden marcar se siguen automáticamente. No contamos los que solo están ahí para encontrarlos, como tiendas y paradas de autobús.
+
+- 🗺️ **Un mapa que se marca solo.** Los lugares están en el mapa y el minimapa del juego, la mayoría con foto. Recoges algo y, casi siempre, la marca aparece sola.
 - ✅ **Una checklist hasta el 100 %, y hasta el True 100%.** Mira qué te pide aún el juego. True 100% añade los extras que el juego no cuenta.
 - 🧭 **Better GPS.** Elige un lugar y el juego te muestra el camino. Si quieres, añade flechas en la calzada, intermitentes y zoom del minimapa.
 - 🏆 **Logros.** Aparecen mientras juegas, con el aspecto y el sonido que elijas. ¿Tu port ya tiene los suyos? Apaga los del mod.
@@ -42,11 +54,13 @@ Sin cuenta, sin internet y sin anuncios. El mod nunca toca tus partidas guardada
 
 ## Empieza en 3 pasos
 
-1. **Descarga** el mod (`local-interactive-<…>.zip`) y las fotos (`local_achievements.pak`) de la [última versión](https://github.com/Kindeeer/Local-Interactive/releases/latest).
-2. **Descomprime** el mod en la carpeta desde la que inicias el juego. Pon las fotos en su carpeta `mods`.
+1. **Descarga** el mod (`local-interactive-<…>.zip`) de la [última versión](https://github.com/Kindeeer/Local-Interactive/releases/latest).
+2. **Descomprímelo** en la carpeta desde la que inicias el juego.
 3. **Inicia el juego** en ventana sin bordes, carga una partida y pulsa **F7** (o el **botón Xbox / PS** del mando).
 
-**Con un clic:** en [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) abre **Mods**, busca **Local-Interactive** y pulsa **Install**.
+**Las fotos son opcionales.** El mod funciona sin ellas. Si las quieres, descarga `local_achievements.pak` de la misma página y ponlo también en la carpeta `mods`.
+
+**Con un clic:** en [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) abre **Mods**, busca **Local-Interactive** y pulsa **Install**. Desde la versión 3.7.4, la página **Maps** del launcher también usa los datos de nuestro mapa. Puedes abrirlo sin iniciar el juego, y lee tu progreso del mod.
 
 ## Qué incluye
 
@@ -103,6 +117,7 @@ En la brújula del juego también aparecen los lugares pendientes más cercanos:
 - **¿Bloquea los logros?** No. Solo se entera cuando el juego informa de uno.
 - **¿Necesito internet o una cuenta?** No. El mod no envía nada a ninguna parte.
 - **¿Es hacer trampa?** Solo el teletransporte es un truco, y está apagado hasta que lo actives.
+- **¿Necesito VISE o ViceHook?** No. Solo necesitas un port que cargue mods DLL desde su carpeta `mods`, o PengVIn en Linux.
 - **¿Uso otros mods?** [Mira cuáles funcionan juntos](COMPATIBILITY.md) (en inglés).
 
 ## Actualizar

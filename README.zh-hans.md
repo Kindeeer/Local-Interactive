@@ -27,9 +27,21 @@
   <a href="https://github.com/Kindeeer/Local-Interactive/releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**GTA VI 中所有可做的事，都在游戏自己的地图上。大部分会在你游玩时自动勾选。**
+## 会自动勾选的地图
 
-- 🗺️ **会自动勾选的地图。** 超过 10,000 个地点，大多配有照片，显示在游戏的地图和小地图上。拿到东西后，多数情况下会自动勾选。
+GTA VI 中所有可做的事，都在游戏自己的地图上。这是一款帮助你完成游戏的完整模组：地图、GPS、自动记录进度、成就、100% 与 True 100%、统计数据和第二显示器。
+
+- **独立模组。** 不需要 VISE 或 ViceHook。你的移植版会从 `mods` 文件夹加载它。
+- **直接读取游戏内存。** 进度来自正在运行的游戏，绝不会打开你的存档。
+- **支持 Windows 和 Linux。** 在 Linux 上通过 PengVIn 运行，不支持第二显示器。
+
+| 10,800+ | 约 9,100 | 约 5,400 | 14 | 243 | 近 191,000 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| 地图地点 | 地点照片 | 自动记录 | 语言 | 动物种类 | 动物出没点 |
+
+可勾选的地点中，约 67% 会自动记录。商店和公交站等仅供查找的地点不计算在内。
+
+- 🗺️ **会自动勾选的地图。** 地点显示在游戏的地图和小地图上，大多配有照片。拿到东西后，多数情况下会自动勾选。
 - ✅ **直到 100%，以及 True 100% 的清单。** 看看游戏还要求你做什么。True 100% 还会加上游戏不计入的额外项目。
 - 🧭 **Better GPS。** 选一个地点，游戏就会指路。需要的话，还可以开启路面箭头、转向灯和小地图缩放。
 - 🏆 **成就。** 游玩时弹出，外观和音效由你选择。你的移植版自带成就？可以关闭模组的成就。
@@ -42,11 +54,13 @@
 
 ## 三步开始
 
-1. 从[最新版本](https://github.com/Kindeeer/Local-Interactive/releases/latest)**下载**模组（`local-interactive-<…>.zip`）和照片（`local_achievements.pak`）。
-2. 把模组**解压**到你启动游戏的文件夹，再把照片放进其中的 `mods` 文件夹。
+1. 从[最新版本](https://github.com/Kindeeer/Local-Interactive/releases/latest)**下载**模组（`local-interactive-<…>.zip`）。
+2. 把它**解压**到你启动游戏的文件夹。
 3. 以无边框窗口模式**启动游戏**，读取存档，然后按 **F7**（或手柄上的 **Xbox / PS 键**）。
 
-**一键安装：** 在 [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) 中打开 **Mods**，找到 **Local-Interactive**，点击 **Install**。
+**照片是可选的。** 没有照片，模组也能正常使用。如果需要，请在同一页面下载 `local_achievements.pak`，同样放进 `mods` 文件夹。
+
+**一键安装：** 在 [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) 中打开 **Mods**，找到 **Local-Interactive**，点击 **Install**。从 3.7.4 版起，启动器的 **Maps** 页面也使用我们的地图数据。无需启动游戏即可打开地图，并会从模组读取你的进度。
 
 ## 功能一览
 
@@ -103,6 +117,7 @@
 - **会阻止成就解锁吗？** 不会。它只是在游戏报告成就时得知。
 - **需要联网或账号吗？** 不需要。模组不会向任何地方发送任何内容。
 - **算作弊吗？** 只有传送属于作弊，而且在你开启之前是关闭的。
+- **需要 VISE 或 ViceHook 吗？** 不需要。只要你的移植版能从 `mods` 文件夹加载 DLL 模组即可；Linux 上需要 PengVIn。
 - **还在用其他模组？** [看看哪些可以一起使用](COMPATIBILITY.md)（英文）。
 
 ## 更新

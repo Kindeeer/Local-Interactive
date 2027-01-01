@@ -27,9 +27,21 @@
   <a href="../../releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**Everything there is to do in GTA VI, on the game's own map, and most of it ticks itself while you play.**
+## The map that ticks itself
 
-- 🗺️ **A map that ticks itself.** Over 10,800 places, about 9,100 of them with a photo, on the game's map and minimap. Pick something up and, for most things, the tick comes by itself.
+Everything there is to do in GTA VI, on the game's own map. It is a complete mod for finishing the game: map, GPS, automatic progress tracking, achievements, 100% and True 100%, statistics and a second monitor.
+
+- **Standalone mod.** No VISE or ViceHook required. Your port loads it from its `mods` folder.
+- **Direct game memory reading.** Your progress comes from the running game. Your saves are never opened.
+- **Windows and Linux.** On Linux it runs on PengVIn, without the second monitor.
+
+| 10,800+ | about 9,100 | about 5,400 | 14 | 243 | nearly 191,000 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| map locations | location photos | tracked automatically | languages | animal species | animal locations |
+
+About 67% of the places you can tick are tracked automatically. Places that are only there to find, like shops and bus stops, are not counted in that.
+
+- 🗺️ **A map that ticks itself.** The places are on the game's map and minimap, most of them with a photo. Pick something up and, for most things, the tick comes by itself.
 - ✅ **A checklist to 100%, and to the true 100%.** See what the game still wants from you. **True 100%** adds the extras the game does not count.
 - 🧭 **Better GPS.** Pick a place and the game shows the way. Add arrows on the road, turn signals and minimap zoom if you like.
 - 🏆 **Achievements.** They pop up as you play, in the look and sound you choose. Your port has its own? Turn ours off.
@@ -40,11 +52,13 @@ No account, no internet, no ads. Your saves are never touched.
 
 ## Start in 3 steps
 
-1. **Download** the mod (`local-interactive-<version>.zip`) and the photos (`local_achievements.pak`) from the [newest release](../../releases/latest).
-2. **Unzip** the mod into the folder you start the game from. Put the photos into its `mods` folder.
+1. **Download** the mod (`local-interactive-<version>.zip`) from the [newest release](../../releases/latest).
+2. **Unzip** it into the folder you start the game from.
 3. **Start the game** in borderless window mode, load a save and press **F7** (or the **Xbox / PS button** on your pad).
 
-Or install it with one click in [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher), under **Mods**.
+**The photos are optional.** The mod works without them. If you want them, take `local_achievements.pak` from the same page and put it into the `mods` folder too.
+
+Or install it with one click in [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher), under **Mods**. Since version 3.7.4, the **Maps** page of the launcher uses our map data too. You can open the map without starting the game, and it reads your progress from the mod.
 
 More help: [every step for Windows](#windows) · [Linux](#linux-pengvin) · [updating](#how-to-update) · [it does not show up](#the-mod-does-not-show-up)
 
@@ -106,6 +120,7 @@ The nearest places you still need are on the game's compass too:
 - **Does it block achievements?** No. It only notices when the game reports one.
 - **Do I need the internet or an account?** No. The mod sends nothing anywhere.
 - **Is it cheating?** Only the teleport is a cheat. It is off until you turn it on.
+- **Do I need VISE or ViceHook?** No. You only need a port that loads DLL mods from its `mods` folder, or PengVIn on Linux.
 - **Do other mods get in the way?** [Here is the list](COMPATIBILITY.md).
 - **Something else?** See [Good to know](#good-to-know), or ask on [Discord](https://discord.gg/26dbM7gAdu).
 

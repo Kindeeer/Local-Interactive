@@ -27,9 +27,21 @@
   <a href="https://github.com/Kindeeer/Local-Interactive/releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**GTA VI'da yapılacak her şey, oyunun kendi haritasında. Çoğu, sen oynarken kendiliğinden işaretlenir.**
+## Kendini işaretleyen harita
 
-- 🗺️ **Kendini işaretleyen bir harita.** Oyunun haritasında ve mini haritasında, çoğu fotoğraflı 10.000'den fazla yer. Bir şey topladığında işaret çoğunlukla kendiliğinden gelir.
+GTA VI'da yapılacak her şey, oyunun kendi haritasında. Oyunu bitirmek için eksiksiz bir mod: harita, GPS, otomatik ilerleme takibi, başarımlar, %100 ve True 100%, istatistikler ve ikinci monitör.
+
+- **Bağımsız mod.** VISE ya da ViceHook gerekmez. Portun modu kendi `mods` klasöründen yükler.
+- **Oyunun belleğini doğrudan okur.** İlerlemen çalışan oyundan gelir. Kayıtların asla açılmaz.
+- **Windows ve Linux.** Linux'ta PengVIn ile, ikinci monitör olmadan çalışır.
+
+| 10.800+ | yaklaşık 9.100 | yaklaşık 5.400 | 14 | 243 | yaklaşık 191.000 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| haritadaki yer | yer fotoğrafı | otomatik takip edilen | dil | hayvan türü | hayvan noktası |
+
+İşaretlenebilen yerlerin yaklaşık %67'si otomatik takip edilir. Dükkânlar ve otobüs durakları gibi yalnızca bulman için olan yerler buna dahil değildir.
+
+- 🗺️ **Kendini işaretleyen bir harita.** Yerler oyunun haritasında ve mini haritasında görünür, çoğunun fotoğrafı vardır. Bir şey topladığında işaret çoğunlukla kendiliğinden gelir.
 - ✅ **%100'e ve True 100%'e kadar bir kontrol listesi.** Oyunun senden daha ne istediğini gör. True 100%, oyunun saymadığı ekstraları da ekler.
 - 🧭 **Better GPS.** Bir yer seç, oyun yolu göstersin. İstersen yolda oklar, sinyaller ve mini harita yakınlaştırması ekle.
 - 🏆 **Başarımlar.** Sen oynarken, seçtiğin görünüm ve sesle belirir. Portunun kendi başarımları mı var? Modunkileri kapat.
@@ -42,11 +54,13 @@ Hesap yok, internet yok, reklam yok. Mod kayıtlarına asla dokunmaz.
 
 ## 3 adımda başla
 
-1. [En yeni sürümden](https://github.com/Kindeeer/Local-Interactive/releases/latest) modu (`local-interactive-<…>.zip`) ve fotoğrafları (`local_achievements.pak`) **indir**.
-2. Modu, oyunu başlattığın klasöre **çıkar**. Fotoğrafları oradaki `mods` klasörüne koy.
+1. [En yeni sürümden](https://github.com/Kindeeer/Local-Interactive/releases/latest) modu (`local-interactive-<…>.zip`) **indir**.
+2. Oyunu başlattığın klasöre **çıkar**.
 3. **Oyunu** kenarlıksız pencere modunda **başlat**, bir kayıt yükle ve **F7**'ye (ya da kumandadaki **Xbox / PS düğmesine**) bas.
 
-**Tek tıkla:** [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) içinde **Mods** bölümünü aç, **Local-Interactive**'i bul ve **Install**'a bas.
+**Fotoğraflar isteğe bağlıdır.** Mod onlar olmadan da çalışır. İstersen aynı sayfadan `local_achievements.pak` dosyasını indir ve onu da `mods` klasörüne koy.
+
+**Tek tıkla:** [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) içinde **Mods** bölümünü aç, **Local-Interactive**'i bul ve **Install**'a bas. 3.7.4 sürümünden beri launcher'ın **Maps** sayfası da bizim harita verilerimizi kullanır. Haritayı oyunu başlatmadan açabilirsin; ilerlemeni de moddan okur.
 
 ## Neler var
 
@@ -103,6 +117,7 @@ Yapılmamış en yakın yerler oyunun pusulasında da görünür:
 - **Başarımları engeller mi?** Hayır. Yalnızca oyun bir başarım bildirdiğinde bunu fark eder.
 - **İnternet ya da hesap gerekir mi?** Hayır. Mod hiçbir yere bir şey göndermez.
 - **Bu hile mi?** Yalnızca ışınlanma hiledir ve sen açana kadar kapalıdır.
+- **VISE ya da ViceHook gerekir mi?** Hayır. DLL modlarını `mods` klasöründen yükleyen bir port, Linux'ta ise PengVIn yeterlidir.
 - **Başka modlar mı kullanıyorsun?** [Hangilerinin birlikte çalıştığına bak](COMPATIBILITY.md) (İngilizce).
 
 ## Güncelleme

@@ -2,7 +2,7 @@
 
 Which mods you can use together with Local-Interactive, and what to do when two of them get in each other's way.
 
-For **Local-Interactive 7.0.0** and game version 1.0.2.1. Last checked: 31 December 2026.
+For **Local-Interactive 7.0.0**. Last checked: 31 December 2026.
 
 > **We have not tried any of these pairs in the game ourselves yet.** The list comes from reading the public code of the other mods and comparing it with ours. When we have tried a mod in the game, its row will say so.
 

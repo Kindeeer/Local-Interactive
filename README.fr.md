@@ -27,9 +27,21 @@
   <a href="https://github.com/Kindeeer/Local-Interactive/releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**Tout ce qu'il y a à faire dans GTA VI, sur la carte du jeu. La plupart se coche tout seul pendant que vous jouez.**
+## La carte qui se coche toute seule
 
-- 🗺️ **Une carte qui se coche toute seule.** Plus de 10 000 lieux, la plupart avec une photo, sur la carte et la mini-carte du jeu. Vous ramassez quelque chose et, le plus souvent, la coche vient toute seule.
+Tout ce qu'il y a à faire dans GTA VI, sur la carte du jeu. Un mod complet pour finir le jeu : carte, GPS, suivi automatique de la progression, succès, 100 % et True 100%, statistiques et second écran.
+
+- **Mod autonome.** Ni VISE ni ViceHook ne sont nécessaires. Votre port le charge depuis son dossier `mods`.
+- **Lecture directe de la mémoire du jeu.** Votre progression vient du jeu en cours. Vos sauvegardes ne sont jamais ouvertes.
+- **Windows et Linux.** Sous Linux, il fonctionne avec PengVIn, sans le second écran.
+
+| 10 800+ | environ 9 100 | environ 5 400 | 14 | 243 | près de 191 000 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| lieux sur la carte | photos de lieux | suivis automatiquement | langues | espèces animales | emplacements d'animaux |
+
+Environ 67 % des lieux que l'on peut cocher sont suivis automatiquement. Les lieux qui sont seulement là pour être trouvés, comme les magasins et les arrêts de bus, ne sont pas comptés.
+
+- 🗺️ **Une carte qui se coche toute seule.** Les lieux sont sur la carte et la mini-carte du jeu, la plupart avec une photo. Vous ramassez quelque chose et, le plus souvent, la coche vient toute seule.
 - ✅ **Une checklist jusqu'au 100 %, et jusqu'au True 100%.** Voyez ce que le jeu attend encore de vous. True 100% ajoute les bonus que le jeu ne compte pas.
 - 🧭 **Better GPS.** Choisissez un lieu et le jeu montre le chemin. Ajoutez, si vous voulez, des flèches sur la route, des clignotants et le zoom de la mini-carte.
 - 🏆 **Succès.** Ils s'affichent pendant que vous jouez, avec le style et le son de votre choix. Votre port a les siens ? Désactivez ceux du mod.
@@ -42,11 +54,13 @@ Sans compte, sans internet, sans publicité. Le mod ne touche jamais à vos sauv
 
 ## Commencer en 3 étapes
 
-1. **Téléchargez** le mod (`local-interactive-<…>.zip`) et les photos (`local_achievements.pak`) depuis la [dernière version](https://github.com/Kindeeer/Local-Interactive/releases/latest).
-2. **Décompressez** le mod dans le dossier d'où vous lancez le jeu. Mettez les photos dans son dossier `mods`.
+1. **Téléchargez** le mod (`local-interactive-<…>.zip`) depuis la [dernière version](https://github.com/Kindeeer/Local-Interactive/releases/latest).
+2. **Décompressez**-le dans le dossier d'où vous lancez le jeu.
 3. **Lancez le jeu** en fenêtré sans bordure, chargez une partie et appuyez sur **F7** (ou sur le **bouton Xbox / PS** de la manette).
 
-**En un clic :** dans [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher), ouvrez **Mods**, cherchez **Local-Interactive** et appuyez sur **Install**.
+**Les photos sont facultatives.** Le mod fonctionne sans elles. Si vous les voulez, prenez `local_achievements.pak` sur la même page et mettez-le aussi dans le dossier `mods`.
+
+**En un clic :** dans [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher), ouvrez **Mods**, cherchez **Local-Interactive** et appuyez sur **Install**. Depuis la version 3.7.4, la page **Maps** du launcher utilise aussi les données de notre carte. Vous pouvez l'ouvrir sans lancer le jeu, et elle lit votre progression dans le mod.
 
 ## Ce que vous obtenez
 
@@ -103,6 +117,7 @@ Les lieux restants les plus proches sont aussi sur la boussole du jeu :
 - **Est-ce qu'il bloque les succès ?** Non. Il remarque seulement quand le jeu en signale un.
 - **Faut-il internet ou un compte ?** Non. Le mod n'envoie rien nulle part.
 - **Est-ce de la triche ?** Seule la téléportation en est une, et elle est désactivée tant que vous ne l'activez pas.
+- **Ai-je besoin de VISE ou de ViceHook ?** Non. Il faut seulement un port qui charge les mods DLL depuis son dossier `mods`, ou PengVIn sous Linux.
 - **Vous utilisez d'autres mods ?** [Voyez lesquels fonctionnent ensemble](COMPATIBILITY.md) (en anglais).
 
 ## Mettre à jour

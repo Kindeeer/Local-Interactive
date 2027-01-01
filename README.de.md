@@ -27,9 +27,21 @@
   <a href="https://github.com/Kindeeer/Local-Interactive/releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**Alles, was es in GTA VI zu tun gibt, auf der Karte des Spiels. Das meiste hakt sich beim Spielen selbst ab.**
+## Die Karte, die sich selbst abhakt
 
-- 🗺️ **Eine Karte, die sich selbst abhakt.** Über 10.000 Orte, die meisten mit Foto, auf Karte und Minikarte des Spiels. Du sammelst etwas ein, und meistens kommt der Haken von selbst.
+Alles, was es in GTA VI zu tun gibt, auf der Karte des Spiels. Ein kompletter Mod, um das Spiel abzuschließen: Karte, GPS, automatische Fortschrittsverfolgung, Erfolge, 100% und True 100%, Statistiken und ein zweiter Monitor.
+
+- **Eigenständiger Mod.** VISE oder ViceHook ist nicht nötig. Dein Port lädt ihn aus seinem Ordner `mods`.
+- **Liest direkt den Speicher des Spiels.** Dein Fortschritt kommt aus dem laufenden Spiel. Deine Spielstände werden nie geöffnet.
+- **Windows und Linux.** Unter Linux läuft er mit PengVIn, ohne den zweiten Monitor.
+
+| 10.800+ | ca. 9.100 | ca. 5.400 | 14 | 243 | fast 191.000 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| Orte auf der Karte | Fotos von Orten | automatisch erfasst | Sprachen | Tierarten | Orte mit Tieren |
+
+Etwa 67% der Orte, die man abhaken kann, werden automatisch erfasst. Orte, die nur zum Finden da sind, etwa Läden und Bushaltestellen, zählen dabei nicht mit.
+
+- 🗺️ **Eine Karte, die sich selbst abhakt.** Die Orte stehen auf Karte und Minikarte des Spiels, die meisten mit Foto. Du sammelst etwas ein, und meistens kommt der Haken von selbst.
 - ✅ **Eine Checkliste bis 100%, und bis True 100%.** Sieh, was das Spiel noch von dir will. True 100% ergänzt die Extras, die das Spiel nicht zählt.
 - 🧭 **Better GPS.** Such dir einen Ort aus, und das Spiel zeigt den Weg. Auf Wunsch mit Pfeilen auf der Straße, Blinkern und Minikarten-Zoom.
 - 🏆 **Erfolge.** Sie erscheinen beim Spielen, mit dem Aussehen und dem Ton deiner Wahl. Dein Port hat eigene? Schalte die des Mods aus.
@@ -42,11 +54,13 @@ Kein Konto, kein Internet, keine Werbung. Deine Spielstände werden nie angerüh
 
 ## Start in 3 Schritten
 
-1. **Lade** den Mod (`local-interactive-<…>.zip`) und die Fotos (`local_achievements.pak`) aus dem [neuesten Release](https://github.com/Kindeeer/Local-Interactive/releases/latest) herunter.
-2. **Entpacke** den Mod in den Ordner, aus dem du das Spiel startest. Lege die Fotos dort in den Ordner `mods`.
+1. **Lade** den Mod (`local-interactive-<…>.zip`) aus dem [neuesten Release](https://github.com/Kindeeer/Local-Interactive/releases/latest) herunter.
+2. **Entpacke** ihn in den Ordner, aus dem du das Spiel startest.
 3. **Starte das Spiel** im randlosen Fenster, lade einen Spielstand und drücke **F7** (oder die **Xbox- / PS-Taste** am Controller).
 
-**Mit einem Klick:** Öffne im [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) **Mods**, suche **Local-Interactive** und drücke **Install**.
+**Die Fotos sind optional.** Der Mod funktioniert ohne sie. Wenn du sie möchtest, lade auf derselben Seite `local_achievements.pak` herunter und lege die Datei auch in den Ordner `mods`.
+
+**Mit einem Klick:** Öffne im [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher) **Mods**, suche **Local-Interactive** und drücke **Install**. Seit Version 3.7.4 nutzt auch die Seite **Maps** im Launcher unsere Kartendaten. Du kannst die Karte ohne das Spiel öffnen, und sie liest deinen Fortschritt aus dem Mod.
 
 ## Was du bekommst
 
@@ -103,6 +117,7 @@ Die nächsten offenen Orte stehen auch am Kompass des Spiels:
 - **Blockiert er Erfolge?** Nein. Er bemerkt nur, wenn das Spiel einen meldet.
 - **Brauche ich Internet oder ein Konto?** Nein. Der Mod sendet nichts irgendwohin.
 - **Ist das Cheaten?** Nur der Teleport ist ein Cheat, und er ist aus, bis du ihn einschaltest.
+- **Brauche ich VISE oder ViceHook?** Nein. Du brauchst nur einen Port, der DLL-Mods aus seinem Ordner `mods` lädt, oder unter Linux PengVIn.
 - **Du nutzt andere Mods?** [Hier steht, welche zusammen funktionieren](COMPATIBILITY.md) (auf Englisch).
 
 ## Aktualisieren
