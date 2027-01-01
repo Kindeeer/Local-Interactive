@@ -2487,6 +2487,9 @@ pub(crate) struct Goal {
     /// What its own count cannot go under: what was found, or its steps
     /// ticked.
     floor: u32,
+    /// The game says the line is met (its listed steps may include missed
+    /// branches, so the shown count can be lower).
+    complete: bool,
 }
 
 /// What choosing a line does.
@@ -2536,21 +2539,28 @@ impl Goal {
         } else {
             (in_achievements(line, got).unwrap_or(0), false)
         };
-        // A coarse share or achievement cannot claim more than the listed
-        // steps and places done while some of them are still not done.
-        let found = if source == Source::Hand {
-            0
-        } else if detailed && total > 0 && visible < total {
-            game_visible
+        let complete = raw >= line.need
+            || visible >= line.need
+            || ticked.is_some_and(|n| n >= line.need);
+        // With the game's detailed lists, the shown count stays the listed
+        // items done; the game's share only says whether the line is met.
+        let (found, floor, have) = if detailed && total > 0 {
+            (game_visible, visible, visible.max(ticked.unwrap_or(0)))
         } else {
-            raw.max(game_visible)
+            let found = if source == Source::Hand {
+                0
+            } else {
+                raw.max(game_visible)
+            };
+            let floor = found.max(visible);
+            (found, floor, floor.max(ticked.unwrap_or(0)))
         };
-        let floor = found.max(visible);
         Goal {
             line,
-            have: floor.max(ticked.unwrap_or(0)).min(line.all),
+            have: have.min(line.all),
             found,
             floor,
+            complete,
         }
     }
 
@@ -2564,7 +2574,7 @@ impl Goal {
 
     /// The game's need is met.
     pub(crate) fn done(&self) -> bool {
-        self.have >= self.line.need
+        self.complete || self.have >= self.line.need
     }
 
     /// It counts things, one by one: not money.
@@ -3604,19 +3614,21 @@ mod tests {
     }
 
     #[test]
-    fn a_share_cannot_outrun_the_listed_items() {
-        // The game's optional tasks say 100%, but only the listed mission is
-        // done: the line's count follows the list, not the share.
+    fn the_game_completes_a_line_with_listed_items_still_missing() {
+        // The game's optional tasks say 100%, but only one listed mission is
+        // done: the shown count follows the list, while the share says done.
         let mut c = shares(&[("tasks", 100.0)]).unwrap();
         let Some(Mark::Mission(names)) = listed().steps[steps_of("tasks").start].mark else {
             panic!("a task");
         };
         c.missions.insert(names[0]);
-        assert_eq!(goal("tasks", Some(c), None, Source::Auto).have, 1);
+        let g = goal("tasks", Some(c), None, Source::Auto);
+        assert_eq!((g.have, g.done()), (1, true));
         // The same for a line counted by its places.
         let mut c = shares(&[("kenton", 100.0)]).unwrap();
         c.found.insert(0xdead_beef);
-        assert_eq!(goal("kenton", Some(c), None, Source::Auto).have, 0);
+        let g = goal("kenton", Some(c), None, Source::Auto);
+        assert_eq!((g.have, g.done()), (0, true));
     }
 
     #[test]
@@ -4981,6 +4993,7 @@ mod tests {
             },
             found: 0,
             floor: 0,
+            complete: done.contains(&line.key),
         };
         LINES.iter().map(goal).collect()
     }
