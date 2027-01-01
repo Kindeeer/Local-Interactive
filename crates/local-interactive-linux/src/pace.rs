@@ -1,9 +1,30 @@
 //! Whether the game goes on, by its clocks.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::clocks::{CLOCKS, Clocks, STANDS};
+
+/// The game's thread came to the mod, and when it was last seen to.
+static CAME: AtomicBool = AtomicBool::new(false);
+static SEEN: Mutex<Option<Instant>> = Mutex::new(None);
+/// So long without it, and it does not come any more.
+const GONE: Duration = Duration::from_secs(10);
+
+/// Each frame, on the game's thread: what is to be done there can be.
+pub fn came() {
+    CAME.store(true, Ordering::Release);
+}
+
+/// The game's thread came not long ago.
+pub fn comes() -> bool {
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if CAME.swap(false, Ordering::AcqRel) {
+        *seen = Some(Instant::now());
+    }
+    seen.is_some_and(|at| at.elapsed() < GONE)
+}
 
 struct State {
     clocks: Clocks,

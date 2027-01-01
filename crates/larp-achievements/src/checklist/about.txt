@@ -216,7 +216,11 @@ l.safes|A safe with money. Where the code is known, the card shows it.|Sejf z pi
 l.doors|A door with a keypad. Where the code is known, the card shows it.|Drzwi na kod. Jeśli kod jest znany, widać go na karcie.
 l.labs|A hidden drug lab of Tyrone's job: pink smoke gives it away.|Ukryte laboratorium z zadania Tyrone'a: zdradza je różowy dym.
 l.kirk|A figure carved into a tree. Kirk wants to know where it is.|Figura wyrzeźbiona na drzewie. Kirk chce wiedzieć, gdzie jest.
-l.stashes|Cash, drugs, weapons and diving gear lying around, free to take. What is inside can differ.|Gotówka, narkotyki, broń i sprzęt do nurkowania, które można po prostu zabrać. Zawartość bywa różna.
+l.stashes|Cash, drugs and loot lying around, free to take. What is inside can differ.|Gotówka, narkotyki i łupy, które można po prostu zabrać. Zawartość bywa różna.
+l.pickups|Weapons and tools lying around, free to take. They come back after a while.|Broń i narzędzia, które leżą na widoku i można je po prostu zabrać. Po pewnym czasie wracają.
+l.diving|Gear for diving, free to take. With it you can stay under water for a long time.|Sprzęt do nurkowania, który można po prostu zabrać. Z nim długo wytrzymasz pod wodą.
+l.outfits|Hats, masks, glasses and shirts you will not find in the usual shops.|Kapelusze, maski, okulary i koszulki, których nie ma w zwykłych sklepach.
+l.parachutes|Parachutes on towers and roofs, free to take. Put one on and jump.|Spadochrony na wieżach i dachach, które można po prostu zabrać. Załóż i skacz.
 l.vehicles|Cars, boats and aircraft that often stand at a set spot. Not always there: come back at another hour.|Auta, łodzie i maszyny latające, które często stoją w stałym miejscu. Nie zawsze tam są: wróć o innej godzinie.
 l.busstops|Stops of the city buses. Get on to ride along the line.|Przystanki autobusów miejskich. Wsiądź i przejedź się trasą.
 l.scoops|A Scoop container: break it open and see what is inside.|Kontener Scoop: otwórz go i sprawdź, co jest w środku.
@@ -238,6 +242,7 @@ l.mods|Repairs, paint and parts for your vehicle.|Naprawa, lakier i części do 
 l.spray|A new coat of paint: the police no longer know the car.|Nowy lakier: policja nie rozpozna auta.
 l.washes|Washes the dirt off your vehicle.|Zmywa brud z pojazdu.
 l.fuel|Fill up here.|Tu zatankujesz.
+l.pumps|Single pumps, at gas stations and elsewhere.|Pojedyncze dystrybutory, przy stacjach i w innych miejscach.
 l.chargers|Charges electric vehicles.|Ładuje pojazdy elektryczne.
 l.garages|A garage of your own for more vehicles.|Własny garaż na kolejne pojazdy.
 l.rentals|Rent a vehicle for a while.|Tu wypożyczysz pojazd.

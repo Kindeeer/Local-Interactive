@@ -45,6 +45,13 @@ fn went_up(was: &mut BTreeMap<u32, u8>, now: &BTreeMap<u32, u8>) -> BTreeMap<u32
     up
 }
 
+/// Whether the game has filled it (it is empty in its file).
+#[allow(dead_code)]
+pub(crate) fn filled(image: usize) -> bool {
+    let mut bytes = [0u8; ROWS * ROW];
+    read_into(image + LIST, &mut bytes) && rows(&bytes).is_some()
+}
+
 /// Looks at the list once a second for as long as the game runs.
 pub fn follow(image: usize) {
     let (mut was, mut seen) = (BTreeMap::new(), false);

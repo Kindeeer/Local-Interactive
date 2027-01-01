@@ -243,7 +243,7 @@ mod tests {
         let raid = of("encounter_412b12e4");
         assert_eq!(raid, vec![Some(Knows::Over(0xe412_2b41, None)); 6]);
         let car = of("encounter_33f1e1c7");
-        assert_eq!(car, vec![Some(Knows::Over(0x5dd5_2079, None)); 7]);
+        assert_eq!(car, vec![Some(Knows::Over(0x5dd5_2079, None)); 8]);
         // The gyms one can be a member of.
         assert_eq!(memberships().len(), 8);
     }

@@ -245,6 +245,7 @@ fn plays() {
         }
     }
     crate::loot::tick();
+    crate::theirs::tick();
     crate::opened::tick();
     crate::knows::tick();
 }
@@ -423,7 +424,9 @@ impl OverTheMinimap {
         let now = (|| {
             let area = layers::area().filter(|_| there)?;
             let shows = self.watch.shows()?;
-            Some((area, self.watch.look(RADAR_BEHIND)?, shows))
+            let map = self.watch.look(RADAR_BEHIND)?;
+            let near = crate::here::here().is_none_or(|from| map.seen_from_near(&from));
+            near.then_some((area, map, shows))
         })();
         let Some((area, map, shows)) = now else {
             self.hide();
@@ -507,6 +510,51 @@ fn maps() {
     }
 }
 
+/// The places near the player in a row at the game's compass, while it shows.
+fn compasses() {
+    /// (They move with the game's own, which turns at every frame.)
+    const EVERY: Duration = Duration::from_millis(7);
+    /// (Looked at anew so often though the player stands still: a place may
+    /// be done, or others chosen.)
+    const ANEW: Duration = Duration::from_millis(250);
+    let mut painted = Instant::now();
+    let mut ways = crate::game_map::Ways::default();
+    let mut row = page::Compass::default();
+    let mut sheet: (Vec<u32>, (u32, u32)) = Default::default();
+    let (mut last, mut signs) = (None, 0);
+    while !over() {
+        let area = layers::area()
+            .filter(|_| page::at_the_compass() && !page::game_stopped() && hands::in_front())
+            .filter(|_| crate::game_map::compass_shows());
+        let now = area.and_then(|area| Some((area, ways.look(RADAR_BEHIND)?)));
+        let Some((area, from)) = now else {
+            if last.take().is_some() {
+                layers::hide(Layer::Compass);
+                (sheet, signs) = Default::default();
+            }
+            ways.shut();
+            std::thread::sleep(MAP_ASKED);
+            continue;
+        };
+        if last != Some((area, from)) || painted.elapsed() >= ANEW {
+            painted = Instant::now();
+            let (x, y, w, h) = page::compass_place(area);
+            if sheet.1 != (w, h) {
+                row = page::Compass::default();
+                sheet = (vec![0; w as usize * h as usize], (w, h));
+            }
+            let now = row.draw(&from, area, &mut sheet.0, (w, h));
+            // (An empty one only takes the last places off.)
+            if now > 0 || signs > 0 {
+                layers::put(Layer::Compass, (x, y), (w, h), &sheet.0, false);
+            }
+            signs = now;
+            last = Some((area, from));
+        }
+        std::thread::sleep(EVERY);
+    }
+}
+
 /// Runs one of these on a thread of its own; a fault of ours in it begins it
 /// anew, a few times.
 fn keep(name: &'static str, layer: Option<Layer>, f: fn()) {
@@ -537,5 +585,6 @@ pub fn run() {
     keep("li-arrow", Some(Layer::Guide), guides);
     keep("li-card", Some(Layer::Corner), corners);
     keep("li-map", Some(Layer::Map), maps);
+    keep("li-compass", Some(Layer::Compass), compasses);
     keep("li-pad", None, hands::read_the_pad);
 }

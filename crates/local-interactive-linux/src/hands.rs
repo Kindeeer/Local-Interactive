@@ -432,7 +432,8 @@ fn used(p: &Pad) -> bool {
 }
 
 /// The page was shut with something held on the pad: it is not the game's
-/// until all is let go, for so long at the most.
+/// until all is let go, for so long at the most. (Its sticks and triggers;
+/// its buttons are kept by themselves, below.)
 static STILL_OURS: AtomicU64 = AtomicU64::new(0);
 const AT_MOST: u64 = 5000;
 
@@ -452,25 +453,41 @@ fn still_ours(p: Option<&Pad>) -> bool {
     still
 }
 
+/// So many pads the host tells of.
+const PADS: usize = 8;
+/// The buttons down on each as last told, and those of them that are kept
+/// from the game till they are let go. (By the pad: one that lies still
+/// beside it, as Steam's own does, has nothing held.)
+static DOWN: [AtomicU32; PADS] = [const { AtomicU32::new(0) }; PADS];
+static KEPT: [AtomicU32; PADS] = [const { AtomicU32::new(0) }; PADS];
+
+/// Of the buttons on a pad now, `down` the last time and `kept` from the game
+/// then, those to be kept: what went down while it was `taken` is, until it
+/// is let go, so that the press that shuts the page is none in the game.
+fn kept_of(buttons: u32, down: u32, kept: u32, taken: u32) -> u32 {
+    (kept | buttons & !down & taken) & buttons
+}
+
 /// The host tells of a pad, on its thread for that; what of it is kept from
 /// the game.
-pub fn on_gamepad(connected: bool, p: &Pad) -> u32 {
-    /// Buttons kept from the game for a place on its map, till let go.
-    static KEPT: AtomicU32 = AtomicU32::new(0);
-    static WAS: AtomicU32 = AtomicU32::new(0);
+pub fn on_gamepad(slot: u32, connected: bool, p: &Pad) -> u32 {
+    let ours = ours();
+    let all = if ours { u32::MAX } else { 0 };
+    let Some((down, kept)) = DOWN.get(slot as usize).zip(KEPT.get(slot as usize)) else {
+        return all;
+    };
     if !connected {
+        down.store(0, Ordering::Relaxed);
+        kept.store(0, Ordering::Relaxed);
         return 0;
     }
-    let on = as_the_pages(p.buttons);
-    SEEN.fetch_or(on, Ordering::Relaxed);
-    let was = WAS.swap(on, Ordering::Relaxed);
-    if still_ours(Some(p)) {
-        return u32::MAX;
-    }
-    let new = on & !was & page::over_buttons();
-    let kept = (KEPT.load(Ordering::Relaxed) | new) & on;
-    KEPT.store(kept, Ordering::Relaxed);
-    as_the_hosts(kept)
+    SEEN.fetch_or(as_the_pages(p.buttons), Ordering::Relaxed);
+    let was = down.swap(p.buttons, Ordering::Relaxed);
+    // (Without the page, those for a place pointed at on the game's map.)
+    let taken = all | as_the_hosts(page::over_buttons());
+    let now = kept_of(p.buttons, was, kept.load(Ordering::Relaxed), taken);
+    kept.store(now, Ordering::Relaxed);
+    all | now
 }
 
 /// Reads the pad often while it is the page's.
@@ -509,25 +526,33 @@ pub fn keep_from_the_game() {
 }
 
 /// The host hands the mouse, the pointer and what is typed to the mod while
-/// the page has them.
+/// the page has them. Asked for each time: another mod may have had them as
+/// the page opened. The pointer is out of the way of a pad.
 fn take_hold() {
     static HAS: AtomicBool = AtomicBool::new(false);
+    static REFUSED: AtomicBool = AtomicBool::new(false);
     let ours = ours();
-    if HAS.swap(ours, Ordering::Relaxed) == ours {
+    let changed = HAS.swap(ours, Ordering::Relaxed) != ours;
+    if !changed && !ours {
         return;
     }
     let Some(h) = host() else {
         return;
     };
     // SAFETY (all): the host's own functions.
-    if let Some(focus) = h.input.focus
-        && !unsafe { focus(h.input.ctx, ours) }
-        && ours
-    {
-        tracing::warn!("another mod has the keys and the mouse");
+    if let Some(focus) = h.input.focus {
+        let refused = !unsafe { focus(h.input.ctx, ours) } && ours;
+        if refused && !REFUSED.load(Ordering::Relaxed) {
+            tracing::warn!("another mod has the keys and the mouse");
+        }
+        REFUSED.store(refused, Ordering::Relaxed);
     }
     if let Some(cursor) = h.input.set_cursor_visible {
-        unsafe { cursor(h.input.ctx, ours) };
+        let by_mouse = matches!(last_input(), None | Some(LastInput::KeyboardMouse));
+        unsafe { cursor(h.input.ctx, ours && by_mouse && in_front()) };
+    }
+    if !changed {
+        return;
     }
     if let Some(want) = h.input_ext.set_want_text {
         unsafe { want(h.input_ext.ctx, ours) };
@@ -648,6 +673,23 @@ mod tests {
         assert_eq!(as_the_hosts(as_the_pages(all)), all);
         assert_eq!(as_the_pages(4 | 64), 0x1000 | page::PAD_UP);
         assert_eq!(as_the_pages(1 << 20), 0);
+    }
+
+    #[test]
+    fn the_press_that_shuts_the_page_is_none_in_the_game() {
+        const B: u32 = 8;
+        const X: u32 = 16;
+        // Down while the page has the pad, and held on as it shuts.
+        let kept = kept_of(B, 0, 0, u32::MAX);
+        assert_eq!(kept, B);
+        let kept = kept_of(B, B, kept, 0);
+        assert_eq!(kept, B);
+        // Another beside it is the game's. Let go, the next press is too.
+        assert_eq!(kept_of(B | X, B, kept, 0), B);
+        assert_eq!(kept_of(0, B, kept, 0), 0);
+        assert_eq!(kept_of(B, 0, 0, 0), 0);
+        // One held before the page opened stays the game's after it.
+        assert_eq!(kept_of(X, X, 0, u32::MAX), 0);
     }
 
     #[test]

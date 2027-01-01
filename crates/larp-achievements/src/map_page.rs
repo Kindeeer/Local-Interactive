@@ -14,8 +14,8 @@ use super::gui;
 use super::map::{self, CodeKind, EDGE, Row, Scene, View, cooldown};
 use super::paint::{self, Canvas, Rgb, mix};
 use super::{
-    BoardData, Device, Glyph, IconTheme, Item, Lang, PAD, accent_of, chevron, glyphs_now, guide,
-    more, own, pal, pressed_glyph, small_top, trip, went,
+    BoardData, Config, Device, Glyph, IconTheme, Item, Lang, PAD, accent_of, chevron, glyphs_now,
+    guide, more, own, pal, photos, pressed_glyph, small_top, trip, went,
 };
 
 /// A part of the page, in units: left, top, right, bottom.
@@ -64,11 +64,17 @@ fn photo_file(mut i: usize) -> &'static [u8] {
     let Some(pack) = super::pack::pack() else {
         return &[];
     };
+    let one = |file: &'static [u8], i: usize| {
+        let (from, len) = (word_of(file, 8 + i * 8), word_of(file, 12 + i * 8));
+        file.get(from..from + len).unwrap_or(&[])
+    };
+    if let Some((file, at)) = pack.larger(i) {
+        return one(file, at);
+    }
     for file in pack.files() {
         let n = word_of(file, 4);
         if i < n {
-            let (from, len) = (word_of(file, 8 + i * 8), word_of(file, 12 + i * 8));
-            return file.get(from..from + len).unwrap_or(&[]);
+            return one(file, i);
         }
         i -= n;
     }
@@ -78,10 +84,17 @@ fn photo_file(mut i: usize) -> &'static [u8] {
 const HEAD: usize = 20;
 
 pub(crate) fn blob(what: Blob) -> &'static [u8] {
+    if let Blob::Icon(i) = what
+        && let Some(own) = map::signs::own(i)
+    {
+        return own;
+    }
     let [tiles, _, icons, heats] = counts();
     let at = match what {
         Blob::Photo(i) => return photo_file(i),
         Blob::Icon(i) if i < icons => i,
+        // (After the file's own: the signs of the animals' points.)
+        Blob::Icon(i) => return map::herds::sign(i - icons),
         Blob::Heat(i) if i < heats => icons + i,
         _ => return &[],
     };
@@ -141,6 +154,7 @@ pub(crate) fn some_pictures() -> Vec<&'static [u8]> {
 }
 
 mod beside;
+mod compass;
 mod details;
 mod gps;
 mod mini;
@@ -151,12 +165,18 @@ mod rounds;
 mod signs;
 mod themes;
 mod tour;
-pub(crate) use beside::{filter_key, filter_sample, filter_switch, opener, over_filter_for};
+pub(crate) use beside::{
+    filter_again, filter_key, filter_sample, filter_switch, opener, over_filter_for, seek, sought,
+};
 pub use beside::{
     over_filter_open, over_filter_pointer, over_filter_wheel, over_input, over_map_is_shown,
     over_map_shown, over_open,
 };
+pub use compass::{Compass, compass_place};
+pub(crate) use compass::{compass_picture, compass_strip};
 pub(crate) use details::details_open;
+#[cfg(test)]
+pub(crate) use details::{cards_for_tests, list_for_tests, point_for_tests};
 pub use details::{over_buttons, over_key, over_place, over_shown, over_tick};
 pub(crate) use gps::{Shot, shot};
 pub use mini::{MiniMap, Shown, minimap_place};
@@ -166,7 +186,10 @@ pub(crate) use over::found_for_tests;
 pub use over::{Close, GameMap, OverMap};
 pub(crate) use panel::panel_sample;
 pub use signs::{Sign, Signs};
-pub(crate) use tour::{extras, icons, icons_near, news, news_newest, teleport_picture, tour};
+pub(crate) use tour::{
+    extras, herds_picture, icons, icons_near, kinds_near, list_picture, news, news_newest,
+    own_photo_picture, teleport_picture, tour,
+};
 
 /// The tiles and pictures looked at last, let go as the page closes.
 #[derive(Default)]
@@ -476,8 +499,8 @@ fn heat(px: &mut [u32], w: usize, cells: &[(u16, u16, u8)], look: &Look, k: f32)
 /// How a sign is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Style {
-    /// Nothing to be had there (a shop, a cash machine...): only its mark,
-    /// grey, with no tile under it.
+    /// Nothing to be had there (a shop, a cash machine...): never done, and
+    /// a little fainter on the map.
     pub(crate) service: bool,
     /// There again some time after it was had: a clock at its corner.
     pub(crate) again: bool,
@@ -504,11 +527,15 @@ impl Style {
     }
 }
 
-/// A service's mark, and what it is outlined with.
+/// A mark by itself, and what it is outlined with.
 const SERVICE: Rgb = [0xc8, 0xcc, 0xd4];
 const OUTLINE: Rgb = [0x22, 0x26, 0x2e];
 /// The tile of a token whose mark is white (or grey).
 const SLATE: Rgb = [0x4a, 0x55, 0x6e];
+
+/// So many pins are kept, and so many signs in a theme: more than there are
+/// kinds of places and of animals together.
+const KEPT_LOOKS: usize = 700;
 
 /// A sign's picture taken apart.
 struct Parts {
@@ -519,15 +546,22 @@ struct Parts {
     mark: paint::Icon,
     /// Whether it has no tile (all of it is on the token, smaller).
     bare: bool,
-    /// The service's: the mark, light grey and outlined dark.
+    /// The mark by itself, light grey and outlined dark: the themes' source.
     service: paint::Icon,
+    /// How large the two pictures are, in marks: each mark has the same room
+    /// about it, however large it was in the file.
+    room: f32,
 }
 
 fn parts(icon: usize) -> Option<Arc<Parts>> {
     if let Some(p) = with_kept(|k| k.parts.get(&icon).cloned()) {
         return Some(p);
     }
-    let made = Arc::new(taken_apart(&paint::read_picture(blob(Blob::Icon(icon)))?));
+    let mut made = taken_apart(&paint::read_picture(blob(Blob::Icon(icon)))?);
+    if let Some(own) = map::signs::colour(icon) {
+        made.colour = own;
+    }
+    let made = Arc::new(made);
     with_kept(|k| k.parts.insert(icon, made.clone()));
     Some(made)
 }
@@ -696,22 +730,54 @@ fn taken_apart(p: &paint::Icon) -> Parts {
         });
         (p.bgra.clone(), service.collect())
     };
-    let icon = |bgra: Vec<u8>| paint::Icon {
-        w: p.w,
-        h: p.h,
-        bgra,
-        kept: Default::default(),
+    // What is light in the second picture is the mark: it alone, in the
+    // middle of a square.
+    const ROUND: usize = 5;
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (i, px) in service.chunks_exact(4).enumerate() {
+        if px[3] > 127 && (!tiled || lum([px[2], px[1], px[0]]) > 110.0) {
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    if x0 >= x1 {
+        (x0, y0, x1, y1) = (0, 0, w, h);
+    }
+    let large = (x1 - x0).max(y1 - y0);
+    let side = large + ROUND * 2;
+    let icon = |from: Vec<u8>| {
+        let mut bgra = vec![0; side * side * 4];
+        let (dx, dy) = ((side - (x1 - x0)) / 2, (side - (y1 - y0)) / 2);
+        for y in 0..side {
+            for x in 0..side {
+                // (Of the file's picture: what is this far from the mark.)
+                let (Some(fx), Some(fy)) = ((x + x0).checked_sub(dx), (y + y0).checked_sub(dy))
+                else {
+                    continue;
+                };
+                if fx < w && fy < h {
+                    let (to, at) = ((y * side + x) * 4, (fy * w + fx) * 4);
+                    bgra[to..to + 4].copy_from_slice(&from[at..at + 4]);
+                }
+            }
+        }
+        paint::Icon {
+            w: side as u32,
+            h: side as u32,
+            bgra,
+            kept: Default::default(),
+        }
     };
     Parts {
         colour,
         mark: icon(mark),
         bare: !tiled,
         service: icon(service),
+        room: side as f32 / large as f32,
     }
 }
 
-/// A sign, `r` from its middle to its edge: a token, coloured, to be had, or
-/// a service's grey mark; with a clock at its corner when it is there again
+/// A sign, `r` from its middle to its edge: a token, coloured; with a clock at its corner when it is there again
 /// once had; faint when `grey`. In the theme chosen.
 pub(crate) fn sign(c: &mut Canvas, at: (f32, f32), r: f32, icon: usize, style: Style, grey: bool) {
     sign_in(super::config().icon_theme, c, at, r, icon, style, grey);
@@ -727,8 +793,10 @@ fn sign_in(
     style: Style,
     grey: bool,
 ) {
-    if theme != IconTheme::Usual {
-        if let Some(p) = themes::drawn(theme, icon, style.service, grey, r) {
+    // (The usual one's other shapes are worked out as the themes are.)
+    let shaped = map::signs::Shape::of(icon) != map::signs::Shape::Own;
+    if theme != IconTheme::Usual || shaped {
+        if let Some(p) = themes::drawn(theme, icon, grey, r) {
             let half = (p.w / 2) as f32;
             let (x, y) = (cx.floor() - half, cy.floor() - half);
             c.icon(x, y, p.w as f32, 0.0, &p, false);
@@ -741,40 +809,27 @@ fn sign_in(
     let Some(parts) = parts(icon) else {
         return;
     };
-    // (Its picture has some room around the sign.)
-    let whole = r * 2.0 * 96.0 / 84.0;
-    let put = |c: &mut Canvas, picture: &paint::Icon, side: f32| {
-        let side = side.round();
-        let (x, y) = ((cx - side / 2.0).round(), (cy - side / 2.0).round());
-        c.icon(x, y, side, 0.0, picture, grey);
-    };
-    if style.service {
-        put(c, &parts.service, whole * 0.8);
+    let s = r * 0.9;
+    let (x0, y0, x1, y1) = (cx - s, cy - s, cx + s, cy + s);
+    let (round, line) = (s * 0.42, (r * 0.11).max(1.5));
+    let low = r * 0.1;
+    c.shadow(x0, y0 + low, x1, y1 + low, round, r * 0.14, 0.35);
+    let (edge, colour) = if grey {
+        let [r, g, b] = parts.colour.map(f32::from);
+        let l = ((0.30 * r + 0.59 * g + 0.11 * b) * 0.55) as u8;
+        ([0x8c, 0x8c, 0x90], [l; 3])
     } else {
-        let s = r * 0.9;
-        let (x0, y0, x1, y1) = (cx - s, cy - s, cx + s, cy + s);
-        let (round, line) = (s * 0.42, (r * 0.11).max(1.5));
-        let low = r * 0.1;
-        c.shadow(x0, y0 + low, x1, y1 + low, round, r * 0.14, 0.35);
-        let (edge, colour) = if grey {
-            let [r, g, b] = parts.colour.map(f32::from);
-            let l = ((0.30 * r + 0.59 * g + 0.11 * b) * 0.55) as u8;
-            ([0x8c, 0x8c, 0x90], [l; 3])
-        } else {
-            ([0xff; 3], parts.colour)
-        };
-        let e = (r * 0.05).max(1.0);
-        c.rounded(x0 - e, y0 - e, x1 + e, y1 + e, round + e, OUTLINE);
-        c.rounded(x0, y0, x1, y1, round, edge);
-        let (x0, y0, x1, y1) = (x0 + line, y0 + line, x1 - line, y1 - line);
-        c.rounded(x0, y0, x1, y1, round - line, colour);
-        let side = if parts.bare {
-            (s - line) * 2.0 * 0.86 * 96.0 / 84.0
-        } else {
-            whole * 0.9
-        };
-        put(c, &parts.mark, side);
-    }
+        ([0xff; 3], parts.colour)
+    };
+    let e = (r * 0.05).max(1.0);
+    c.rounded(x0 - e, y0 - e, x1 + e, y1 + e, round + e, OUTLINE);
+    c.rounded(x0, y0, x1, y1, round, edge);
+    let (x0, y0, x1, y1) = (x0 + line, y0 + line, x1 - line, y1 - line);
+    c.rounded(x0, y0, x1, y1, round - line, colour);
+    let large = if parts.bare { 1.36 } else { 1.26 };
+    let side = (r * large * parts.room).round();
+    let (x, y) = ((cx - side / 2.0).round(), (cy - side / 2.0).round());
+    c.icon(x, y, side, 0.0, &parts.mark, grey);
     if style.again {
         clock(c, (cx + r * 0.72, cy + r * 0.72), r * 0.38);
     }
@@ -791,6 +846,78 @@ const NOTED: u8 = 1;
 const VISITED: u8 = 2;
 /// It is only somewhere in its circle, whose middle this sign is in.
 const VAGUE: u8 = 4;
+/// An animal seldom met, and one there is only one of: framed.
+const RARE: u8 = 8;
+const UNIQUE: u8 = 16;
+
+/// What is told of an animal at its sign.
+fn marks_of_herd(herd: &map::herds::Herd) -> u8 {
+    marks_of_seldom(herd.seldom())
+}
+
+fn marks_of_seldom(seldom: map::herds::Seldom) -> u8 {
+    match seldom {
+        map::herds::Seldom::Not => 0,
+        map::herds::Seldom::Rare => RARE,
+        map::herds::Seldom::Unique => UNIQUE,
+    }
+}
+
+/// A frame around what a pin shows, `side` across, close about its shape
+/// whatever the theme: `wide`, dark on both its sides. `squared`: its
+/// corners are as those of a square.
+fn framed(px: &mut [(u32, u32)], side: usize, wide: f32, rgb: Rgb, squared: bool) {
+    let line = (wide * 0.4).max(1.0);
+    let reach = (line * 2.0 + wide).ceil() as isize + 1;
+    let covers: Vec<f32> = px.iter().map(|p| 1.0 - p.1 as f32 / 256.0).collect();
+    // (A shadow is no part of the shape.)
+    let solid = |x: isize, y: isize| {
+        let inside = 0..side as isize;
+        let on = inside.contains(&x) && inside.contains(&y);
+        let much = if on {
+            covers[y as usize * side + x as usize]
+        } else {
+            0.0
+        };
+        (much > 0.6).then_some(much)
+    };
+    for i in 0..px.len() {
+        let (x, y) = ((i % side) as isize, (i / side) as isize);
+        let mut far = f32::MAX;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                if let Some(much) = solid(x + dx, y + dy) {
+                    let (dx, dy) = (dx.abs() as f32, dy.abs() as f32);
+                    let step = if squared { dx.max(dy) } else { dx.hypot(dy) };
+                    far = far.min(step + 0.5 - much);
+                }
+            }
+        }
+        if far <= 0.0 {
+            continue;
+        }
+        // How much of the pixel is nearer than that.
+        let within = |d: f32| (d + 0.5 - far).clamp(0.0, 1.0);
+        let (ring, all) = (
+            within(line + wide) - within(line),
+            within(line * 2.0 + wide),
+        );
+        if all <= 0.0 {
+            continue;
+        }
+        // (The sign's own edge stays over the frame.)
+        let under = 1.0 - covers[i];
+        let c = mix(DARK, rgb, (ring / all).clamp(0.0, 1.0));
+        let part = |by: u32, of: u8| {
+            let sum = (px[i].0 >> by & 0xff) as f32 + f32::from(of) * all * under;
+            (sum.round() as u32).min(255) << by
+        };
+        px[i] = (
+            part(16, c[0]) | part(8, c[1]) | part(0, c[2]),
+            (under * (1.0 - all) * 256.0).round() as u32,
+        );
+    }
+}
 
 /// What else is told of a place at its sign.
 fn marks(lists: &map::Lists, on: &map::circles::Circles, place: usize) -> u8 {
@@ -1012,6 +1139,11 @@ pub(crate) fn picture(d: &BoardData, s: &Scene, rect: Rect, k: f32) -> Option<Ca
             _ => None,
         };
         match (species, s.chosen) {
+            (of, None) if s.herd.is_some() && (s.focus || of.is_none()) => {
+                if let Some(h) = s.herd {
+                    met(&mut c, d, h.species, k);
+                }
+            }
             (Some(species), None) => met(&mut c, d, species, k),
             (Some(species), Some(_)) if !s.focus => met(&mut c, d, species, k),
             (_, Some(place)) => about(&mut c, d, s, place, k),
@@ -1122,6 +1254,10 @@ struct Pin {
     px: Vec<(u32, u32)>,
 }
 
+/// The frames of the animals there is only one of, and of the rare ones.
+const GOLD: Rgb = [0xff, 0xc8, 0x2e];
+const ICE: Rgb = [0x5c, 0xd6, 0xff];
+
 /// What a pin looks like.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Looks {
@@ -1136,7 +1272,8 @@ enum Looks {
         robbed: bool,
         cooling: bool,
         chosen: bool,
-        /// What else is told of it: [`NOTED`], [`VISITED`], [`VAGUE`].
+        /// What else is told of it: [`NOTED`], [`VISITED`], [`VAGUE`],
+        /// [`RARE`], [`UNIQUE`].
         marks: u8,
     },
     /// How many a pin stands for, beside it.
@@ -1151,7 +1288,7 @@ type PinKey = (Looks, u32, Rgb, (u8, IconTheme));
 const MOST: u32 = 100;
 
 /// How much of a service's sign shows, and of one done.
-const SERVICE_SHOWS: f32 = 0.75;
+const SERVICE_SHOWS: f32 = 0.92;
 const DONE_SHOWS: f32 = 0.4;
 /// And of the sign of what is only somewhere in its circle.
 const VAGUE_SHOWS: f32 = 0.5;
@@ -1228,6 +1365,11 @@ fn pin_at(
             let mut px = apart(&|c: &mut Canvas| {
                 sign_in(theme, c, (x, y), r, icon, style, false);
             })?;
+            if marks & (RARE | UNIQUE) != 0 {
+                let rgb = if marks & UNIQUE != 0 { GOLD } else { ICE };
+                let squared = matches!(theme, IconTheme::Pixelart | IconTheme::Brutalism);
+                framed(&mut px, side, (r * 0.14).max(1.5), rgb, squared);
+            }
             // Done: faint and grey; a service: a little faint.
             let grey = done || cooling;
             let shows = if grey {
@@ -1252,7 +1394,7 @@ fn pin_at(
                     *through = 256 - ((256 - *through) as f32 * shows).round() as u32;
                 }
             }
-            if done || robbed || cooling || marks != 0 {
+            if done || robbed || cooling || marks & (NOTED | VISITED | VAGUE) != 0 {
                 let mark = apart(&|c: &mut Canvas| {
                     if marks & VAGUE != 0 {
                         asked(c, (x, y), r);
@@ -1311,7 +1453,7 @@ fn pin_at(
     let made = Arc::new(Pin { side, px });
     with_kept(|kept| {
         // (While it is brought nearer the size changes all the time.)
-        if kept.pins.len() > 400 {
+        if kept.pins.len() > KEPT_LOOKS {
             kept.pins.clear();
         }
         kept.pins.insert(key, made.clone());
@@ -1374,6 +1516,7 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
         })
         .filter(|(_, (x, y))| (-out..look.w + out).contains(x) && (-out..look.h + out).contains(y))
         .collect();
+    herds(c, s, look, k, accent);
     let under = |g: &map::Bunch| g.done || s.lists.cooling.contains(&g.place);
     shown.sort_by(|(a, p), (b, q)| under(b).cmp(&under(a)).then(p.1.total_cmp(&q.1)));
     // (Asked for once each: there are hundreds of pins of a few looks.)
@@ -1410,6 +1553,54 @@ fn pins(c: &mut Canvas, d: &BoardData, s: &Scene, look: &Look, k: f32) {
         let as_set = (100, d.config.icon_theme);
         if let Some(p) = pin_at(looks(place, s.had.done(), true), r, k, accent, as_set) {
             put(c.words(), area, (x, y), &p);
+        }
+    }
+}
+
+/// The size of an animal's point, in units.
+const HERD: f32 = 14.0;
+
+/// The animals' points, under the places' pins: a sign, and how many it stands
+/// for; the chosen one with a ring.
+fn herds(c: &mut Canvas, s: &Scene, look: &Look, k: f32, accent: Rgb) {
+    if s.lists.herds.is_empty() {
+        return;
+    }
+    let first = counts()[2];
+    let area = (look.w as i32, look.h as i32);
+    let looks = |icon: usize, marks: u8| Looks::Sign {
+        icon,
+        style: Style {
+            service: false,
+            again: false,
+        },
+        done: false,
+        robbed: false,
+        cooling: false,
+        chosen: false,
+        marks,
+    };
+    let kn = k * super::config().icons();
+    // (As large however near the map is: there are over two hundred of them,
+    // and none has to be drawn again while it is brought nearer.)
+    let r = (HERD * kn * 4.0).round() / 4.0;
+    let size = (look.w / k, look.h / k);
+    let mut had: HashMap<Looks, Option<Arc<Pin>>> = HashMap::new();
+    for h in map::herds::herds(&s.lists.herds, look.view, size) {
+        let (x, y) = look.at(h.spot.x, h.spot.y);
+        if s.herd == Some(h.spot) {
+            c.disc(x, y, r * 1.28 + 1.8 * k, DARK);
+            c.disc(x, y, r * 1.28, accent);
+        }
+        let own = looks(first + h.sign(), marks_of_herd(&h));
+        if let Some(p) = had.entry(own).or_insert_with(|| pin(own, r, k, accent)) {
+            put(c.words(), area, (x, y), p);
+        }
+        if h.count > 1 {
+            let n = Looks::Count(h.count.min(MOST));
+            if let Some(p) = had.entry(n).or_insert_with(|| pin(n, 7.5 * kn, kn, accent)) {
+                put(c.words(), area, (x + r * 0.8, y + r * 0.8), p);
+            }
         }
     }
 }
@@ -1496,8 +1687,46 @@ pub(crate) fn signs_for_tests(
     c.words().to_vec()
 }
 
-/// Every sign in a theme as a token and as a service's, side by side, on the map's
-/// light grey and on the list's card: their pixels, and how wide.
+/// The animals' own signs in a theme as they are on the map, so many
+/// `across`: large, and beside it as large as there. How wide, and their
+/// pixels.
+#[cfg(test)]
+pub(crate) fn animals_signs_for_tests(theme: IconTheme, across: usize) -> (u32, Vec<u32>) {
+    const LARGE: f32 = 32.0;
+    const SMALL: f32 = 14.0;
+    let own = map::herds::own_for_tests();
+    let (cell, row) = (142.0, 96.0);
+    let area = (
+        (cell * across as f32) as i32,
+        (row * own.len().div_ceil(across) as f32) as i32,
+    );
+    let mut c = Canvas::new(area.0 as u32, area.1 as u32).unwrap();
+    c.fill([0x5c, 0x8f, 0x7c]);
+    for (i, &(species, sign)) in own.iter().enumerate() {
+        let looks = Looks::Sign {
+            icon: counts()[2] + sign,
+            style: Style {
+                service: false,
+                again: false,
+            },
+            done: false,
+            robbed: false,
+            cooling: false,
+            chosen: false,
+            marks: marks_of_seldom(map::herds::seldom(species)),
+        };
+        let x = (i % across) as f32 * cell;
+        let y = ((i / across) as f32 + 0.5) * row;
+        for (r, x) in [(LARGE, x + 48.0), (SMALL, x + 114.0)] {
+            let p = pin_at(looks, r, r / 14.0, ROBBED, (100, theme)).unwrap();
+            put(c.words(), area, (x, y), &p);
+        }
+    }
+    (area.0 as u32, c.words().to_vec())
+}
+
+/// Every sign in a theme as it is and grey, side by side, on the map's light
+/// grey and on the list's card: their pixels, and how wide.
 #[cfg(test)]
 pub(crate) fn every_sign_for_tests(theme: IconTheme, k: f32) -> (u32, Vec<u32>) {
     let icons = counts()[2];
@@ -1516,13 +1745,13 @@ pub(crate) fn every_sign_for_tests(theme: IconTheme, k: f32) -> (u32, Vec<u32>) 
     for i in 0..icons {
         let (x, y) = ((i % across) as f32 * cell, (i / across) as f32 * cell);
         for half in [0.0, w as f32 / 2.0] {
-            for (dx, service) in [(0.28, false), (0.72, true)] {
+            for (dx, grey) in [(0.28, false), (0.72, true)] {
                 let style = Style {
-                    service,
+                    service: false,
                     again: false,
                 };
                 let at = (half + x + cell * dx, y + cell / 2.0);
-                sign_in(theme, &mut c, at, 14.0 * k, i, style, false);
+                sign_in(theme, &mut c, at, 14.0 * k, i, style, grey);
             }
         }
     }
@@ -1594,26 +1823,26 @@ pub(crate) fn read_photo(bytes: &[u8]) -> Option<paint::Icon> {
     })
 }
 
-/// Four of the photos newer than the pack, from the `first` on, two by two,
+/// Four of the photos newer than the pack, `which` of them, two by two,
 /// `w` by `h`: read once, then as they were painted.
-pub(crate) fn newer_photos((w, h): (f32, f32), k: f32, first: usize) -> Option<Canvas> {
-    type Kept = ((u32, u32, usize, Rgb), Vec<u32>);
+pub(crate) fn newer_photos((w, h): (f32, f32), k: f32, which: [usize; 4]) -> Option<Canvas> {
+    type Kept = ((u32, u32, [usize; 4], Rgb), Vec<u32>);
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    let size = (w as u32, h as u32, first, pal().page);
+    let size = (w as u32, h as u32, which, pal().page);
     let mut cv = Canvas::new(size.0, size.1)?;
     if let Some((_, px)) = kept.as_ref().filter(|(of, _)| *of == size) {
         cv.words().copy_from_slice(px);
         return Some(cv);
     }
     cv.fill(pal().page);
-    let file = super::pack::NEWER;
     let gap = 8.0 * k;
     let (wide, high) = (((w - gap) / 2.0).floor(), ((h - gap) / 2.0).floor());
-    for i in 0..word_of(file, 4).saturating_sub(first).min(4) {
-        let of = 8 + (first + i) * 8;
-        let (from, len) = (word_of(file, of), word_of(file, of + 4));
-        let of = read_photo(file.get(from..from + len)?)?.covering(wide / high);
+    for (i, photo) in which.into_iter().enumerate() {
+        let Some(of) = newer_photo(photo) else {
+            continue;
+        };
+        let of = of.covering(wide / high);
         let (x, y) = ((i % 2) as f32, (i / 2) as f32);
         let px = (wide as u32, high as u32);
         let at = (x * (wide + gap), y * (high + gap));
@@ -1623,7 +1852,109 @@ pub(crate) fn newer_photos((w, h): (f32, f32), k: f32, first: usize) -> Option<C
     Some(cv)
 }
 
-/// A photo of the map's, as it is.
+/// One of the photos newer than the pack, by its number among them.
+pub(crate) fn newer_photo(i: usize) -> Option<paint::Icon> {
+    let file = super::pack::NEWER;
+    if i >= word_of(file, 4) {
+        return None;
+    }
+    let of = 8 + i * 8;
+    let (from, len) = (word_of(file, of), word_of(file, of + 4));
+    read_photo(file.get(from..from + len)?)
+}
+
+/// Photo `i` read: one of the map's, or of the player's own.
+pub(crate) fn photo_anew(i: usize) -> Option<paint::Icon> {
+    match photos::place(i) {
+        Some(_) => photos::read(i),
+        None => read_photo(blob(Blob::Photo(i))),
+    }
+}
+
+/// The player's own photos are others now: what was read of them goes.
+pub(crate) fn own_photos_changed() {
+    with_kept(|k| {
+        k.photos.retain(|(i, _)| photos::place(*i).is_none());
+        k.scaled.retain(|((i, ..), _)| photos::place(*i).is_none());
+    });
+}
+
+/// On photo `i`, whose top left corner is at `(x, y)`: that it is the
+/// player's own, where it is.
+pub(crate) fn own_label(c: &mut Canvas, of: &Config, i: usize, (x, y): (f32, f32), k: f32) {
+    if photos::place(i).is_some() {
+        label_mine(c, of, (x, y), k);
+    }
+}
+
+/// That label, in the colour and the shape of the theme, with a camera.
+fn label_mine(c: &mut Canvas, of: &Config, (x, y): (f32, f32), k: f32) {
+    let f = paint::font(12.5 * k, 600);
+    let text = checklist::word(of.lang, "@photo_mine");
+    let (m, high, camera) = (8.0 * k, 21.0 * k, 14.0 * k);
+    let left = m + camera + 5.0 * k;
+    let wide = left + c.width(text, f) + m;
+    let (x, y) = (x + 6.0 * k, y + 6.0 * k);
+    let back = accent_of(of);
+    let rgb = gui::on(back);
+    let r = match of.icon_theme {
+        IconTheme::Pixelart | IconTheme::Brutalism => 0.0,
+        IconTheme::Cyberpunk | IconTheme::Stamp => 3.0 * k,
+        _ => high / 2.0,
+    };
+    // (Its edge parts it from a photo of the same colour.)
+    let t = 1.5 * k;
+    c.rounded(x - t, y - t, x + wide + t, y + high + t, r + t.min(r), DARK);
+    c.rounded(x, y, x + wide, y + high, r, back);
+    camera_at(
+        c,
+        of.icon_theme,
+        (x + m, y + high / 2.0),
+        camera,
+        (rgb, back),
+    );
+    c.text(x + left, small_top(y + high / 2.0, f), text, f, rgb);
+}
+
+/// A camera `s` wide from `x`, its middle at `cy`, of `rgb` on `back`: of
+/// squares where the theme's icons are, with corners where they have them.
+pub(crate) fn camera_at(
+    c: &mut Canvas,
+    theme: IconTheme,
+    (x, cy): (f32, f32),
+    s: f32,
+    (rgb, back): (Rgb, Rgb),
+) {
+    let at = |v: f32| v * s / 14.0;
+    let (top, low) = (cy - at(4.0), cy + at(5.5));
+    let square = matches!(theme, IconTheme::Pixelart | IconTheme::Brutalism);
+    let r = match theme {
+        _ if square => 0.0,
+        IconTheme::Cyberpunk => at(0.8),
+        _ => at(2.2),
+    };
+    c.rounded(
+        x + at(4.0),
+        cy - at(6.0),
+        x + at(10.0),
+        cy,
+        r.min(at(1.4)),
+        rgb,
+    );
+    c.rounded(x, top, x + s, low, r, rgb);
+    let (mx, my) = (x + s / 2.0, (top + low) / 2.0);
+    if square {
+        for (half, rgb) in [(3.2, back), (1.4, rgb)] {
+            let half = at(half);
+            c.rect(mx - half, my - half, mx + half, my + half, rgb);
+        }
+    } else {
+        c.disc(mx, my, at(3.3), back);
+        c.disc(mx, my, at(1.6), rgb);
+    }
+}
+
+/// A photo, as it is.
 fn photo(i: usize) -> Option<Arc<paint::Icon>> {
     if let Some(p) = with_kept(|k| {
         k.photos
@@ -1633,7 +1964,7 @@ fn photo(i: usize) -> Option<Arc<paint::Icon>> {
     }) {
         return Some(p);
     }
-    let read = Arc::new(read_photo(blob(Blob::Photo(i)))?);
+    let read = Arc::new(photo_anew(i)?);
     with_kept(|k| {
         if k.photos.len() >= 4 {
             k.photos.remove(0);
@@ -1955,6 +2286,11 @@ pub(crate) fn perf_rows(lang: Lang, perf: &map::Perf) -> Rated {
     }
 }
 
+/// How wide the card of what a thing does is, and the one of what there is to
+/// take, in units.
+const PERF_WIDE: f32 = 250.0;
+const TAKE_WIDE: f32 = 318.0;
+
 /// How a vehicle or a weapon does, in a card of its own above the one of
 /// what it is, its right end at `right` and its foot at `bottom`: a bar of
 /// each, and the magazine and price as they are.
@@ -1969,7 +2305,7 @@ fn perf_card(
     if bars.is_empty() && more.is_empty() {
         return;
     }
-    let (wide, pad, pitch, plain) = (250.0 * k, 12.0 * k, 25.0 * k, 21.0 * k);
+    let (wide, pad, pitch, plain) = (PERF_WIDE * k, 12.0 * k, 25.0 * k, 21.0 * k);
     let tall = 2.0 * pad + pitch * bars.len() as f32 + plain * more.len() as f32 - 6.0 * k;
     let (x0, y0) = (right - wide, bottom - tall);
     card_under(c, (x0, y0, right, bottom), k);
@@ -2184,6 +2520,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         let tall = (CARD - 16.0) * k;
         let r = (x, y, x + tall * 16.0 / 9.0, y + tall);
         if put_photo(c, photos[0], r, 6.0 * k).is_some() {
+            own_label(c, &d.config, photos[0], (r.0, r.1), k);
             spots[1] = unit(r);
             if photos.len() > 1 {
                 let many = format!("1/{}", photos.len());
@@ -2310,10 +2647,9 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
     let what = of_what(lang, place);
     let y = top + 56.0 * k;
     let mut end = right;
-    // The place's tags have room here, and the three dots always: the words
-    // beside the other buttons go first.
+    // The place's tags have room here: the words beside the buttons go first.
     let tags = tags_width(c, lang, place, k, HAND_CARD).max(60.0 * k);
-    let keep = tags + more_width(c, d, k) + 14.0 * k;
+    let keep = tags + 14.0 * k;
     if spots[1].is_some() {
         // Under the tick: the photo can be looked at large.
         let word = checklist::word(lang, "@enlarge");
@@ -2334,9 +2670,19 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
             end = start - 14.0 * k;
         }
     }
-    let start = more_prompt(c, d, (end, y), k);
-    spots[6] = unit((start, y - 14.0 * k, end, y + 14.0 * k));
-    end = start - 14.0 * k;
+    if d.more.is_none() {
+        // What else can be done with it, over the card.
+        // (Clear of the card at the right.)
+        let beside = if !map::gangs::things(place).is_empty() {
+            TAKE_WIDE + 8.0
+        } else if p.steps().any(|s| map::perf(s).is_some()) {
+            PERF_WIDE + 8.0
+        } else {
+            0.0
+        };
+        let most = w - 2.0 * m - beside * k;
+        spots[6] = unit(more_prompt(c, d, (m, top - 8.0 * k), most, k));
+    }
     *SPOTS.lock().unwrap_or_else(PoisonError::into_inner) = spots;
     // What the game does not report is ticked by hand: said in a yellow
     // pill before what it is, not among what is said about it.
@@ -2382,7 +2728,7 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
         );
     }
     if let Some(at) = d.more {
-        more_list(c, d, place, at, (w - m, top - 8.0 * k), k);
+        more_list(c, d, place, at, (m, top - 8.0 * k), k);
     } else {
         take_card(c, lang, place, (w - m, top - 8.0 * k), (k, accent));
     }
@@ -2392,13 +2738,13 @@ fn about(c: &mut Canvas, d: &BoardData, s: &Scene, place: usize, k: f32) {
 const NOTE_IN: f32 = 20.0;
 
 /// The list of what else can be done with `place`, its row `at` chosen: over
-/// the card, its bottom right corner at `(right, bottom)`.
+/// the card, its bottom left corner at `(x, bottom)`.
 fn more_list(
     c: &mut Canvas,
     d: &BoardData,
     place: usize,
     at: usize,
-    (right, bottom): (f32, f32),
+    (x, bottom): (f32, f32),
     k: f32,
 ) {
     let (lang, accent) = (d.config.lang, accent_of(&d.config));
@@ -2418,10 +2764,10 @@ fn more_list(
         .map(|(i, w)| c.width(w, f) + inset(i))
         .fold(0.0, f32::max)
         + 36.0 * k;
-    let wide = wide.max(220.0 * k).min(right - 10.0 * k);
+    let wide = wide.max(220.0 * k).min(c.w as f32 - 2.0 * x);
     let (row, pad) = (38.0 * k, 6.0 * k);
     let tall = row * words.len() as f32 + 2.0 * pad;
-    let (x, y) = (right - wide, bottom - tall);
+    let (right, y) = (x + wide, bottom - tall);
     card_under(c, (x, y, right, bottom), k);
     let mut spots = Vec::new();
     for (i, word) in words.iter().enumerate() {
@@ -2472,7 +2818,7 @@ fn take_card(
     }
     let had = checklist::places_had();
     let (pad, edge) = (12.0 * k, 10.0 * k);
-    let wide = (318.0 * k).min(right - edge); // (The chosen icon, in the middle, stays free.)
+    let wide = (TAKE_WIDE * k).min(right - edge); // (The chosen icon, in the middle, stays free.)
     let (head_f, name_f, at_f) = (
         paint::font(13.0 * k, 600),
         paint::font(15.0 * k, 600),
@@ -2533,35 +2879,35 @@ fn take_card(
     *TAKE.lock().unwrap_or_else(PoisonError::into_inner) = spots;
 }
 
-/// How wide the dots of the three are, and with their button.
-const DOTS: f32 = 26.0;
-fn more_width(c: &mut Canvas, d: &BoardData, k: f32) -> f32 {
+/// What opens the list of what else can be done, and what is in it: its
+/// button (in the map), three dots and the words, its bottom left corner at
+/// `(x, bottom)`, no wider than `most`; returns where it is.
+fn more_prompt(c: &mut Canvas, d: &BoardData, (x, bottom): (f32, f32), most: f32, k: f32) -> Rect {
+    let (tall, pad, dots) = (36.0 * k, 12.0 * k, 30.0 * k);
     let g = more_button(d);
-    DOTS * k
-        + (g.as_ref()).map_or(0.0, |g| {
-            pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false) + 6.0 * k
-        })
-}
-
-/// Three dots and the button that opens the list of what else can be done,
-/// ending at `(right, cy)`; returns where they start.
-fn more_prompt(c: &mut Canvas, d: &BoardData, (right, cy): (f32, f32), k: f32) -> f32 {
-    let (g, wide) = (more_button(d), DOTS * k);
-    let gw = more_width(c, d, k) - wide;
-    let x = right - wide;
-    let rgb = if d.more.is_some() {
-        accent_of(&d.config)
-    } else {
-        pal().white
-    };
-    for i in 0..3 {
-        c.disc(x + (5.0 + 8.0 * i as f32) * k, cy, 2.4 * k, rgb);
-    }
-    let x = x - gw;
+    let gw = (g.as_ref()).map_or(0.0, |g| {
+        pressed_glyph(c, g, -1000.0, -1000.0, k * 0.9, false) + 9.0 * k
+    });
+    let word = more::told(d.config.lang);
+    // (In little room it is smaller before it is cut.)
+    let room = most - gw - dots - 2.0 * pad;
+    let long = c.width(word, paint::font(15.0 * k, 600));
+    let f = paint::font(15.0 * k * (room / long).clamp(0.8, 1.0), 600);
+    let word = c.fitted(word, f, room);
+    let wide = gw + dots + c.width(&word, f) + 2.0 * pad;
+    let r = (x, bottom - tall, x + wide, bottom);
+    card_under(c, r, k);
+    let (mut x, cy) = (x + pad, bottom - tall / 2.0);
     if let Some(g) = &g {
         pressed_glyph(c, g, x, cy, k * 0.9, false);
+        x += gw;
     }
-    x
+    for i in 0..3 {
+        let at = x + (3.0 + 8.0 * i as f32) * k;
+        c.disc(at, cy, 2.4 * k, accent_of(&d.config));
+    }
+    c.text(x + dots, small_top(cy, f), &word, f, pal().white);
+    r
 }
 
 /// A place's tags (`tag_pills`: ticked by hand, comes back) at the start
@@ -2698,6 +3044,7 @@ fn large(
     let tall = wide * 9.0 / 16.0;
     let (x, y) = (((w - wide) / 2.0).round(), ((h - tall) / 2.0).round());
     let _ = put_photo(c, photo, (x, y, x + wide, y + tall), 0.0);
+    own_label(c, &d.config, photo, (x + 6.0 * k, y + 6.0 * k), 1.3 * k);
     if n > 1 {
         let (r, cy) = (24.0 * k, y + tall / 2.0);
         let arrows = [(x + 12.0 * k + r, -1.0), (x + wide - 12.0 * k - r, 1.0)].map(|(cx, way)| {
@@ -2784,6 +3131,12 @@ fn region_found(c: &mut Canvas, found: (usize, usize), (right, cy): (f32, f32), 
     right - c.width(&part, of_f).max(c.width(&n, n_f)) - 12.0 * k
 }
 
+/// What the row of the lock says: also that it is on, which is why others
+/// are grey.
+fn lock_word(lang: Lang, on: bool) -> &'static str {
+    checklist::word(lang, if on { "@locked_layers" } else { "@lock_layers" })
+}
+
 /// A row of the map's list.
 pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
     let (w, k, cy) = (at.w, at.k, at.cy());
@@ -2817,7 +3170,7 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             c.disc(knob, cy, r - 2.5 * k, pal().white);
             let x = 42.0 * k;
             let room = right - wide - 12.0 * k - x;
-            let word = c.fitted(checklist::word(lang, "@lock_layers"), plain_f, room);
+            let word = c.fitted(lock_word(lang, *on), plain_f, room);
             c.text(x, small_top(cy, plain_f), &word, plain_f, pal().white);
         }
         Row::HideDone(on) => {
@@ -2827,8 +3180,12 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let word = c.fitted(checklist::word(lang, "@hide_done"), plain_f, right - x);
             c.text(x, small_top(cy, plain_f), &word, plain_f, white);
         }
-        Row::Whole { group, on } => {
-            let x0 = if group.is_some() { 10.0 * k } else { 0.0 };
+        Row::Whole { on, .. } | Row::WholeKind { on, .. } => {
+            let x0 = match row {
+                Row::Whole { group: None, .. } => 0.0,
+                Row::WholeKind { kind: Some(_), .. } => 22.0 * k,
+                _ => 10.0 * k,
+            };
             card(c, at, x0, pal().page, accent);
             // All the boxes ticked, or none.
             let (x, r) = (x0 + 21.0 * k, 5.0 * k);
@@ -3096,7 +3453,25 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             let name = c.fitted(map::sub_name(lang, p), name_f, end - x);
             c.text(x, small_top(cy, name_f), &name, name_f, pal().white);
         }
-        Row::Group { on, open, .. } | Row::Heats { on, open, .. } => {
+        Row::Heats { animals, on, open } => {
+            // (Under the heading of all the heat maps.)
+            card(c, at, 8.0 * k, pal().card, accent);
+            chevron(c, (30.0 * k, cy), 6.5 * k, *open, pal().white);
+            let key = if *animals {
+                "@heat_animals"
+            } else {
+                "@heat_vehicles"
+            };
+            let x = 50.0 * k;
+            let end = if *on > 0 {
+                count(c, &on.to_string(), accent)
+            } else {
+                right
+            };
+            let name = c.fitted(checklist::word(lang, key), name_f, end - x);
+            c.text(x, small_top(cy, name_f), &name, name_f, pal().white);
+        }
+        Row::Group { on, open, .. } | Row::Heatmaps { on, open } | Row::Herds { on, open } => {
             card(c, at, 0.0, pal().card, accent);
             chevron(c, (22.0 * k, cy), 7.0 * k, *open, pal().white);
             let (key, n) = match row {
@@ -3104,8 +3479,8 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
                     let g = &data.groups[*group];
                     (g.key, g.layers.len())
                 }
-                Row::Heats { animals: true, .. } => ("@heat_animals", 0),
-                _ => ("@heat_vehicles", 0),
+                Row::Herds { .. } => ("@animal_points", 0),
+                _ => ("@heatmaps", 0),
             };
             let x = 42.0 * k;
             let end = if n > 0 {
@@ -3153,11 +3528,18 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
             };
             c.text(x, small_top(cy, plain_f), &name, plain_f, rgb);
         }
-        Row::Kind { kind, on, open } => {
+        Row::Kind {
+            kind,
+            points,
+            on,
+            open,
+        } => {
             card(c, at, 0.0, pal().page, accent);
             chevron(c, (22.0 * k, cy), 6.0 * k, *open, pal().muted);
             let kind = &data.kinds[*kind];
-            let n = kind.species.len();
+            // Those with no spots have no row among the points.
+            let has = |i: &usize| !*points || map::herds::many(*i) > 0;
+            let n = kind.species.clone().filter(has).count();
             let end = if *on > 0 {
                 count(c, &format!("{on} / {n}"), accent)
             } else if d.filter == super::Filter::Checklist {
@@ -3175,17 +3557,23 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
         }
         Row::Species {
             species,
+            points,
             on,
             switch: true,
             ..
         } => {
             let of = &data.species[*species];
+            let many = if *points {
+                map::herds::many(*species)
+            } else {
+                of.n as usize
+            };
             if at.chosen {
                 card(c, at, 22.0 * k, pal().page, accent);
             }
             tick_box(c, (32.0 * k, cy), 17.0 * k, k, *on, accent);
             let x = 62.0 * k;
-            let end = count(c, &of.n.to_string(), pal().subtle);
+            let end = count(c, &many.to_string(), pal().subtle);
             let name = c.fitted(map::heat_name(lang, of.key), plain_f, end - x);
             let rgb = if *on || locked {
                 white
@@ -3249,6 +3637,34 @@ pub(crate) fn row(c: &mut Canvas, row: &Row, at: &At, d: &BoardData) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Of a pin none of which shows there is nothing, in every theme; the
+    /// more shows, the less is seen through it.
+    #[test]
+    fn a_pin_shows_as_much_as_set() {
+        let style = Style::of(0);
+        let sign = Looks::Sign {
+            icon: map::data().places[0].icon,
+            style,
+            done: true,
+            robbed: false,
+            cooling: false,
+            chosen: false,
+            marks: NOTED,
+        };
+        for theme in IconTheme::ALL {
+            for looks in [sign, Looks::Count(5)] {
+                let through = |much| {
+                    let p = pin_at(looks, 14.0, 1.0, [0x9b, 0x6d, 0xff], (much, theme)).unwrap();
+                    if much == 0 {
+                        assert!(p.px.iter().all(|&px| px == (0, 256)), "{theme:?}");
+                    }
+                    p.px.iter().map(|px| px.1).sum::<u32>()
+                };
+                assert!(through(0) > through(50) && through(50) > through(100));
+            }
+        }
+    }
 
     /// In a tag there is as much of it above its capitals as below them, on
     /// every screen.
@@ -3357,8 +3773,9 @@ mod tests {
         let [tiles, photos, icons, heats] = counts();
         assert_eq!(&FILE[..4], b"LMAP");
         let d = map::data();
-        assert!(d.layers.iter().all(|l| l.icon < icons));
-        assert!(d.places.iter().all(|p| p.icon < icons));
+        let had = |icon: usize| icon < icons || map::signs::own(icon).is_some();
+        assert!(d.layers.iter().all(|l| had(l.icon)));
+        assert!(d.places.iter().all(|p| had(p.icon)));
         let used = d.places.iter().flat_map(|p| p.photos.iter().copied());
         let used = used.chain(d.species.iter().filter_map(|s| s.photo)).max();
         assert_eq!(used, Some(photos - 1));
@@ -3412,17 +3829,15 @@ mod tests {
             );
         }
         assert!(style("bars").service && style("food").service && !style("story").service);
-        // A service's sign is its mark alone, with no tile: the fuel's
-        // corners and the middle of its tile's edge are clear.
+        // The mark by itself has no tile: the fuel's corners are clear.
         let fuel = d.layers.iter().find(|l| l.key == "fuel").unwrap().icon;
         let parts = parts(fuel).unwrap();
         assert!(!parts.bare);
-        let a = |x: usize, y: usize| parts.service.bgra[(y * 96 + x) * 4 + 3];
-        assert!(
-            [(8, 48), (48, 8), (88, 48), (48, 88), (12, 12)]
-                .iter()
-                .all(|&(x, y)| a(x, y) == 0)
-        );
+        let side = parts.service.w as usize;
+        let a = |x: usize, y: usize| parts.service.bgra[(y * side + x) * 4 + 3];
+        let last = side - 1;
+        let corners = [(0, 0), (last, 0), (0, last), (last, last)];
+        assert!(corners.iter().all(|&(x, y)| a(x, y) == 0));
         assert!(parts.service.bgra.chunks(4).filter(|p| p[3] > 200).count() > 400);
         // Its tile's colour is its token's.
         let [r, g, b] = parts.colour;

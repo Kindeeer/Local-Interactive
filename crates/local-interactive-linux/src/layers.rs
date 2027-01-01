@@ -10,6 +10,8 @@ use crate::abi::Overlay;
 /// The pictures, the lowest first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layer {
+    /// Our places at the game's compass.
+    Compass,
     /// Our places on the game's own map, or its minimap.
     Map,
     Corner,
@@ -17,7 +19,7 @@ pub enum Layer {
     Page,
     Notice,
 }
-const COUNT: usize = 5;
+const COUNT: usize = 6;
 
 /// Left, top, right and bottom.
 type Part = (u32, u32, u32, u32);

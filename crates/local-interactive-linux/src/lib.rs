@@ -10,7 +10,8 @@
 //! where it is not.
 //!
 //! Not here: the game standing still behind the page, its blurred picture
-//! there, the page on another screen, and icons the game draws itself.
+//! there, the page on another screen, photos of the places, and icons the
+//! game draws itself.
 
 mod abi;
 #[path = "../../local-achievements/src/clocks.rs"]
@@ -27,6 +28,13 @@ mod here;
 #[path = "../../local-achievements/src/knows.rs"]
 mod knows;
 mod layers;
+/// (A teleport chosen on the game's own map waits until the player leaves it:
+/// the mod presses nothing of the game's here.)
+mod leave {
+    pub fn runs() -> bool {
+        false
+    }
+}
 #[path = "../../local-achievements/src/list.rs"]
 mod list;
 #[path = "../../local-achievements/src/loot.rs"]
@@ -49,7 +57,10 @@ mod stats;
 #[allow(dead_code)]
 mod straight;
 #[path = "../../local-achievements/src/tele.rs"]
+#[allow(dead_code)]
 mod tele;
+#[path = "../../local-achievements/src/theirs.rs"]
+mod theirs;
 #[path = "../../local-achievements/src/trigger.rs"]
 mod trigger;
 
@@ -141,8 +152,11 @@ impl Host for Mod {
             page::on_game_map(false);
         }
     }
+    fn marks_at_once(&self) -> bool {
+        straight::will()
+    }
     fn teleports(&self) -> bool {
-        tele::can()
+        tele::can() && pace::comes()
     }
     fn teleport(&self, to: page::Teleport) {
         tele::want(to);
@@ -218,7 +232,9 @@ fn start(data: PathBuf, beside: Option<PathBuf>) {
         tracing::warn!(%why, "the mod's folder could not be made; nothing is kept");
     }
     let pack = page::PACK_FILE;
-    let places = [beside.as_deref(), Some(&data)];
+    // (Or among the mods, where the Windows mod has it beside its own file.)
+    let mods = beside.as_deref().and_then(Path::parent);
+    let places = [beside.as_deref(), Some(&data), mods];
     let places: Vec<PathBuf> =
         (places.into_iter().flatten().map(|d: &Path| d.join(pack))).collect();
     match page::open_pack(&places) {
@@ -260,6 +276,7 @@ unsafe extern "C" fn tick(_: usize, _: u32, _: f64, _: bool) {
                 std::thread::spawn(move || list::follow(image));
             }
         }
+        pace::came();
         hands::keep_from_the_game();
         straight::on_the_games_thread();
         loot::on_the_games_thread();
@@ -286,10 +303,15 @@ unsafe extern "C" fn on_mouse(_: usize, held: u8, dx: i32, dy: i32, wheel: i32) 
     guarded(false, || hands::on_mouse(u32::from(held), (dx, dy), wheel))
 }
 
-unsafe extern "C" fn on_gamepad(_: usize, _: u32, connected: bool, pad: *mut abi::Pad) -> u32 {
+unsafe extern "C" fn on_gamepad(
+    _: usize,
+    slot: u32,
+    connected: bool,
+    pad: *mut abi::Pad,
+) -> u32 {
     guarded(0, || {
         // SAFETY: the host's, for this call.
-        unsafe { pad.as_ref() }.map_or(0, |p| hands::on_gamepad(connected, p))
+        unsafe { pad.as_ref() }.map_or(0, |p| hands::on_gamepad(slot, connected, p))
     })
 }
 

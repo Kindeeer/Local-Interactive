@@ -84,3 +84,9 @@ impl Surface {
         }
     }
 }
+
+/// (No pictures of the game are taken here: `Host::photographs`.)
+#[cfg(not(windows))]
+pub(crate) fn write_jpeg(_: &std::path::Path, _: (u32, u32), _: &[u8]) -> bool {
+    false
+}

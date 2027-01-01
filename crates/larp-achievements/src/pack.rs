@@ -10,6 +10,10 @@
 //!
 //! Photos that came after the pack are few, and are in the program itself
 //! (`photos-new.bin`), so that nobody needs the whole pack again for them.
+//!
+//! The pack's last part (`photos-6.bin`) has larger ones for photos that are
+//! small in the others: which these are is in `photos-larger.txt`, in the
+//! same order. Without that part the small ones are shown.
 
 #[cfg(any(windows, test))]
 use std::path::Path;
@@ -23,12 +27,13 @@ pub const PACK_FILE: &str = "local_achievements.pak";
 const FORMAT: u32 = 1;
 /// The number of the data in it: one more each time the photos change, so
 /// that a pack of other data is not used.
-pub(crate) const DATA: u32 = 7;
-/// How many parts: so many files of photos.
-const PARTS: usize = 5;
-/// The data of 5.0.0 and its parts: the same photos in the same order, as
-/// JPEGs. Who has that pack can keep it.
-const BEFORE: (u32, usize) = (6, 8);
+pub(crate) const DATA: u32 = 8;
+/// How many parts: so many files of photos, the last one the larger ones.
+const PARTS: usize = 6;
+/// The data before and its parts: the same photos in the same order without
+/// the larger ones (5.1.0), and those as JPEGs (5.0.0). Who has one of these
+/// packs can keep it.
+const BEFORE: [(u32, usize); 2] = [(7, 5), (6, 8)];
 /// Where the parts start: a multiple of this.
 #[cfg(test)]
 const ALIGN: usize = 16;
@@ -36,6 +41,7 @@ const ALIGN: usize = 16;
 /// The parts of the pack in use.
 pub(crate) struct Pack {
     pub(crate) photos: Vec<&'static [u8]>,
+    larger: Option<&'static [u8]>,
 }
 
 impl Pack {
@@ -43,6 +49,21 @@ impl Pack {
     pub(crate) fn files(&self) -> impl Iterator<Item = &'static [u8]> {
         self.photos.iter().copied().chain([NEWER])
     }
+
+    /// The file with a larger one for photo `i`, and which of its photos.
+    pub(crate) fn larger(&self, i: usize) -> Option<(&'static [u8], usize)> {
+        let at = larger().binary_search(&i).ok()?;
+        self.larger.map(|file| (file, at))
+    }
+}
+
+/// The photos there is a larger one for, in order.
+fn larger() -> &'static [usize] {
+    static LARGER: OnceLock<Vec<usize>> = OnceLock::new();
+    LARGER.get_or_init(|| {
+        let all = include_str!("map/photos-larger.txt").lines();
+        all.filter_map(|l| l.parse().ok()).collect()
+    })
 }
 
 /// The photos newer than the pack, numbered on from its last.
@@ -113,8 +134,8 @@ fn parts(bytes: &'static [u8]) -> Result<Pack, String> {
     if format != Some(FORMAT as usize) {
         return Err(format!("format {format:?}, not {FORMAT}"));
     }
-    let many = [(DATA, PARTS), BEFORE]
-        .into_iter()
+    let many = (BEFORE.into_iter())
+        .chain([(DATA, PARTS)])
         .find(|(of, _)| data == Some(*of as usize))
         .map(|(_, many)| many)
         .ok_or_else(|| format!("data {data:?}, not {DATA}: a pack of another version"))?;
@@ -140,7 +161,15 @@ fn parts(bytes: &'static [u8]) -> Result<Pack, String> {
         }
         all.push(part);
     }
-    Ok(Pack { photos: all })
+    let larger = all.split_off(if data == Some(DATA as usize) {
+        PARTS - 1
+    } else {
+        many
+    });
+    Ok(Pack {
+        photos: all,
+        larger: larger.first().copied(),
+    })
 }
 
 /// The bytes of the file at `path`, mapped into memory to be read: the
@@ -194,6 +223,7 @@ const SOURCES: [&str; PARTS] = [
     "photos-3.bin",
     "photos-4.bin",
     "photos-5.bin",
+    "photos-6.bin",
 ];
 
 /// The pack made from the parts in `dir`.
@@ -244,7 +274,13 @@ mod tests {
         let two = made_of(&source()).unwrap();
         assert!(one == two, "the same data, the same file");
         let pack = parts(Box::leak(one.into_boxed_slice())).unwrap();
-        assert_eq!(pack.photos.len(), PARTS);
+        assert_eq!(pack.photos.len(), PARTS - 1);
+        // A larger one for each photo that is told to have one.
+        assert_eq!(word(pack.larger.unwrap(), 4), Some(larger().len()));
+        let all: usize = pack.files().map(|f| word(f, 4).unwrap()).sum();
+        assert!(larger().is_sorted_by(|a, b| a < b) && larger().last().unwrap() < &all);
+        assert_eq!(pack.larger(larger()[3]).unwrap().1, 3);
+        assert!(pack.larger(all).is_none());
     }
 
     #[test]
@@ -262,10 +298,20 @@ mod tests {
                 .unwrap()
                 .contains("another version")
         );
-        // The pack of 5.0.0 has its own number of parts.
-        let mut before = good.clone();
-        before[8..12].copy_from_slice(&BEFORE.0.to_le_bytes());
-        assert!(parts(leak(before)).err().unwrap().contains("not 8"));
+        // Those before have their own number of parts.
+        for (data, many) in BEFORE {
+            let mut before = good.clone();
+            before[8..12].copy_from_slice(&data.to_le_bytes());
+            let why = parts(leak(before.clone())).err().unwrap();
+            assert!(why.contains(&format!("not {many}")), "{why}");
+            // (As the one of 5.1.0 is: all but the larger ones.)
+            before[12..16].copy_from_slice(&(many as u32).to_le_bytes());
+            if many < PARTS {
+                let pack = parts(leak(before)).unwrap();
+                assert_eq!(pack.photos.len(), many);
+                assert!(pack.larger(larger()[0]).is_none());
+            }
+        }
         // Not a pack at all.
         assert!(parts(leak(b"PK\x03\x04 a zip, not a pack".to_vec())).is_err());
     }
@@ -300,7 +346,10 @@ mod tests {
         let at = std::env::var_os("LOCAL_ACHIEVEMENTS_OLD_PACK").expect("a path");
         let old = parts(map_file(Path::new(&at)).unwrap()).unwrap();
         let new = from_source();
-        assert_eq!((old.photos.len(), new.photos.len()), (BEFORE.1, PARTS));
+        assert_eq!(
+            (old.photos.len(), new.photos.len()),
+            (BEFORE[1].1, PARTS - 1)
+        );
         let all = |pack: &Pack| {
             let each = pack.photos.iter().copied().flat_map(|file| {
                 (0..word(file, 4).unwrap()).map(move |i| {

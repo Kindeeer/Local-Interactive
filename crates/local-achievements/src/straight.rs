@@ -149,6 +149,11 @@ pub fn can() -> bool {
     }
 }
 
+/// Whether it can, and will: it comes to where it is asked.
+pub fn will() -> bool {
+    can() && crate::pause::comes()
+}
+
 /// `to` is to be the destination; None: no more (one set stays).
 pub fn want(to: Option<At>) {
     let mut s = state();
@@ -270,6 +275,13 @@ pub fn on_the_games_thread() {
 /// game is not asked again.
 pub fn tick() -> Option<At> {
     let mut s = state();
+    if s.wanted.is_some() && !crate::pause::comes() {
+        // (It does not come for it: no fault of the function's.)
+        WAITS.store(false, Ordering::Release);
+        s.asked = None;
+        tracing::warn!("the game does not come to be asked for a destination");
+        return s.wanted.take();
+    }
     let (to, at, there) = s.asked?;
     if !there && at.elapsed() < WITHIN {
         return None;

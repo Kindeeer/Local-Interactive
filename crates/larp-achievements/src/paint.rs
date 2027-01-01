@@ -26,6 +26,10 @@ use gdi::{Surface, installed};
 pub(crate) use gdi::{load_icon, read_picture};
 #[cfg(any(not(windows), feature = "portable"))]
 pub(crate) use pictures::{load_icon, read_picture};
+#[cfg(windows)]
+pub(crate) use gdi::write_jpeg;
+#[cfg(not(windows))]
+pub(crate) use plain::write_jpeg;
 #[cfg(any(not(windows), feature = "portable"))]
 use plain::{Surface, installed};
 

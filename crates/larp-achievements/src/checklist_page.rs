@@ -778,7 +778,13 @@ pub(crate) fn trip_words(lang: super::Lang, trip: &trip::Row) -> (String, String
 
 /// The sign of a trip: a line between dots, on to the next (the route), or
 /// around to where it began (the tour).
-fn way_sign(c: &mut paint::Canvas, (cx, cy): (f32, f32), r: f32, around: bool, rgb: paint::Rgb) {
+pub(crate) fn way_sign(
+    c: &mut paint::Canvas,
+    (cx, cy): (f32, f32),
+    r: f32,
+    around: bool,
+    rgb: paint::Rgb,
+) {
     let t = r * 0.17;
     let dots: &[(f32, f32)] = if around {
         &[(0.0, -0.72), (0.72, 0.0), (0.0, 0.72), (-0.72, 0.0)]

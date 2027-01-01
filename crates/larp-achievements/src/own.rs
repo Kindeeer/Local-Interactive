@@ -460,6 +460,19 @@ pub(crate) fn copy_text() -> String {
     out
 }
 
+/// Whether what is kept as `name` is among those.
+pub(crate) fn copied(name: &str) -> bool {
+    [SETS_KEPT.name, NOTES_KEPT.name, VISITS_KEPT.name].contains(&name)
+}
+
+/// All of these for a copy; None when one could not be read this run.
+pub(crate) fn copy_whole() -> Option<String> {
+    let frozen = SETS_KEPT.held(|now| now.frozen)
+        || NOTES_KEPT.held(|now| now.frozen)
+        || VISITS_KEPT.held(|now| now.frozen);
+    (!frozen).then(copy_text)
+}
+
 /// Those that are a profile's own (`profile`), as text like that of a copy;
 /// None when one could not be read. (The sets of the filter are the same for
 /// all of them.)
@@ -487,6 +500,7 @@ pub(crate) fn profile_restored(text: &str) {
 }
 
 /// Whether there is nothing of the user's own.
+#[cfg(test)]
 pub(crate) fn none() -> bool {
     copy_text().lines().count() == 1
 }

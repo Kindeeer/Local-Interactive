@@ -257,7 +257,7 @@ fn card_picture(c: &Config, corner: &Corner, names: &[String], h: u32) -> Option
         What::Near(near) => near,
     };
     let key: CardKey = (
-        c.lang,
+        (c.lang, c.pattern),
         super::pal(),
         super::accent_of(c),
         c.nearby_range,
@@ -297,12 +297,19 @@ fn card_picture(c: &Config, corner: &Corner, names: &[String], h: u32) -> Option
     Some(image)
 }
 
-/// What a nearby card without its arrows is painted of: the language, the
-/// look, the accent, the range, its scale, and each place's name,
+/// What a nearby card without its arrows is painted of: the language and the
+/// pattern, the look, the accent, the range, its scale, and each place's name,
 /// how far (and up) it is, where, its layer (what its tag says, and whether
 /// it comes back: its pill), whether it is ticked by hand (its pill) and
 /// what its timer says.
-type CardKey = (Lang, super::Palette, paint::Rgb, u32, u32, Vec<CardRow>);
+type CardKey = (
+    (Lang, super::pattern::Pattern),
+    super::Palette,
+    paint::Rgb,
+    u32,
+    u32,
+    Vec<CardRow>,
+);
 
 /// A row of [`CardKey`].
 type CardRow = (
@@ -381,7 +388,12 @@ fn length(secs: u64) -> String {
 
 /// "+1.4%" (a comma where the language has).
 fn percent(lang: Lang, p: f32) -> String {
-    let t = format!("+{:.1}%", p.max(0.0));
+    format!("+{}", share(lang, p))
+}
+
+/// "1.4%", the same way.
+pub(super) fn share(lang: Lang, p: f32) -> String {
+    let t = format!("{:.1}%", p.max(0.0));
     let dot = matches!(
         lang,
         Lang::En | Lang::Ja | Lang::Ko | Lang::ZhHans | Lang::ZhHant
@@ -539,6 +551,16 @@ fn second_line(
     (far, tag)
 }
 
+/// The colours of the nearby card: on a pattern its faintest words are
+/// clearer, as the page's are.
+pub(super) fn card_words(c: &Config) -> super::Palette {
+    let mut pal = super::pal();
+    if c.pattern != super::pattern::Pattern::NONE && !super::gui::worn() {
+        pal.subtle = paint::mix(pal.subtle, pal.white, 0.3);
+    }
+    pal
+}
+
 /// The nearest places not done: a heading, then each with an arrow which
 /// way, its name (`names`, `names_of`), its timer where it runs (`told`,
 /// `timers_of`), how far, and what kind of thing it is at the right; and
@@ -551,11 +573,11 @@ fn nearby(
     with_marks: bool,
 ) -> Option<(paint::Canvas, Vec<guide::Mark>)> {
     let lang = c.lang;
-    let pal = super::pal();
+    let pal = card_words(c);
     let accent = super::accent_of(c);
     let (width, pad, row) = ((380.0 * k).round(), 14.0 * k, 46.0 * k);
     let height = (pad * 2.0 + 26.0 * k + near.len() as f32 * row + 20.0 * k).round();
-    let mut cv = super::gui::card(width, height, 16.0 * k, k, pal.pill_edge, pal.pill)?;
+    let mut cv = super::gui::patterned_card((width, height), 16.0 * k, k, c.pattern)?;
     let head_f = paint::font(14.0 * k, 700);
     let name_f = paint::font(16.0 * k, 600);
     let far_f = paint::font(13.0 * k, 400);
@@ -702,14 +724,18 @@ mod tests {
                 })
                 .collect()
         };
-        for h in [720, 1080, 2160] {
+        let patterned = Config {
+            pattern: super::super::pattern::Pattern::NONE.step(true),
+            ..c.clone()
+        };
+        for (h, c) in [(720, &c), (1080, &c), (2160, &c), (1440, &patterned)] {
             let every = if h == 1080 { 1 } else { 5 };
             for turn in (0..STEPS).step_by(every) {
                 let near = near(turn);
-                super::super::use_look(&c);
+                super::super::use_look(c);
                 let k = super::super::scale(h);
                 let told = [None, Some("Wraca za 1 h 12 min 00 s".to_owned()), None];
-                let (cv, _) = nearby(&c, k, (&near, &told), &names, true).unwrap();
+                let (cv, _) = nearby(c, k, (&near, &told), &names, true).unwrap();
                 let (w, ch) = (cv.w, cv.h);
                 let whole = cv.finish();
                 let corner = Corner {
@@ -718,7 +744,7 @@ mod tests {
                     told: told.to_vec(),
                 };
                 for _ in 0..2 {
-                    let kept = card_picture(&c, &corner, &names, h).unwrap();
+                    let kept = card_picture(c, &corner, &names, h).unwrap();
                     assert_eq!((kept.width, kept.height), (w, ch));
                     assert!(kept.pixels == whole, "{h} {turn}");
                 }

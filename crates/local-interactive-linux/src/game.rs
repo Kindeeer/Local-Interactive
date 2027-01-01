@@ -96,19 +96,90 @@ pub mod input {
 
 /// The same, for those that look through all of its memory.
 pub mod mem {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
     use super::{Region, abi, host};
 
-    /// Smaller memory regions are not the game's heaps, nor larger ones.
+    /// Smaller memory regions are not the game's heaps, nor larger ones. (Here
+    /// the game's own can be one of several GB.)
     const LEAST: usize = 1 << 16;
-    const MOST: usize = 1 << 32;
+    const MOST: usize = 1 << 36;
     /// (So that a host that says the same again and again ends it.)
     const ASKED: usize = 1 << 20;
 
     /// The game's own heaps: private memory it reads and writes, what is
-    /// next to each other as one.
+    /// next to each other as one. As the system lists it; where it does not,
+    /// as the host has it.
     pub(crate) fn regions() -> Vec<(usize, usize)> {
+        let listed = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        let listed = in_the_list(&listed);
+        if listed.is_empty() {
+            of_the_host()
+        } else {
+            listed
+        }
+    }
+
+    /// Of `/proc/self/maps`: memory with no file behind it, the heap and the
+    /// stack, and the game's own, which is a memfd's. A file's or a device's
+    /// (`/dmabuf:` and the like) is left out, as what is mapped is on Windows.
+    fn in_the_list(text: &str) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for line in text.lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(at), Some(may)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            // (After its offset, its device and its inode.)
+            let own = match fields.nth(3) {
+                None => true,
+                Some(name) => matches!(name, "[heap]" | "[stack]") || name.starts_with("/memfd:"),
+            };
+            let number = |t: &str| usize::from_str_radix(t, 16).ok();
+            let ends = (at.split_once('-')).and_then(|(a, b)| Some((number(a)?, number(b)?)));
+            let Some((base, end)) = ends.filter(|_| own && may.starts_with("rw")) else {
+                continue;
+            };
+            let long = end.saturating_sub(base);
+            if long == 0 || long > MOST {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if last.0 + last.1 == base => last.1 += long,
+                _ => out.push((base, long)),
+            }
+        }
+        out.retain(|r| r.1 >= LEAST);
+        out
+    }
+
+    #[test]
+    fn the_games_memory_is_in_the_list() {
+        let text = "\
+00400000-00500000 r-xp 00000000 08:02 173521      /usr/bin/pengvin
+00500000-00600000 rw-p 00100000 08:02 173521      /usr/bin/pengvin
+01000000-01100000 rw-p 00000000 00:00 0           [heap]
+10000000-10100000 rw-p 00000000 00:00 0
+10100000-10200000 rw-p 00000000 00:00 0
+10200000-10300000 r--p 00000000 00:00 0
+20000000-20001000 rw-p 00000000 00:00 0
+200000000-400000000 rw-s 00000000 00:01 2048      /memfd:title (deleted)
+500000000-500100000 rw-s 00000000 00:0e 77        /dmabuf:
+600000000-600100000 rw-s 00000000 00:06 90        /dev/nvidiactl
+7ffc00000000-7ffc00100000 rw-p 00000000 00:00 0   [stack]
+not a line
+";
+        let is = [
+            (0x100_0000, 0x10_0000),
+            (0x1000_0000, 0x20_0000),
+            (0x2_0000_0000, 0x2_0000_0000),
+            (0x7ffc_0000_0000, 0x10_0000),
+        ];
+        assert_eq!(in_the_list(text), is);
+        assert!(in_the_list("").is_empty());
+    }
+
+    fn of_the_host() -> Vec<(usize, usize)> {
         let mut out: Vec<(usize, usize)> = Vec::new();
         let Some((ctx, query)) = host().and_then(|h| Some((h.regions.ctx, h.regions.query?)))
         else {
@@ -147,6 +218,35 @@ pub mod mem {
 
     pub(crate) fn copy(base: usize, to: &mut [u8]) -> bool {
         super::input::read_into(base, to)
+    }
+
+    /// (How much of the memory a look left out: none of it here.)
+    pub(crate) static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
+
+    /// (On Windows only what is in the PC's memory.)
+    pub(crate) fn copy_present(base: usize, to: &mut [u8]) -> bool {
+        copy(base, to)
+    }
+
+    /// The PC's memory in bytes: what is free of it, and all.
+    pub(crate) fn free_ram() -> (u64, u64) {
+        free_in(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default())
+    }
+
+    fn free_in(text: &str) -> (u64, u64) {
+        let of = |name: &str| {
+            let line = text.lines().find_map(|l| l.strip_prefix(name))?;
+            line.split_whitespace().next()?.parse::<u64>().ok()
+        };
+        let bytes = |name| of(name).unwrap_or(0) << 10;
+        (bytes("MemAvailable:"), bytes("MemTotal:"))
+    }
+
+    #[test]
+    fn the_free_memory_is_read() {
+        let text = "MemTotal:       32765432 kB\nMemFree:  1 kB\nMemAvailable:   20000000 kB\n";
+        assert_eq!(free_in(text), (20_000_000 << 10, 32_765_432 << 10));
+        assert_eq!(free_in(""), (0, 0));
     }
 
     /// This thread goes on behind the game's.
@@ -242,6 +342,10 @@ pub mod mem {
 
 /// Icons of ours the game draws itself: not here.
 pub mod icons {
+    /// Whether the game's own table of them is where it is known to be.
+    pub fn can() -> bool {
+        crate::straight::can()
+    }
     pub fn place_of(_: u32) -> Option<usize> {
         None
     }

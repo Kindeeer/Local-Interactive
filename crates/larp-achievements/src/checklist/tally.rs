@@ -227,6 +227,12 @@ fn counts() -> BTreeMap<&'static str, u32> {
     goals().0.iter().map(|g| (g.line.key, g.have)).collect()
 }
 
+/// All of the save was found: what the game tells more from now on is done
+/// from now on.
+pub(crate) fn settled() -> bool {
+    with(|t| t.seen.is_some() && t.settling.is_none())
+}
+
 /// The game told its counts: what rose since it last told, each line with
 /// what the notice shows. Nothing the first time after a save is loaded,
 /// nor (for a while) until all of it was found (`whole`): what a later look

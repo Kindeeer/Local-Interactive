@@ -32,6 +32,8 @@ pub(crate) const THERE: f32 = 1.0;
 const WAITS: u8 = 0;
 const SET: u8 = 1;
 const NOT_SET: u8 = 2;
+/// (Not asked for yet: the player was too near as the guiding began.)
+const TOO_NEAR: u8 = 3;
 static GAME_MAP: AtomicU8 = AtomicU8::new(WAITS);
 /// Where the place chosen on the page is, as the host was told of it.
 static AIMED: Mutex<Option<(f32, f32)>> = Mutex::new(None);
@@ -100,9 +102,11 @@ pub(super) fn go_to(place: usize, me: Option<Here>) {
 
 /// `place`, guided to, is to be set on the game's map where it shows now.
 fn mark_it(place: usize, me: Option<Here>) {
-    GAME_MAP.store(WAITS, Ordering::Release);
+    let marked = marks_for(place, me);
+    let stands = if marked { WAITS } else { TOO_NEAR };
+    GAME_MAP.store(stands, Ordering::Release);
     let at = map::circles::shown_at(place);
-    host().mark(marks_for(place, me).then_some(at));
+    host().mark(marked.then_some(at));
     TOLD.store(true, Ordering::Release);
 }
 
@@ -297,8 +301,14 @@ pub fn guide_now(me: Option<Here>) -> Option<Arrow> {
         stop("the player is there");
         return None;
     }
-    if GAME_MAP.load(Ordering::Acquire) == SET {
-        return None;
+    match GAME_MAP.load(Ordering::Acquire) {
+        SET => return None,
+        // Begun close by, and the player went away from it: the game shows
+        // the way from here on.
+        TOO_NEAR if marks_for(place, Some(me)) && host().marks_at_once() => {
+            mark_it(place, Some(me));
+        }
+        _ => {}
     }
     let step = std::f32::consts::TAU / f32::from(STEPS);
     let turn = (turn / step).round().rem_euclid(f32::from(STEPS)) as u16;

@@ -4,17 +4,16 @@
 
 use super::*;
 use crate::IconTheme;
+use map::signs::Shape;
 
 /// A mark's field is so many points across, and so many of them are around
 /// the mark, for what is drawn beside it.
 const FIELD: usize = 112;
 const AROUND: usize = 8;
 const MARK: f32 = (FIELD - 2 * AROUND) as f32;
-/// Pixel art is so many squares across, and its mark so many (a service's
-/// has no tile, and is larger).
-const SQUARES: usize = 22;
-const MARK_SQUARES: usize = 14;
-const SERVICE_SQUARES: usize = 18;
+/// Pixel art is so many squares across, and its mark so many.
+const SQUARES: usize = 28;
+const MARK_SQUARES: usize = 20;
 
 const WHITE: Rgb = [0xff; 3];
 const BLACK: Rgb = [0; 3];
@@ -27,7 +26,7 @@ struct Mark {
 }
 
 impl Mark {
-    /// Of the picture a service has: light on dark. `filled`: its outline
+    /// Of the mark's own picture: light on dark. `filled`: its outline
     /// alone tells what it is, not what is light in it.
     fn of(parts: &Parts, filled: bool) -> Mark {
         let p = &parts.service;
@@ -70,26 +69,32 @@ impl Mark {
                 at(x, y)
             })
             .collect();
-        let far = (0..FIELD * FIELD)
-            .map(|i| {
-                let (x, y) = ((i % FIELD) as isize, (i / FIELD) as isize);
-                let n = AROUND as isize;
-                let mut far = AROUND as f32;
-                for dy in -n..=n {
-                    for dx in -n..=n {
-                        let (nx, ny) = (x + dx, y + dy);
-                        let inside = 0..FIELD as isize;
-                        if inside.contains(&nx)
-                            && inside.contains(&ny)
-                            && cover[ny as usize * FIELD + nx as usize] > 0.5
-                        {
-                            far = far.min((dx as f32).hypot(dy as f32));
-                        }
-                    }
+        // How far: from the nearest of its points that are at its edge.
+        let on = |x: isize, y: isize| {
+            let inside = 0..FIELD as isize;
+            inside.contains(&x)
+                && inside.contains(&y)
+                && cover[y as usize * FIELD + x as usize] > 0.5
+        };
+        let mut far = vec![AROUND as f32; FIELD * FIELD];
+        for i in 0..FIELD * FIELD {
+            let (x, y) = ((i % FIELD) as isize, (i / FIELD) as isize);
+            if !on(x, y) {
+                continue;
+            }
+            far[i] = 0.0;
+            if on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1) {
+                continue;
+            }
+            let n = AROUND as isize;
+            let last = FIELD as isize - 1;
+            for ny in (y - n).max(0)..=(y + n).min(last) {
+                for nx in (x - n).max(0)..=(x + n).min(last) {
+                    let to = &mut far[ny as usize * FIELD + nx as usize];
+                    *to = to.min(((nx - x) as f32).hypot((ny - y) as f32));
                 }
-                far
-            })
-            .collect();
+            }
+        }
         Mark { cover, far }
     }
 
@@ -220,12 +225,41 @@ fn inked(u: f32, v: f32) -> f32 {
 }
 
 /// What a tile is at one of its points. (Pixel art is `squares`.)
-fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) -> Dab {
+fn tile(
+    theme: IconTheme,
+    mark: &Mark,
+    (own, bare): (Rgb, bool),
+    icon: usize,
+    at: (f32, f32),
+) -> Dab {
     const PLAIN: Rgb = [0x98, 0xa0, 0xae];
     let (u, v) = at;
     let mut d = Dab::default();
+    let shape = Shape::of(icon);
+    let room = shape.room();
+    // From the tile's edge: `own` when it is of the theme's own shape.
+    let edge_of = |at: (f32, f32), inset: f32, own: f32| match (shape, theme) {
+        (Shape::Own, _) => own,
+        // (Theirs is a circle already.)
+        (Shape::Circle, IconTheme::Sunset | IconTheme::Stamp | IconTheme::Minimal) => {
+            square(at, inset + 0.03, 0.09)
+        }
+        _ => shape.far(at, inset),
+    };
     match theme {
-        IconTheme::Usual | IconTheme::Pixelart => {}
+        IconTheme::Pixelart => {}
+        IconTheme::Usual => {
+            let far = |at: (f32, f32), inset: f32| edge_of(at, inset, square(at, inset, 0.17));
+            d.lay(BLACK, 0.35 * soft(far((u, v - 0.045), 0.07), 0.06));
+            d.on(OUTLINE, far(at, 0.0) < -0.06);
+            d.on(WHITE, far(at, 0.0) < -0.085);
+            d.on(own, far(at, 0.0) < -0.13);
+            let large = 0.56 * room;
+            if bare {
+                d.on(DARK, mark.at(at, large).1 < 0.03);
+            }
+            d.lay(if bare { WHITE } else { DARK }, mark.at(at, large).0);
+        }
         IconTheme::Cyberpunk => {
             const NIGHT: Rgb = [10, 11, 18];
             const YELLOW: Rgb = [252, 238, 10];
@@ -233,16 +267,18 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
             // A square, two of its corners cut off.
             let (a, cut) = (0.11, 0.2);
             let across = (u + v - 1.0).abs() - (1.0 - 2.0 * a - cut);
-            let edge = square(at, a, 0.0).max(across * std::f32::consts::FRAC_1_SQRT_2);
+            let cut = square(at, a, 0.0).max(across * std::f32::consts::FRAC_1_SQRT_2);
+            let edge = edge_of(at, a - 0.02, cut);
             d.lay(c, 0.85 * soft(edge, 0.1));
             d.on(c, edge < 0.0);
             d.on(NIGHT, edge < -0.035);
             d.on([22, 26, 40], edge < -0.06 && (v / 0.055).fract() < 0.22);
-            let large = 0.56;
+            let large = 0.56 * room;
             d.lay([255, 0, 110], mark.at((u + 0.028, v), large).0);
             d.lay([0, 240, 255], mark.at((u - 0.028, v), large).0);
             d.lay(YELLOW, mark.at(at, large).0);
-            let bar = (0.59..0.73).contains(&u) && (0.815..0.85).contains(&v);
+            let bar =
+                shape == Shape::Own && (0.59..0.73).contains(&u) && (0.815..0.85).contains(&v);
             d.on(YELLOW, bar);
         }
         IconTheme::Brutalism => {
@@ -250,9 +286,15 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
             let c = strong(own, 1.7, 1.35, [0xf2; 3]);
             let c = paint::mix(c, [0xb9, 0xbb, 0xbd], 0.55);
             let within = |from: f32, to: f32| (from..to).contains(&u) && (from..to).contains(&v);
-            d.on(BLACK, within(0.18, 0.937) || within(0.09, 0.847));
-            d.on(c, within(0.165, 0.772));
-            d.lay(BLACK, mark.at((u + 0.0315, v + 0.0315), 0.54).0);
+            if shape == Shape::Own {
+                d.on(BLACK, within(0.18, 0.937) || within(0.09, 0.847));
+                d.on(c, within(0.165, 0.772));
+            } else {
+                let far = |by: f32| shape.far((u + by, v + by), 0.09);
+                d.on(BLACK, far(-0.0585) < 0.0 || far(0.0315) < 0.0);
+                d.on(c, far(0.0315) < -0.075);
+            }
+            d.lay(BLACK, mark.at((u + 0.0315, v + 0.0315), 0.54 * room).0);
         }
         IconTheme::Sunset => {
             const NIGHT: Rgb = [28, 10, 48];
@@ -262,8 +304,9 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
                 [240, 60, 150],
                 [110, 40, 170],
             ];
-            let edge = circle(at, 0.1);
-            d.lay(BLACK, 0.45 * soft(circle((u, v - 0.03), 0.1), 0.08));
+            let far = |at: (f32, f32)| edge_of(at, 0.1, circle(at, 0.1));
+            let edge = far(at);
+            d.lay(BLACK, 0.45 * soft(far((u, v - 0.03)), 0.08));
             d.on(NIGHT, edge < 0.015);
             d.on(strong(own, 1.35, 1.25, PLAIN), edge < 0.0);
             d.on(NIGHT, edge < -0.05);
@@ -277,15 +320,16 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
                 let i = t as usize;
                 d.lay(mix(SKY[i], SKY[i + 1], t.fract()), 1.0);
             }
-            let around = mark.at((u, v - 0.012), 0.5).1;
+            let around = mark.at((u, v - 0.012), 0.5 * room).1;
             d.on([40, 8, 60], around < 0.02);
-            d.lay(WHITE, mark.at(at, 0.5).0);
+            d.lay(WHITE, mark.at(at, 0.5 * room).0);
         }
         IconTheme::Comic => {
             const INK: Rgb = [15, 15, 20];
             let c = strong(own, 1.6, 1.4, PLAIN);
-            d.on(BLACK, square((u - 0.04, v - 0.04), 0.1, 0.12) < 0.0);
-            let edge = square(at, 0.1, 0.12);
+            let far = |at: (f32, f32)| edge_of(at, 0.09, square(at, 0.1, 0.12));
+            d.on(BLACK, far((u - 0.04, v - 0.04)) < 0.0);
+            let edge = far(at);
             d.on(INK, edge < 0.0);
             if edge < -0.05 {
                 d.lay(c, 1.0);
@@ -298,8 +342,9 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
                 let large = step * 0.52 * (x + y - 0.75).max(0.0);
                 d.on(darker(c, 0.6), (u - x).hypot(v - y) < large);
             }
-            d.on(INK, mark.at((u - 0.01, v - 0.014), 0.58).1 < 0.028);
-            d.lay(WHITE, mark.at(at, 0.58).0);
+            let large = 0.58 * room;
+            d.on(INK, mark.at((u - 0.01, v - 0.014), large).1 < 0.028);
+            d.lay(WHITE, mark.at(at, large).0);
         }
         IconTheme::Stamp => {
             let ink = darker(strong(own, 1.3, 0.95, PLAIN), 0.62);
@@ -308,17 +353,23 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
             let (x, y) = (u - 0.5, v - 0.5);
             let (sin, cos) = turn.sin_cos();
             let at = (x * cos - y * sin + 0.5, x * sin + y * cos + 0.5);
-            let edge = circle(at, 0.1);
-            d.lay(BLACK, 0.45 * soft(circle((u, v - 0.03), 0.1), 0.07));
+            let far = |at: (f32, f32)| edge_of(at, 0.1, circle(at, 0.1));
+            let edge = far(at);
+            d.lay(BLACK, 0.45 * soft(far((at.0, at.1 - 0.03)), 0.07));
             d.on([244, 232, 205], edge < 0.0);
             let ring = (-0.085..-0.05).contains(&edge) || (-0.12..-0.105).contains(&edge);
-            let much = if ring { 1.0 } else { mark.at(at, 0.47).0 };
+            let much = if ring {
+                1.0
+            } else {
+                mark.at(at, 0.47 * room).0
+            };
             d.lay(ink, much * inked(at.0, at.1));
         }
         IconTheme::Glass => {
             let c = darker(strong(own, 1.2, 1.2, PLAIN), 0.8);
-            let edge = square(at, 0.1, 0.24);
-            d.lay(BLACK, 0.45 * soft(square((u, v - 0.03), 0.1, 0.24), 0.09));
+            let far = |at: (f32, f32)| edge_of(at, 0.09, square(at, 0.1, 0.24));
+            let edge = far(at);
+            d.lay(BLACK, 0.45 * soft(far((u, v - 0.03)), 0.09));
             if edge < 0.0 {
                 d = Dab::default();
                 d.lay(c, 0.84);
@@ -326,141 +377,108 @@ fn tile(theme: IconTheme, mark: &Mark, own: Rgb, icon: usize, at: (f32, f32)) ->
                 d.lay(WHITE, if lit { 0.27 } else { 0.0 });
                 d.lay(WHITE, if edge > -0.024 { 0.8 } else { 0.0 });
             }
-            d.lay(BLACK, 0.5 * soft(mark.at((u, v - 0.015), 0.54).1, 0.04));
-            d.lay(WHITE, mark.at(at, 0.54).0);
+            let large = 0.54 * room;
+            d.lay(BLACK, 0.5 * soft(mark.at((u, v - 0.015), large).1, 0.04));
+            d.lay(WHITE, mark.at(at, large).0);
         }
         IconTheme::Minimal => {
-            let edge = circle(at, 0.14);
+            let edge = edge_of(at, 0.13, circle(at, 0.14));
             d.on(WHITE, edge < 0.03);
             d.on(darker(strong(own, 1.1, 1.0, PLAIN), 0.85), edge < 0.0);
-            d.lay(WHITE, mark.at(at, 0.42).0);
+            d.lay(WHITE, mark.at(at, 0.42 * room).0);
         }
     }
-    d
-}
-
-/// What a service's mark is at a point: no tile under it, and grey.
-fn service(theme: IconTheme, mark: &Mark, at: (f32, f32)) -> Dab {
-    const LARGE: f32 = 0.7;
-    let (u, v) = at;
-    // Its colour, what is around it, and how wide.
-    let (lit, around, wide) = match theme {
-        IconTheme::Cyberpunk => ([0xd4, 0xe4, 0xe8], [10, 11, 18], 0.04),
-        IconTheme::Brutalism => ([0xc6, 0xc8, 0xca], BLACK, 0.05),
-        IconTheme::Sunset => ([0xe2, 0xcc, 0xdc], [40, 8, 60], 0.04),
-        IconTheme::Comic => ([0xe4, 0xe6, 0xea], [15, 15, 20], 0.05),
-        IconTheme::Stamp => ([0x6a, 0x62, 0x5a], [244, 232, 205], 0.045),
-        IconTheme::Minimal => ([0x5c, 0x64, 0x70], WHITE, 0.035),
-        _ => (SERVICE, OUTLINE, 0.035),
-    };
-    let mut d = Dab::default();
-    match theme {
-        IconTheme::Glass => {
-            d.lay(BLACK, 0.7 * soft(mark.at((u, v - 0.01), LARGE).1, 0.055));
-            d.lay(
-                around,
-                if mark.at(at, LARGE).1 < 0.022 {
-                    0.85
-                } else {
-                    0.0
-                },
-            );
-        }
-        IconTheme::Brutalism | IconTheme::Comic => {
-            d.on(around, mark.at((u - 0.03, v - 0.03), LARGE).1 < wide * 0.7);
-            d.on(around, mark.at(at, LARGE).1 < wide * 0.7);
-        }
-        _ => d.on(around, mark.at(at, LARGE).1 < wide),
-    }
-    if theme == IconTheme::Cyberpunk {
-        d.lay([255, 0, 110], 0.8 * mark.at((u + 0.02, v), LARGE).0);
-        d.lay([0, 240, 255], 0.8 * mark.at((u - 0.02, v), LARGE).0);
-    }
-    let much = mark.at(at, LARGE).0;
-    let much = match theme {
-        IconTheme::Stamp => much * inked(u, v),
-        _ => much,
-    };
-    d.lay(lit, much);
     d
 }
 
 /// Pixel art's squares, row by row.
-fn squares(mark: &Mark, own: Rgb, service: bool) -> Vec<Dab> {
+fn squares(mark: &Mark, own: Rgb, shape: Shape) -> Vec<Dab> {
     const INK: Rgb = [24, 20, 37];
     let c = strong(own, 1.2, 1.2, [0x98, 0xa0, 0xae]);
     let n = SQUARES;
     let mut px = vec![Dab::default(); n * n];
-    if !service {
-        for i in 0..n * n {
-            let (x, y) = (i % n, i / n);
-            let side = |at: usize| (at.min(n - 1 - at)).checked_sub(1);
-            let (Some(x1), Some(y1)) = (side(x), side(y)) else {
-                continue;
-            };
-            let rgb = match (x1 + y1, x1.min(y1)) {
-                (0 | 1, _) => continue,
-                (2, _) | (_, 0) => INK,
-                _ if x == 2 || y == 2 => mix(c, WHITE, 0.45),
-                _ if x == n - 3 || y >= n - 4 => darker(c, 0.62),
+    for i in 0..n * n {
+        let (x, y) = (i % n, i / n);
+        if shape != Shape::Own {
+            let of = |at: usize| (at as f32 + 0.5) / n as f32;
+            let far = shape.far((of(x), of(y)), 0.03) * n as f32;
+            let rgb = match far {
+                f if f > 0.0 => continue,
+                f if f > -1.0 => INK,
+                f if f > -2.0 && x + y < n - 1 => mix(c, WHITE, 0.45),
+                f if f > -2.5 && x + y > n + 1 => darker(c, 0.62),
                 _ => c,
             };
             px[i].lay(rgb, 1.0);
+            continue;
         }
+        let side = |at: usize| (at.min(n - 1 - at)).checked_sub(1);
+        let (Some(x1), Some(y1)) = (side(x), side(y)) else {
+            continue;
+        };
+        let rgb = match (x1 + y1, x1.min(y1)) {
+            (0 | 1, _) => continue,
+            (2, _) | (_, 0) => INK,
+            _ if x == 2 || y == 2 => mix(c, WHITE, 0.45),
+            _ if x == n - 3 || y >= n - 4 => darker(c, 0.62),
+            _ => c,
+        };
+        px[i].lay(rgb, 1.0);
     }
     // A square is the mark's where it covers enough of it.
-    let across = if service {
-        SERVICE_SQUARES
-    } else {
-        MARK_SQUARES
+    let across = match shape {
+        Shape::Diamond => MARK_SQUARES - 4,
+        Shape::Own => MARK_SQUARES,
+        _ => MARK_SQUARES - 2,
     };
     let from = (n - across) / 2;
-    let covers = |x: usize, y: usize| {
-        const N: usize = 4;
-        let of = |at: usize, i: usize| {
-            ((at as f32 + (i as f32 + 0.5) / N as f32) / across as f32).clamp(0.0, 1.0)
-        };
-        let sum: f32 = (0..N * N)
-            .map(|i| mark.at((of(x, i % N), of(y, i / N)), 1.0).0)
-            .sum();
-        sum / (N * N) as f32 > 0.41
-    };
+    let covers: Vec<f32> = (0..across * across)
+        .map(|i| {
+            const N: usize = 4;
+            let of = |at: usize, i: usize| {
+                ((at as f32 + (i as f32 + 0.5) / N as f32) / across as f32).clamp(0.0, 1.0)
+            };
+            let sum: f32 = (0..N * N)
+                .map(|j| {
+                    mark.at((of(i % across, j % N), of(i / across, j / N)), 1.0)
+                        .0
+                })
+                .sum();
+            sum / (N * N) as f32
+        })
+        .collect();
+    // (More than its neighbours do: so thin lines, and thin gaps, stay.)
     let on: Vec<(usize, usize)> = (0..across * across)
         .map(|i| (i % across, i / across))
-        .filter(|&(x, y)| covers(x, y))
+        .filter(|&(x, y)| {
+            let own = covers[y * across + x];
+            let near = |to: usize| to.saturating_sub(1)..(to + 2).min(across);
+            let all = near(y).flat_map(|y| near(x).map(move |x| (x, y)));
+            let around = all.map(|(x, y)| covers[y * across + x]).sum::<f32>() / 9.0;
+            own + 0.7 * (own - around) > 0.41
+        })
         .map(|(x, y)| (x + from, y + from))
         .collect();
+    // An edge around it, whatever it is on.
     for &(x, y) in &on {
-        if service {
-            for (dx, dy) in [(1, 0), (1, 2), (0, 1), (2, 1)] {
-                px[(y + dy - 1) * n + x + dx - 1].lay(INK, 1.0);
-            }
+        for (dx, dy) in [(1, 0), (1, 2), (0, 1), (2, 1)] {
+            px[(y + dy - 1) * n + x + dx - 1].lay(INK, 1.0);
         }
-        // (Its shadow, on the tile's own ground.)
-        let under = if service { y + 1 } else { (y + 1).min(n - 3) };
-        px[under * n + x].lay(INK, 1.0);
     }
     for &(x, y) in &on {
-        let rgb = if service { SERVICE } else { [255, 250, 230] };
-        px[y * n + x].lay(rgb, 1.0);
+        px[y * n + x].lay([255, 250, 230], 1.0);
     }
     px
 }
 
 /// What tells such a picture from another.
-pub(super) type Key = (IconTheme, usize, bool, bool, u32);
+pub(super) type Key = (IconTheme, usize, bool, u32);
 
-/// The sign of `icon` in this theme, `r` from its middle to its edge, a
-/// service's or not; its middle is in the picture's. As grey as the usual
+/// The sign of `icon` in this theme, `r` from its middle to its edge; its
+/// middle is in the picture's. As grey as the usual
 /// one with `grey`.
-pub(super) fn drawn(
-    theme: IconTheme,
-    icon: usize,
-    is_service: bool,
-    grey: bool,
-    r: f32,
-) -> Option<Arc<paint::Icon>> {
-    let key = (theme, icon, is_service, grey, r.to_bits());
+pub(super) fn drawn(theme: IconTheme, icon: usize, grey: bool, r: f32) -> Option<Arc<paint::Icon>> {
+    let key = (theme, icon, grey, r.to_bits());
     if let Some(p) = with_kept(|k| k.themed.get(&key).cloned()) {
         return Some(p);
     }
@@ -475,7 +493,8 @@ pub(super) fn drawn(
     });
     let mark = &mark.0;
     let art = theme == IconTheme::Pixelart;
-    let squares = art.then(|| squares(mark, parts.colour, is_service));
+    let shape = Shape::of(icon);
+    let squares = art.then(|| squares(mark, parts.colour, shape));
     // Its tile, so many pixels wide: about as large as the usual one.
     let wide = r * if art { 2.1 } else { 2.25 };
     let half = (wide / 2.0).ceil().max(1.0) as usize;
@@ -499,8 +518,7 @@ pub(super) fn drawn(
                     let of = |c: f32| ((c * SQUARES as f32) as usize).min(SQUARES - 1);
                     s[of(at.1) * SQUARES + of(at.0)]
                 }
-                None if is_service => service(theme, mark, at),
-                None => tile(theme, mark, parts.colour, icon, at),
+                None => tile(theme, mark, (parts.colour, parts.bare), icon, at),
             };
             (0..4).for_each(|c| sum[c] += d.0[c]);
         }
@@ -521,7 +539,7 @@ pub(super) fn drawn(
     });
     with_kept(|k| {
         // (While the map is brought nearer the size changes all the time.)
-        if k.themed.len() > 400 {
+        if k.themed.len() > KEPT_LOOKS {
             k.themed.clear();
         }
         k.themed.insert(key, made.clone());
@@ -536,28 +554,25 @@ pub(super) struct Marked(Mark);
 mod tests {
     use super::*;
 
-    /// Each theme has a look of its own for each icon, within its picture,
-    /// and as a service's another one with no tile under it.
+    /// Each theme has a look of its own for each icon, within its picture.
     #[test]
     fn each_theme_is_told_apart() {
         let icons = counts()[2];
         for icon in [0, 11, icons / 2, icons - 1] {
             let mut had: Vec<Vec<u8>> = Vec::new();
             for theme in IconTheme::ALL.into_iter().skip(1) {
-                for service in [false, true] {
-                    let p = drawn(theme, icon, service, false, 24.0).unwrap();
-                    assert_eq!(p.bgra.len(), (p.w * p.h * 4) as usize);
-                    assert!(p.w as f32 <= 24.0 * 2.8 && p.w % 2 == 1, "{theme:?}");
-                    let solid = p.bgra.chunks(4).filter(|p| p[3] > 200).count();
-                    assert!(solid > 150, "{theme:?} {icon} {service}: {solid}");
-                    for i in 0..p.w as usize {
-                        assert!(p.bgra[i * 4 + 3] < 40, "{theme:?} {icon}");
-                    }
-                    assert!(!had.contains(&p.bgra), "{theme:?} {icon}");
-                    had.push(p.bgra.clone());
+                let p = drawn(theme, icon, false, 24.0).unwrap();
+                assert_eq!(p.bgra.len(), (p.w * p.h * 4) as usize);
+                assert!(p.w as f32 <= 24.0 * 2.8 && p.w % 2 == 1, "{theme:?}");
+                let solid = p.bgra.chunks(4).filter(|p| p[3] > 200).count();
+                assert!(solid > 150, "{theme:?} {icon}: {solid}");
+                for i in 0..p.w as usize {
+                    assert!(p.bgra[i * 4 + 3] < 40, "{theme:?} {icon}");
                 }
+                assert!(!had.contains(&p.bgra), "{theme:?} {icon}");
+                had.push(p.bgra.clone());
                 // Grey has no colour.
-                let p = drawn(theme, icon, false, true, 24.0).unwrap();
+                let p = drawn(theme, icon, true, 24.0).unwrap();
                 assert!(p.bgra.chunks(4).all(|p| p[0] == p[1] && p[1] == p[2]));
             }
         }

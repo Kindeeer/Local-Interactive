@@ -19,7 +19,7 @@ pub(crate) enum Which {
 pub(crate) const READY: [&str; 4] = ["@set_all", "@set_finds", "@set_heists", "@set_cars"];
 
 /// The layers of the last three ready ones.
-const FINDS: [&str; 18] = [
+const FINDS: [&str; 22] = [
     "cards",
     "flamingos",
     "waink",
@@ -37,6 +37,10 @@ const FINDS: [&str; 18] = [
     "weapons",
     "lootboxes",
     "stashes",
+    "pickups",
+    "diving",
+    "outfits",
+    "parachutes",
     "meteorites",
 ];
 const HEISTS: [&str; 7] = [
@@ -66,7 +70,7 @@ fn shows(which: Which) -> Option<Shows> {
             let set = own::sets().into_iter().nth(i)?;
             let has = |keys: &[String], key: &str| keys.iter().any(|k| k == key);
             let on = layers(&|l| has(&set.layers, l.key));
-            let met = (0..d.species.len()).filter(|&i| has(&set.species, d.species[i].key));
+            let met = (0..d.species.len() * 2).filter(|&i| has(&set.species, &super::met_key(i)));
             (on, met.collect(), set.hide_done)
         }
     })
@@ -142,7 +146,7 @@ pub(crate) fn keep_as(name: &str) -> bool {
             .map(|l| d.layers[l].key.to_owned())
             .collect(),
         species: (species.into_iter())
-            .map(|i| d.species[i].key.to_owned())
+            .map(super::met_key)
             .collect(),
     })
 }
@@ -172,7 +176,7 @@ mod tests {
     #[test]
     fn the_ready_ones_have_what_they_say() {
         let d = data();
-        for (keys, n) in [(&FINDS[..], 18), (&HEISTS[..], 7), (&CARS[..], 6)] {
+        for (keys, n) in [(&FINDS[..], 22), (&HEISTS[..], 7), (&CARS[..], 6)] {
             let there = keys
                 .iter()
                 .filter(|k| d.layers.iter().any(|l| l.key == **k));

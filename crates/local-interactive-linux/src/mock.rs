@@ -707,6 +707,11 @@ mod tests {
             };
             *lock(&PAD) = Some(p);
             let kept = unsafe { self.cb.on_gamepad.unwrap()(self.cb.user, 1, true, &mut p) };
+            // (Another beside it, with nothing pressed, and one not there.)
+            let mut other = Pad::default();
+            for (slot, there) in [(0, true), (2, false)] {
+                unsafe { self.cb.on_gamepad.unwrap()(self.cb.user, slot, there, &mut other) };
+            }
             for _ in 0..10 {
                 self.frame();
             }
@@ -811,6 +816,7 @@ mod tests {
         for i in 0..4 {
             assert_eq!(g.pad(2048), u32::MAX);
             g.pad(0);
+            assert!(!CURSOR.load(Ordering::Relaxed), "the pointer is in a pad's way");
             for _ in 0..60 {
                 g.frame();
             }
@@ -932,6 +938,7 @@ mod tests {
                 camera();
                 g.frame();
             }
+            draw(&g.cb);
         };
         let said = |what: &str| lock(&LOG).iter().any(|l| l.contains(what));
         let own = |at: usize| -> Vec<([u64; 4], [f32; 4])> {
@@ -946,6 +953,32 @@ mod tests {
                 .map(|c| c.1.clone())
                 .collect()
         };
+
+        // The game's compass is on the screen: the places ahead are at it,
+        // and go as it does.
+        let compass: &'static mut [u32; 4] = Box::leak(Box::new([4, 0, 0, 88]));
+        let compass = compass.as_mut_ptr();
+        write(0x74d_dc08 + 88 * 8, &(compass as u64).to_le_bytes());
+        let at_it = || {
+            let (x, y, w, h) = larp_achievements::compass_place((WIDE as u32, HIGH as u32));
+            let picture = lock(&PICTURE);
+            (y as usize..y as usize + h as usize)
+                .flat_map(|row| (x as usize..x as usize + w as usize).map(move |x| row * WIDE + x))
+                .filter(|&at| picture[at] != behind(at))
+                .count()
+        };
+        // (The size of the picture is known once one was drawn.)
+        goes(300);
+        let stood = std::mem::replace(&mut *lock(&game::ME), [-1200.0, 1200.0, 5.0]);
+        goes(1500);
+        save("6-compass");
+        let there = at_it();
+        unsafe { compass.write_volatile(2) };
+        goes(700);
+        save("7-no-compass");
+        println!("at the compass: {there}, then {}", at_it());
+        assert!(there > 200 && at_it() == 0, "{there}, {}", at_it());
+        *lock(&game::ME) = stood;
 
         // On foot: what is around, with the number that is none of the whole
         // ones; the box is ticked once it is empty, not before.
@@ -996,6 +1029,7 @@ mod tests {
             z: Some(5.0),
             street: None,
             close: false,
+            under: false,
         });
         goes(2500);
         let me = *lock(&game::ME);

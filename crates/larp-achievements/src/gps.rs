@@ -135,6 +135,7 @@ impl Gps {
     };
 
     /// How many of its parts can be on.
+    #[cfg(test)]
     pub(crate) const PARTS: usize = 8;
 
     /// Whether the game is to do something for it.
@@ -152,6 +153,7 @@ impl Gps {
     }
 
     /// How many of its parts are on.
+    #[cfg(test)]
     pub(crate) fn on(&self) -> usize {
         let zooms = [self.on_foot, self.in_vehicle].map(|z| z != 100);
         let others = [

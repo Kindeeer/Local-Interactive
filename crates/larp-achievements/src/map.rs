@@ -3,6 +3,7 @@
 //!
 //! Nothing is loaded from anywhere: it is all in the program.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,14 +12,17 @@ use std::time::{Duration, Instant};
 
 use super::checklist::{self, Had};
 use super::knows::Knows;
-use super::{Config, Filter, Here, Item, Lang, folded, guide, own, trip, went};
+use super::{Config, Filter, Here, Item, Lang, folded, guide, own, photos, trip, went};
 
 pub(crate) mod circles;
 pub(crate) mod cooldown;
 pub(crate) mod gangs;
+pub(crate) mod herds;
 pub(crate) mod plan;
 pub(crate) mod region;
 pub(crate) mod sets;
+pub(crate) mod signs;
+pub(crate) mod theirs;
 
 /// Metres from the world's middle to its edge.
 pub(crate) const EDGE: f32 = 16384.0;
@@ -686,8 +690,6 @@ fn title(p: &Place) -> Option<(String, bool)> {
 
 /// How high the lowest of what is known around there is, on land.
 pub(crate) fn street_at(x: f32, y: f32) -> Option<f32> {
-    /// These are up in the air.
-    const UP: [&str; 2] = ["knife", "base"];
     const AROUND: f32 = 40.0;
     let d = data();
     (d.places.iter())
@@ -697,10 +699,72 @@ pub(crate) fn street_at(x: f32, y: f32) -> Option<f32> {
         .min_by(f32::total_cmp)
 }
 
+/// These kinds are up in the air.
+const UP: [&str; 2] = ["knife", "base"];
+
+/// How high the ground is under a place, for its sign on the game's tilted
+/// map: one of what is high up (on a roof, a billboard) at its own height
+/// stands beside where it is there, as if it floated. None: not known.
+///
+/// It is told by the places around it: one much higher than the lower of
+/// them, and by more than a hill rises on the way to them, is over it.
+pub(crate) fn ground_at(place: usize) -> Option<f32> {
+    static ALL: OnceLock<Vec<Option<f32>>> = OnceLock::new();
+    ALL.get_or_init(grounds).get(place).copied().flatten()
+}
+
+/// So near (metres), so many at the most and at the least tell of it; those
+/// on the very spot are as high up as it.
+const GROUND_BY: f32 = 150.0;
+const GROUND_MOST: usize = 7;
+const GROUND_LEAST: usize = 3;
+const ON_THE_SPOT: f32 = 4.0;
+/// It is over the ground from so high on, and so much more for each metre
+/// the others are away.
+const OVER_IT: f32 = 8.0;
+const RISES: f32 = 0.15;
+
+fn grounds() -> Vec<Option<f32>> {
+    let d = data();
+    let cell = |v: f32| (v / GROUND_BY).floor() as i32;
+    let mut cells: HashMap<(i32, i32), Vec<(f32, f32, f32)>> = HashMap::new();
+    for p in &d.places {
+        if let Some(z) = p.z.filter(|_| !UP.contains(&d.layers[p.layer].key)) {
+            let at = (cell(p.x), cell(p.y));
+            cells.entry(at).or_default().push((p.x, p.y, z as f32));
+        }
+    }
+    let of = |p: &Place| {
+        let own = p.z.map(|z| z as f32);
+        let mut near: Vec<(f32, f32)> = (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (i, j)))
+            .filter_map(|(i, j)| cells.get(&(cell(p.x) + i, cell(p.y) + j)))
+            .flatten()
+            .map(|&(x, y, z)| ((x - p.x).hypot(y - p.y), z))
+            .filter(|n| (ON_THE_SPOT..GROUND_BY).contains(&n.0))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(GROUND_MOST);
+        if near.len() < GROUND_LEAST {
+            // (Under water its sign is on the water.)
+            return own.map(|z| z.max(0.0));
+        }
+        let away = near.iter().map(|n| n.0).sum::<f32>() / near.len() as f32;
+        near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let ground = near[near.len() / 3].1.max(0.0);
+        match own {
+            Some(z) if z - ground <= OVER_IT + RISES * away => Some(z.max(0.0)),
+            _ => Some(ground),
+        }
+    };
+    d.places.iter().map(of).collect()
+}
+
 /// Where the player is put for `place`, at once (`teleport`).
 pub(crate) fn teleport_to(place: usize) -> super::Teleport {
     /// The kinds of things lying about: the player is put right beside one.
-    const THINGS: [&str; 21] = [
+    /// (Not the cars and the containers: larger, and not there from afar.)
+    const THINGS: [&str; 22] = [
         "cards",
         "flamingos",
         "waink",
@@ -713,23 +777,28 @@ pub(crate) fn teleport_to(place: usize) -> super::Teleport {
         "medals",
         "doubloons",
         "bottles",
-        "standout",
-        "wyman",
         "weapons",
         "lootboxes",
         "stashes",
+        "pickups",
+        "diving",
+        "outfits",
+        "parachutes",
         "eggs",
         "meteorites",
         "safes",
-        "scoops",
     ];
+    /// These are under water, where it is not known how deep too.
+    const UNDER: [&str; 2] = ["underwater", "diving"];
     let p = &data().places[place];
+    let key = data().layers[p.layer].key;
     super::Teleport {
         x: p.x,
         y: p.y,
         z: p.z.map(|z| z as f32),
         street: street_at(p.x, p.y),
-        close: THINGS.contains(&data().layers[p.layer].key),
+        close: THINGS.contains(&key),
+        under: p.z.is_some() || UNDER.contains(&key),
     }
 }
 
@@ -739,13 +808,20 @@ pub(crate) fn secret(place: usize) -> bool {
     !p.step.is_empty() && title(p).is_some_and(|t| t.1)
 }
 
-/// The photos to be shown of a place: none without the map's pack, nor of
-/// one that is only a circle.
-pub(crate) fn photos_of(place: usize) -> &'static [usize] {
-    if secret(place) || circles::vague(place).is_some() || !super::pack::has_pack() {
-        &[]
-    } else {
+/// The photos to be shown of a place: the player's own first (`photos`),
+/// then the map's, if its pack is there; none of one that is only a circle.
+pub(crate) fn photos_of(place: usize) -> Cow<'static, [usize]> {
+    if secret(place) || circles::vague(place).is_some() {
+        return Cow::Borrowed(&[]);
+    }
+    let maps: &[usize] = if super::pack::has_pack() {
         &data().places[place].photos
+    } else {
+        &[]
+    };
+    match photos::of(place) {
+        Some(own) => std::iter::once(own).chain(maps.iter().copied()).collect(),
+        None => Cow::Borrowed(maps),
     }
 }
 
@@ -797,7 +873,11 @@ fn landmark(i: usize) -> Option<(usize, f32)> {
                 .iter()
                 .filter(of)
                 .flat_map(|g| g.layers.clone())
-                .filter(|&l| !matches!(d.layers[l].key, "gangs" | "atms" | "contacts" | "fishing"))
+                // (Nor a parked car, which may not be there.)
+                .filter(|&l| {
+                    let not = ["gangs", "atms", "contacts", "fishing", "vehicles"];
+                    !not.contains(&d.layers[l].key)
+                })
                 .flat_map(|l| d.layers[l].places.clone())
                 .filter(|&p| !named(Lang::En, d.places[p].key).0.is_empty())
                 .collect()
@@ -821,6 +901,15 @@ pub(crate) fn place_hint(lang: Lang, i: usize) -> &'static str {
         return checklist::word(lang, "@about");
     }
     named(lang, data().places[i].key).1
+}
+
+/// What may be in a loot box, and what of a card from one. Of any other place nothing.
+pub(crate) fn place_inside(lang: Lang, i: usize) -> (&'static str, &'static str) {
+    let d = data();
+    if circles::vague(i).is_some() || d.layers[d.places[i].layer].key != "lootboxes" {
+        return ("", "");
+    }
+    checklist::text(lang, "@loot_inside")
 }
 
 /// What is near a place, and how far under water it is: "Near: Burger Shot,
@@ -1199,6 +1288,8 @@ pub(crate) struct Lists {
     pub(crate) visited: HashSet<usize>,
     /// Where animals or vehicles are: x, y, how many, in cells of 32 m.
     pub(crate) heat: Vec<(u16, u16, u8)>,
+    /// The animals' own points (`herds`).
+    pub(crate) herds: Arc<Vec<herds::Spot>>,
 }
 
 /// What shows on the game's own map.
@@ -1225,7 +1316,9 @@ struct State {
     species: Option<usize>,
     /// The set chosen there ("": none): only its places show.
     set: &'static str,
-    /// The layers and species the tab shows; None until they are read.
+    /// The layers and species the tab shows; None until they are read. (An
+    /// animal's points are a switch of their own beside its heat map: see
+    /// [`points`].)
     on: Option<(BTreeSet<usize>, BTreeSet<usize>)>,
     hide_done: bool,
     /// What the tab shows is not changed by its list, until this is off.
@@ -1250,6 +1343,8 @@ struct State {
     /// The place the album showed on the tab's map: it stays chosen though
     /// its layer is off.
     sent: Option<usize>,
+    /// The animal's point chosen on the tab's map.
+    herd: Option<herds::Spot>,
     /// Its size on the page, in units.
     size: (f32, f32),
     moved_at: Option<Instant>,
@@ -1397,6 +1492,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     lists: None,
     large: None,
     sent: None,
+    herd: None,
     size: (732.0, 400.0),
     moved_at: None,
 });
@@ -1516,6 +1612,17 @@ const GAME_CHOSEN_KEY: &str = "@game/chosen";
 const GAME_HIDE_KEY: &str = "@game/hide-done";
 const GAME_LOCK_KEY: &str = "@game/locked";
 const GAME_HIDDEN_KEY: &str = "@game/hidden";
+/// Kept with any choice made since what lies about has layers of its own.
+const GEAR_KEY: &str = "@map/gear";
+/// Those layers: up to 6.0 all of it was among the stashes.
+const GEAR: [&str; 4] = ["pickups", "diving", "outfits", "parachutes"];
+
+/// Whether the layer `key` was kept as chosen (`begin`: for which map). A
+/// choice from before the gear had its own layers shows it with the stashes.
+fn kept_on(kept: &BTreeSet<String>, begin: &str, key: &str) -> bool {
+    let of = |key: &str| kept.contains(&format!("{begin}{key}"));
+    of(key) || (GEAR.contains(&key) && !kept.contains(GEAR_KEY) && of("stashes"))
+}
 
 /// The regions kept as chosen, by what their keys begin with.
 fn regions_kept(kept: &BTreeSet<String>, begin: &str) -> BTreeSet<usize> {
@@ -1523,6 +1630,35 @@ fn regions_kept(kept: &BTreeSet<String>, begin: &str) -> BTreeSet<usize> {
         .filter_map(|k| region::of_name(k.strip_prefix(begin)?))
         .collect()
 }
+/// The switch of a species' points, in the same set as those of the heat maps:
+/// after all of them.
+fn points(species: usize) -> usize {
+    data().species.len() + species
+}
+
+/// The species whose points `switch` shows (None: it is a heat map's).
+fn points_of(switch: usize) -> Option<usize> {
+    switch.checked_sub(data().species.len())
+}
+
+/// The name of a species' switch, in the user's own sets.
+fn met_key(switch: usize) -> String {
+    let d = data();
+    match points_of(switch) {
+        Some(i) => format!("{POINTS_KEY}{}", d.species[i].key),
+        None => d.species[switch].key.to_owned(),
+    }
+}
+const POINTS_KEY: &str = "points/";
+
+/// The same as it is kept with the ticks.
+fn met_flag(switch: usize) -> String {
+    match points_of(switch) {
+        Some(i) => format!("@points/{}", data().species[i].key),
+        None => format!("@heat/{}", data().species[switch].key),
+    }
+}
+
 const REGION_KEY: &str = "@map/region/";
 const GAME_REGION_KEY: &str = "@game/region/";
 
@@ -1538,14 +1674,14 @@ impl State {
             let layers = (0..d.layers.len())
                 .filter(|&i| {
                     if chosen {
-                        kept.contains(&format!("@layer/{}", d.layers[i].key))
+                        kept_on(&kept, "@layer/", d.layers[i].key)
                     } else {
                         AT_FIRST.contains(&d.layers[i].key)
                     }
                 })
                 .collect();
-            let species = (0..d.species.len())
-                .filter(|&i| kept.contains(&format!("@heat/{}", d.species[i].key)))
+            let species = (0..d.species.len() * 2)
+                .filter(|&i| kept.contains(&met_flag(i)))
                 .collect();
             self.on = Some((layers, species));
             // (The game's map begins with this, before anything here changes.)
@@ -1611,7 +1747,7 @@ impl State {
                 Choice {
                     layers: (0..d.layers.len())
                         .filter(|&i| !games_own(i))
-                        .filter(|&i| kept.contains(&format!("@game/{}", d.layers[i].key)))
+                        .filter(|&i| kept_on(&kept, "@game/", d.layers[i].key))
                         .collect(),
                     hide_done: kept.contains(GAME_HIDE_KEY),
                     locked: kept.contains(GAME_LOCK_KEY),
@@ -1648,7 +1784,7 @@ impl State {
         let d = data();
         let game = self.game().clone();
         let (layers, species) = self.on().clone();
-        let mut flags: Vec<String> = vec![CHOSEN_KEY.to_owned()];
+        let mut flags: Vec<String> = vec![CHOSEN_KEY.to_owned(), GEAR_KEY.to_owned()];
         flags.extend(self.hide_done.then(|| HIDE_KEY.to_owned()));
         flags.extend(self.locked.then(|| LOCK_KEY.to_owned()));
         flags.extend(
@@ -1656,11 +1792,7 @@ impl State {
                 .iter()
                 .map(|&i| format!("@layer/{}", d.layers[i].key)),
         );
-        flags.extend(
-            species
-                .iter()
-                .map(|&i| format!("@heat/{}", d.species[i].key)),
-        );
+        flags.extend(species.iter().map(|&i| met_flag(i)));
         let of = |begin: &str, on: &BTreeSet<usize>| -> Vec<String> {
             on.iter()
                 .map(|&r| format!("{begin}{}", region::name(r)))
@@ -1733,7 +1865,9 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
         {
             lists.pins.push((p, had[p].done()));
         }
-        species.into_iter().for_each(&mut add);
+        let points: Vec<usize> = species.iter().filter_map(|&i| points_of(i)).collect();
+        lists.herds = herds::shown(points, &regions);
+        (species.into_iter().filter(|&i| points_of(i).is_none())).for_each(&mut add);
     } else {
         // A weapon chosen: the shops that sell it.
         let sold = (line == WEAPONS)
@@ -1772,6 +1906,10 @@ pub(crate) fn relist(filter: Filter, line: &'static str) {
     if s.chosen[at].is_some_and(gone) {
         s.chosen[at] = None;
         s.large = None;
+    }
+    let herd = s.herd.map(|h| h.species);
+    if herd.is_some_and(|i| !lists.herds.iter().any(|h| h.species == i)) {
+        s.herd = None;
     }
     s.lists = Some(Arc::new(lists));
 }
@@ -1976,19 +2114,33 @@ pub(crate) fn over_layer(layer: usize) {
     });
 }
 
-/// All the layers the game's map has not itself are switched on; if they
-/// all are, off.
-pub(crate) fn over_whole() {
-    let ours: BTreeSet<usize> = (0..data().layers.len())
-        .filter(|&l| !games_own(l))
-        .collect();
-    over_change(|on| {
-        on.layers = if on.layers == ours {
-            BTreeSet::new()
-        } else {
-            ours
-        };
+/// The layers of `group` (None: all of them) that the game's map has not
+/// itself are switched on, or off.
+pub(crate) fn over_whole(group: Option<usize>, on: bool) {
+    let d = data();
+    let of = group.map_or(0..d.layers.len(), |g| d.groups[g].layers.clone());
+    over_change(|c| {
+        for layer in of.filter(|&l| !games_own(l)) {
+            if on {
+                c.layers.insert(layer);
+            } else {
+                c.layers.remove(&layer);
+            }
+        }
     });
+}
+
+/// Only those there that count for the checklist are switched on.
+pub(crate) fn over_counted() {
+    let layers = (0..data().layers.len()).filter(|&l| counts(l) && !games_own(l));
+    let layers = layers.collect();
+    over_change(|on| on.layers = layers);
+}
+
+/// Whether a layer counts for the checklist.
+fn counts(layer: usize) -> bool {
+    let l = &data().layers[layer];
+    l.ticks && !l.line.is_empty()
 }
 
 /// The places of these layers in these regions, for the game's own map.
@@ -2045,6 +2197,8 @@ pub(crate) struct Scene {
     pub(crate) large: Option<usize>,
     /// The animal or vehicle chosen beside the checklist.
     pub(crate) met: Option<usize>,
+    /// The animal's point chosen on the tab's map, while no place is.
+    pub(crate) herd: Option<herds::Spot>,
     pub(crate) me: Option<Here>,
 }
 
@@ -2056,7 +2210,7 @@ pub(crate) fn looked_at() -> (Option<usize>, (f32, f32)) {
 }
 
 pub(crate) fn scene() -> Scene {
-    let (view, lists, chosen, large, met) = {
+    let (view, lists, chosen, large, met, herd) = {
         let s = state();
         let list = s.at == CHECKLIST;
         (
@@ -2065,6 +2219,7 @@ pub(crate) fn scene() -> Scene {
             s.chosen[s.at],
             s.large,
             s.species.filter(|_| list),
+            s.herd.filter(|_| !list && s.chosen[TAB].is_none()),
         )
     };
     let had = chosen.map_or(Had::No, checklist::place_had);
@@ -2078,6 +2233,7 @@ pub(crate) fn scene() -> Scene {
         focus: map_focused(),
         large: large.filter(|_| chosen.is_some() || met.is_some()),
         met,
+        herd,
         me: me(),
         lists,
     }
@@ -2572,6 +2728,21 @@ pub(crate) fn click(at: (f32, f32)) {
         s.large = None;
     }
     s.chosen[look] = pin;
+    s.herd = None;
+    if pin.is_none() && look == TAB {
+        // (No place there: an animal's point may be.)
+        let (size, reach) = (s.size, pin_radius(v.m) + 4.0);
+        let herd = (s.lists.as_ref()).and_then(|l| herds::nearest(&l.herds, v, size, at, reach));
+        s.herd = herd.map(|h| h.spot);
+        if let Some(h) = herd.filter(|h| h.count > 1 && v.m > NEAR) {
+            let to = View {
+                x: h.spot.x,
+                y: h.spot.y,
+                m: (v.m / 2.5).max(NEAR),
+            };
+            slide(&mut s, to);
+        }
+    }
     let many = bunches.iter().any(|g| Some(g.place) == pin && g.count > 1);
     if let Some(p) = pin.filter(|_| many && v.m > NEAR) {
         let (x, y) = on.at(p);
@@ -2742,6 +2913,13 @@ pub fn map_moves(left: (f32, f32), right: (f32, f32), triggers: (f32, f32)) {
                     let all = l.pins.iter().map(|p| p.0);
                     nearest(&on, all, v, (0.0, 0.0), pin_radius(v.m) + 14.0)
                 });
+                s.herd = None;
+                if at == TAB && s.chosen[at].is_none() {
+                    let (size, reach) = (s.size, pin_radius(v.m) + 14.0);
+                    let herd = (s.lists.as_ref())
+                        .and_then(|l| herds::nearest(&l.herds, v, size, (0.0, 0.0), reach));
+                    s.herd = herd.map(|h| h.spot);
+                }
             }
         } else if let Some(to) = s.to {
             let part = 1.0 - (-13.0 * dt).exp();
@@ -2873,6 +3051,23 @@ pub(crate) enum Row {
         done: usize,
         n: usize,
     },
+    /// The heading over all the heat maps, and the one over the animals'
+    /// points: how many of them show.
+    Heatmaps {
+        on: usize,
+        open: bool,
+    },
+    Herds {
+        on: usize,
+        open: bool,
+    },
+    /// All the points of a kind (None: of every animal), or its heat maps, on
+    /// or off at once.
+    WholeKind {
+        kind: Option<usize>,
+        points: bool,
+        on: bool,
+    },
     /// The heading over the animals' or the vehicles' kinds.
     Heats {
         animals: bool,
@@ -2882,11 +3077,15 @@ pub(crate) enum Row {
     /// Beside the checklist none can be shown along with another.
     Kind {
         kind: usize,
+        /// It is about the points, not the heat maps.
+        points: bool,
         on: usize,
         open: bool,
     },
     Species {
         species: usize,
+        /// Its switch is that of its points.
+        points: bool,
         on: bool,
         /// It is a switch (in the tab), not one to be ticked.
         switch: bool,
@@ -2920,6 +3119,8 @@ pub(crate) enum Row {
 
 const ANIMALS: &str = "@heat_animals";
 const VEHICLES: &str = "@heat_vehicles";
+const HEATMAPS: &str = "@heatmaps";
+const HERDS: &str = "@animal_points";
 const SETS: &str = "@sets";
 const PLAN: &str = "@trip_own";
 const REGION: &str = "@regions";
@@ -2949,8 +3150,13 @@ impl Row {
             Row::Group { group, .. } => format!("group {group}"),
             Row::Layer { layer, .. } => format!("layer {layer}"),
             Row::Heats { animals, .. } => format!("heats {animals}"),
-            Row::Kind { kind, .. } => format!("kind {kind}"),
-            Row::Species { species, .. } => format!("species {species}"),
+            Row::Heatmaps { .. } => "heatmaps".into(),
+            Row::Herds { .. } => "herds".into(),
+            Row::WholeKind { kind, points, on } => format!("whole kind {kind:?} {points} {on}"),
+            Row::Kind { kind, points, .. } => format!("kind {kind} {points}"),
+            Row::Species {
+                species, points, ..
+            } => format!("species {species} {points}"),
             Row::Spot(place) => format!("spot {}", data().places[*place].key),
             Row::Place { place, .. } => format!("place {}", data().places[*place].key),
             Row::Under { layer, .. } => format!("under {layer}"),
@@ -2966,7 +3172,10 @@ impl Row {
             Row::PlanHint | Row::Stop { .. } => 46.0,
             Row::Place { .. } => 50.0,
             Row::Under { .. } | Row::Set { .. } => 50.0,
-            Row::Group { .. } | Row::Heats { .. } | Row::Sets { .. } => 56.0,
+            Row::Group { .. } | Row::Sets { .. } => 56.0,
+            Row::Heatmaps { .. } | Row::Herds { .. } => 56.0,
+            Row::Heats { .. } => 50.0,
+            Row::WholeKind { .. } => 38.0,
             Row::Plan { .. } | Row::Regions { .. } => 56.0,
             Row::Region { .. } => 50.0,
             Row::Layer { .. } | Row::Spot(_) => 48.0,
@@ -2984,6 +3193,11 @@ impl Row {
             Row::Sets { .. } => Some(SETS),
             Row::Plan { .. } => Some(PLAN),
             Row::Regions { .. } => Some(REGION),
+            Row::Heatmaps { .. } => Some(HEATMAPS),
+            Row::Herds { .. } => Some(HERDS),
+            Row::Kind {
+                kind, points: true, ..
+            } => Some(points_fold(*kind)),
             Row::Kind { kind, .. } => Some(data().kinds[*kind].key),
             Row::Under { layer, .. } => Some(data().layers[*layer].key),
             Row::Set { sub, .. } => Some(sub),
@@ -2997,6 +3211,7 @@ impl Row {
             self,
             Row::HideDone(_)
                 | Row::Whole { .. }
+                | Row::WholeKind { .. }
                 | Row::Counted
                 | Row::OfSet { .. }
                 | Row::Everywhere(_)
@@ -3030,6 +3245,8 @@ impl Row {
         match self {
             Row::Group { open, .. }
             | Row::Heats { open, .. }
+            | Row::Heatmaps { open, .. }
+            | Row::Herds { open, .. }
             | Row::Sets { open, .. }
             | Row::Plan { open, .. }
             | Row::Regions { open, .. }
@@ -3042,10 +3259,41 @@ impl Row {
     }
 }
 
+/// What the heading of a kind's points folds by: not what that of its heat
+/// maps does.
+fn points_fold(kind: usize) -> &'static str {
+    static KEYS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let kinds = data().kinds.iter();
+    let keys = KEYS.get_or_init(|| {
+        kinds
+            .map(|k| &*Box::leak(format!("{POINTS_KEY}{}", k.key).into_boxed_str()))
+            .collect()
+    });
+    keys[kind]
+}
+
+/// What a species' row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Does {
+    /// It is ticked, beside the checklist.
+    Tick,
+    /// It shows the heat map.
+    Heat,
+    /// It shows the points.
+    Points,
+}
+
+/// The switches of `species` that `does` is about.
+fn switches(species: Range<usize>, does: Does) -> impl Iterator<Item = usize> {
+    species
+        .filter(move |&i| does != Does::Points || herds::many(i) > 0)
+        .map(move |i| if does == Does::Points { points(i) } else { i })
+}
+
 /// The heat maps' rows: the kinds, and the species of those unfolded.
 fn heat_rows(
     what: &str,
-    switch: bool,
+    does: Does,
     (on, open): (&BTreeSet<usize>, &BTreeSet<&'static str>),
     query: &str,
     lang: Lang,
@@ -3053,6 +3301,8 @@ fn heat_rows(
 ) {
     let d = data();
     let had = checklist::mets_had();
+    let switch = does != Does::Tick;
+    let points = does == Does::Points;
     for (at, k) in d.kinds.iter().enumerate() {
         if k.what != what {
             continue;
@@ -3060,6 +3310,7 @@ fn heat_rows(
         let found: Vec<usize> = k
             .species
             .clone()
+            .filter(|&i| !points || herds::many(i) > 0)
             .filter(|&i| {
                 query.is_empty()
                     || folded(heat_name(lang, d.species[i].key)).contains(query)
@@ -3069,25 +3320,40 @@ fn heat_rows(
         if found.is_empty() {
             continue;
         }
-        let open = open.contains(k.key) || !query.is_empty();
+        let fold = if points { points_fold(at) } else { k.key };
+        let open = open.contains(fold) || !query.is_empty();
         out.push(Item::Map(Row::Kind {
             kind: at,
-            on: (k.species.clone())
-                .filter(|&i| {
+            points,
+            on: switches(k.species.clone(), does)
+                .filter(|i| {
                     if switch {
-                        on.contains(&i)
+                        on.contains(i)
                     } else {
-                        had[i].done()
+                        had[*i].done()
                     }
                 })
                 .count(),
             open,
         }));
         if open {
+            if switch && query.is_empty() {
+                let all = switches(k.species.clone(), does).all(|i| on.contains(&i));
+                out.push(Item::Map(Row::WholeKind {
+                    kind: Some(at),
+                    points,
+                    on: !all,
+                }));
+            }
             out.extend(found.into_iter().map(|species| {
                 Item::Map(Row::Species {
                     species,
-                    on: on.contains(&species),
+                    points,
+                    on: on.contains(&if points {
+                        self::points(species)
+                    } else {
+                        species
+                    }),
                     switch,
                     done: had[species].done(),
                 })
@@ -3104,7 +3370,7 @@ pub(crate) fn met_rows(line: &str, query: &str, lang: Lang) -> Vec<Item> {
             let s = state();
             (s.species.into_iter().collect(), s.open.clone())
         };
-        heat_rows(line, false, (&on, &open), query, lang, &mut out);
+        heat_rows(line, Does::Tick, (&on, &open), query, lang, &mut out);
     }
     out
 }
@@ -3376,28 +3642,59 @@ pub(crate) fn rows(query: &str, lang: Lang) -> Vec<Item> {
             }));
         }
     }
+    let shown = |what: &str, does: Does| {
+        let kinds = d.kinds.iter().filter(|k| k.what == what);
+        kinds
+            .flat_map(|k| switches(k.species.clone(), does))
+            .filter(|i| species.contains(i))
+            .count()
+    };
+    // The animals' points, and then all the heat maps under one heading.
+    let mut rows = Vec::new();
+    let shows = (&species, &s.open);
+    heat_rows("animals", Does::Points, shows, &query, lang, &mut rows);
+    if !rows.is_empty() {
+        let n = shown("animals", Does::Points);
+        let open = s.open.contains(HERDS) || !query.is_empty();
+        out.push(Item::Map(Row::Herds { on: n, open }));
+        if open {
+            if query.is_empty() {
+                let kinds = d.kinds.iter().filter(|k| k.what == "animals");
+                let mut all = kinds.flat_map(|k| switches(k.species.clone(), Does::Points));
+                out.push(Item::Map(Row::WholeKind {
+                    kind: None,
+                    points: true,
+                    on: !all.all(|i| species.contains(&i)),
+                }));
+            }
+            out.extend(rows);
+        }
+    }
+    let mut rows = Vec::new();
     for animals in [true, false] {
         let mut kinds = Vec::new();
         let key = if animals { ANIMALS } else { VEHICLES };
         let open = s.open.contains(key) || !query.is_empty();
         let what = if animals { "animals" } else { "vehicles" };
-        heat_rows(what, true, (&species, &s.open), &query, lang, &mut kinds);
+        heat_rows(what, Does::Heat, shows, &query, lang, &mut kinds);
         if kinds.is_empty() {
             continue;
         }
-        out.push(Item::Map(Row::Heats {
+        rows.push(Item::Map(Row::Heats {
             animals,
-            on: d
-                .kinds
-                .iter()
-                .filter(|k| k.what == what)
-                .flat_map(|k| k.species.clone())
-                .filter(|i| species.contains(i))
-                .count(),
+            on: shown(what, Does::Heat),
             open,
         }));
         if open {
-            out.extend(kinds);
+            rows.extend(kinds);
+        }
+    }
+    if !rows.is_empty() {
+        let n = shown("animals", Does::Heat) + shown("vehicles", Does::Heat);
+        let open = s.open.contains(HEATMAPS) || !query.is_empty();
+        out.push(Item::Map(Row::Heatmaps { on: n, open }));
+        if open {
+            out.extend(rows);
         }
     }
     if !query.is_empty() {
@@ -3522,14 +3819,7 @@ pub(crate) fn choose(row: &Row) -> Did {
         | Row::PlanClear { .. } => return plan::choose(row),
         Row::DropSet(name) => own::drop_set(name),
         Row::Counted => {
-            let of = |l: &&(usize, &Layer)| l.1.ticks && !l.1.line.is_empty();
-            let layers = data().layers.iter().enumerate();
-            let layers = layers
-                .collect::<Vec<_>>()
-                .iter()
-                .filter(of)
-                .map(|l| l.0)
-                .collect();
+            let layers = (0..data().layers.len()).filter(|&l| counts(l)).collect();
             let mut s = state();
             *s.on() = (layers, BTreeSet::new());
             s.keep();
@@ -3551,16 +3841,42 @@ pub(crate) fn choose(row: &Row) -> Did {
         }
         Row::Species {
             species,
+            points: of_points,
             on,
             switch: true,
             ..
         } => {
             let mut s = state();
             let shown = &mut s.on().1;
-            if *on {
-                shown.remove(species);
+            let which = if *of_points {
+                points(*species)
             } else {
-                shown.insert(*species);
+                *species
+            };
+            if *on {
+                shown.remove(&which);
+            } else {
+                shown.insert(which);
+            }
+            s.keep();
+        }
+        Row::WholeKind {
+            kind,
+            points: of_points,
+            on,
+        } => {
+            let does = if *of_points { Does::Points } else { Does::Heat };
+            let kinds = data().kinds.iter().enumerate();
+            let kinds = kinds.filter(|(i, k)| kind.map_or(k.what == "animals", |of| of == *i));
+            let of: Vec<usize> = kinds
+                .flat_map(|(_, k)| switches(k.species.clone(), does))
+                .collect();
+            let mut s = state();
+            let shown = &mut s.on().1;
+            if *on {
+                shown.extend(of);
+            } else {
+                shown.retain(|i| !of.contains(i));
             }
             s.keep();
         }
@@ -3614,8 +3930,11 @@ pub(crate) fn set_for_tests(open: &[&'static str], layers: &[&str], species: &[&
     };
     s.on = Some((
         of(layers, d.layers.iter().map(|l| l.key).collect()),
-        of(species, d.species.iter().map(|l| l.key).collect()),
+        (0..d.species.len() * 2)
+            .filter(|&i| species.contains(&met_key(i).as_str()))
+            .collect(),
     ));
+    s.herd = None;
     s.views = [View::ALL; 2];
     s.chosen = [None; 2];
     s.to = None;
@@ -3869,6 +4188,18 @@ mod tests {
         }
     }
 
+    /// The loot boxes alone tell what may be in them, in every language.
+    #[test]
+    fn only_loot_boxes_tell_what_is_in_them() {
+        let d = data();
+        let first = |key: &str| d.layers.iter().find(|l| l.key == key).unwrap().places.start;
+        for lang in Lang::ALL {
+            let (inside, card) = place_inside(lang, first("lootboxes"));
+            assert!(!inside.is_empty() && !card.is_empty(), "{lang:?}");
+            assert_eq!(place_inside(lang, first("cards")), ("", ""));
+        }
+    }
+
     /// A card or a watch at one of several places, and a book's copies, are
     /// one thing each; a pin twice at one spot is no more.
     #[test]
@@ -3895,7 +4226,7 @@ mod tests {
         ] {
             assert_eq!(things(layer(key)), n, "{key}");
         }
-        assert_eq!(d.layers[layer("books")].places.len(), 122);
+        assert_eq!(d.layers[layer("books")].places.len(), 140);
         let (a, b) = (
             "card_top_hooker_chastity_standard",
             "card_top_hooker_chastity_standard_02",
@@ -3965,7 +4296,7 @@ mod tests {
         }
         let standout = d.layers.iter().find(|l| l.key == "standout").unwrap();
         let first = standout.places.clone().filter(|&i| is_first(i));
-        assert_eq!((first.count(), standout.places.len()), (275, 286));
+        assert_eq!((first.count(), standout.places.len()), (275, 290));
         let stunts: usize = layers_of("stunts")
             .map(|(l, _)| d.layers[l].places.len())
             .sum();

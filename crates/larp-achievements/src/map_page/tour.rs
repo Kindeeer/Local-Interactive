@@ -349,6 +349,38 @@ pub(crate) fn icons_near(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Vec<u
     Some(cv.words().to_vec())
 }
 
+/// The signs of these four kinds, large, two by two on a piece of the map.
+pub(crate) fn kinds_near(
+    c: &Config,
+    (w, h): (u32, u32),
+    k: f32,
+    keys: [&str; 4],
+) -> Option<Canvas> {
+    let mut cv = Canvas::new(w, h)?;
+    let p = &map::data().places[chosen()?];
+    look_at(&mut cv, (p.x + 60.0, p.y - 40.0), 1.1 / k);
+    for (i, key) in keys.into_iter().enumerate() {
+        let l = map::data().layers.iter().find(|l| l.key == key)?;
+        let looks = Looks::Sign {
+            icon: l.icon,
+            style: Style::of_layer(l),
+            done: false,
+            robbed: false,
+            cooling: false,
+            chosen: true,
+            marks: 0,
+        };
+        let at = (
+            ((i % 2) as f32 + 0.5) / 2.0 * w as f32,
+            ((i / 2) as f32 + 0.5) / 2.0 * h as f32,
+        );
+        let as_set = (c.icon_opacity, c.icon_theme);
+        let p = pin_at(looks, 50.0 * k, k, accent_of(c), as_set)?;
+        put(cv.words(), (w as i32, h as i32), at, &p);
+    }
+    Some(cv)
+}
+
 /// The pins of these places, as set.
 pub(super) fn pins_as_set(cv: &mut Canvas, c: &Config, at: &[(usize, (f32, f32))], r: f32, k: f32) {
     let area = (cv.w as i32, cv.h as i32);
@@ -461,7 +493,7 @@ fn icons_minimap(c: &Config, (w, h): (u32, u32)) -> Option<Canvas> {
 
 /// What else the maps can show: what it is painted for, and the pictures.
 struct Extras {
-    of: ([(u32, u32); 2], [bool; 5], IconTheme, Lang, Rgb),
+    of: ([(u32, u32); 2], [bool; 6], IconTheme, Lang, Rgb),
     shown: Arc<[Vec<u32>; 2]>,
 }
 static EXTRAS: Mutex<Option<Extras>> = Mutex::new(None);
@@ -470,7 +502,14 @@ static EXTRAS: Mutex<Option<Extras>> = Mutex::new(None);
 /// the second, with what is switched on there; `k` pixels a unit.
 pub(crate) fn extras(c: &Config, sizes: [(u32, u32); 2], k: f32) -> Option<Arc<[Vec<u32>; 2]>> {
     let dark = night::night(c);
-    let set = [dark, c.progress_panel, c.trail, c.shop_visits, c.teleport];
+    let set = [
+        dark,
+        c.progress_panel,
+        c.trail,
+        c.shop_visits,
+        c.teleport,
+        c.own_photos > 0,
+    ];
     let of = (sizes, set, c.icon_theme, c.lang, accent_of(c));
     let mut kept = EXTRAS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(had) = kept.as_ref().filter(|k| k.of == of) {
@@ -547,7 +586,80 @@ fn extras_page(c: &Config, (w, h): (u32, u32), dark: bool, k: f32) -> Option<Can
         let corner = (look.w - 14.0 * k, look.h - 14.0 * k);
         teleport_sample(&mut cv, c, corner, k);
     }
+    if c.own_photos > 0 {
+        own_photo_sample(&mut cv, c, look.h - 14.0 * k, k);
+    }
     Some(cv)
+}
+
+/// The photo shown so (of those newer than the pack).
+const PHOTO_MINE: usize = 0;
+
+/// The animals `herds_picture` has, and where its map is.
+const HERDS_OF: [&str; 5] = [
+    "a.alligator_american",
+    "a.deer_whitetailed",
+    "a.panther_florida",
+    "a.flamingo",
+    "a.dolphin_shortbeakedcommon",
+];
+const HERDS_AT: (f32, f32) = (-2_950.0, -5_000.0);
+
+/// Animals as points on the map, as set.
+pub(crate) fn herds_picture(c: &Config, (w, h): (f32, f32), k: f32) -> Option<Canvas> {
+    let mut cv = Canvas::new(w as u32, h as u32)?;
+    let look = look_at(&mut cv, HERDS_AT, 3.0 / k);
+    let all = map::data().species.iter().enumerate();
+    let of = all.filter(|(_, s)| HERDS_OF.contains(&s.key));
+    let spots = map::herds::shown(of.map(|(i, _)| i).collect(), &Default::default());
+    let view = View {
+        m: look.mpp * k,
+        ..look.view
+    };
+    for herd in map::herds::herds(&spots, view, (w / k, h / k)) {
+        let looks = Looks::Sign {
+            icon: super::counts()[2] + herd.sign(),
+            style: Style {
+                service: false,
+                again: false,
+            },
+            done: false,
+            robbed: false,
+            cooling: false,
+            chosen: false,
+            marks: super::marks_of_herd(&herd),
+        };
+        let as_set = (c.icon_opacity, c.icon_theme);
+        let p = pin_at(looks, 14.0 * k, k, accent_of(c), as_set)?;
+        let at = look.at(herd.spot.x, herd.spot.y);
+        put(cv.words(), (w as i32, h as i32), at, &p);
+    }
+    Some(cv)
+}
+
+/// A photo of the player's own over all of a picture, with its label.
+pub(crate) fn own_photo_picture(c: &Config, (w, h): (f32, f32), k: f32) -> Option<Canvas> {
+    let (w, h) = (w as u32, h as u32);
+    let mut cv = Canvas::new(w, h)?;
+    let photo = super::newer_photo(PHOTO_MINE)?;
+    let photo = photo.covering(w as f32 / h as f32).resized(w, h);
+    cv.lay(0.0, 0.0, (w, h), &photo, 0.0);
+    super::label_mine(&mut cv, c, (12.0 * k, 12.0 * k), k);
+    Some(cv)
+}
+
+/// The photo of a place's card as one of the player's own, at the left, its
+/// bottom at `bottom`.
+fn own_photo_sample(cv: &mut Canvas, c: &Config, bottom: f32, k: f32) {
+    let (w, h, m) = (224.0 * k, 126.0 * k, 8.0 * k);
+    let (x, y) = (14.0 * k, bottom - h - 2.0 * m);
+    super::card_under(cv, (x, y, x + w + 2.0 * m, bottom), k);
+    let size = (w.round() as u32, h.round() as u32);
+    if let Some(photo) = super::newer_photo(PHOTO_MINE) {
+        let photo = photo.covering(w / h).resized(size.0, size.1);
+        cv.lay(x + m, y + m, size, &photo, 6.0 * k);
+    }
+    super::label_mine(cv, c, (x + m, y + m), k);
 }
 
 /// That list on the map, `w` by `h`: for what is new.
@@ -556,6 +668,53 @@ pub(crate) fn teleport_picture(c: &Config, (w, h): (f32, f32), k: f32) -> Option
     let look = look_at(&mut cv, EXTRAS_AT, 1.6 / k);
     signs_on(&mut cv, &look, 14.0 * k, 0.0);
     teleport_sample(&mut cv, c, (look.w - 14.0 * k, look.h - 14.0 * k), k);
+    Some(cv)
+}
+
+/// The game's map with the list of what can be done with a place on it, for
+/// the news.
+pub(crate) fn list_picture(c: &Config, (w, h): (f32, f32), k: f32) -> Option<Canvas> {
+    let mut cv = Canvas::new(w as u32, h as u32)?;
+    let look = look_at(&mut cv, LIST_AT, 1.6 / k);
+    signs_on(&mut cv, &look, 14.0 * k, 0.0);
+    // One with a photo is pointed at.
+    let d = map::data();
+    let layer = d.layers.iter().find(|l| l.key == "weapons")?;
+    let place = layer
+        .places
+        .clone()
+        .find(|&p| !map::photos_of(p).is_empty())?;
+    let (name_f, what_f) = (paint::font(18.0 * k, 600), paint::font(13.5 * k, 400));
+    let row_f = paint::font(16.0 * k, 600);
+    let (row, pad, edge) = (36.0 * k, 6.0 * k, 16.0 * k);
+    let words = ["@note_add", "@route_add", "@teleport_here"].map(|w| checklist::word(c.lang, w));
+    let wide = (w - 28.0 * k).min(330.0 * k);
+    let tall = 62.0 * k + row * words.len() as f32 + pad;
+    let (x, y) = ((w - wide) / 2.0, h - tall - 14.0 * k);
+    super::card_under(&mut cv, (x, y, x + wide, y + tall), k);
+    let room = wide - 2.0 * edge;
+    let name = cv.fitted(&map::place_name(c.lang, place), name_f, room);
+    let top = super::small_top(y + 24.0 * k, name_f);
+    cv.text(x + edge, top, &name, name_f, pal().white);
+    let what = cv.fitted(&super::of_what(c.lang, place), what_f, room);
+    let top = super::small_top(y + 45.0 * k, what_f);
+    cv.text(x + edge, top, &what, what_f, accent_of(c));
+    for (i, word) in words.into_iter().enumerate() {
+        let top = y + 62.0 * k + row * i as f32;
+        let on = i == 0;
+        if on {
+            let (x0, x1) = (x + pad, x + wide - pad);
+            cv.rounded(x0, top, x1, top + row, 8.0 * k, accent_of(c));
+        }
+        let rgb = if on {
+            crate::gui::on(accent_of(c))
+        } else {
+            pal().white
+        };
+        let word = cv.fitted(word, row_f, room);
+        let at = super::small_top(top + row / 2.0, row_f);
+        cv.text(x + edge, at, &word, row_f, rgb);
+    }
     Some(cv)
 }
 
@@ -602,6 +761,7 @@ fn extras_game(c: &Config, (w, h): (u32, u32), k: f32) -> Option<Canvas> {
 
 /// The middle of that map, and the way gone over on it.
 const EXTRAS_AT: (f32, f32) = (1_700.0, 60.0);
+const LIST_AT: (f32, f32) = (1_550.0, 960.0);
 const TRAIL: [(f32, f32); 11] = [
     (1_079.0, 60.0),
     (1_178.0, 91.5),

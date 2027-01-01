@@ -27,6 +27,8 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+use crate::native::Begins;
+
 /// The stub's first instructions, as GDK 2023-2025 builds them (GTA VI
 /// Series 1.0.2.1 has it at RVA 0x55de6fc); `None` where an address or a
 /// branch distance lies.
@@ -76,22 +78,24 @@ fn read(at: usize, len: usize) -> Option<Vec<u8>> {
     (ok != 0 && got == len).then_some(buf)
 }
 
+/// The longest jump somebody may have put over the stub's first bytes: from
+/// here on they are the title's own whoever is in front.
+const JUMP: usize = 14;
+
 /// Whether a stub begins so: as it was, or with a jump somebody put over it
-/// (where the game is a program of its own, `native`).
+/// (where the game is a program of its own, `native`; or another mod).
 fn begins(bytes: &[u8], first: &[u8]) -> bool {
-    bytes[..DISPLACED] == *first || bytes[0] == 0xE9
+    bytes[..JUMP] == *first
+        || matches!(bytes, [0xE9, ..] | [0xFF, 0x25, ..])
+        || matches!(bytes, [0x48, 0xB8, _, _, _, _, _, _, _, _, 0xFF, 0xE0, ..])
 }
 
 /// The stubs found in executable memory, by their address.
 pub fn find() -> Vec<usize> {
     let pattern = pattern();
-    let first: Vec<u8> = pattern
-        .iter()
-        .take(DISPLACED)
-        .map(|b| b.unwrap_or(0))
-        .collect();
-    // (The instruction after them, whole.)
-    let second: Vec<u8> = (pattern.iter().skip(DISPLACED).take(8))
+    let first: Vec<u8> = pattern.iter().take(JUMP).map(|b| b.unwrap_or(0)).collect();
+    // (What follows them, looked at first.)
+    let second: Vec<u8> = (pattern.iter().skip(JUMP).take(8))
         .map(|b| b.unwrap_or(0))
         .collect();
     let mut found = Vec::new();
@@ -132,10 +136,10 @@ pub fn find() -> Vec<usize> {
             };
             let mut i = 0;
             while i + pattern.len() <= bytes.len() {
-                if bytes[i + DISPLACED..i + DISPLACED + second.len()] == second[..]
+                if bytes[i + JUMP..i + JUMP + second.len()] == second[..]
                     && begins(&bytes[i..], &first)
                     && (pattern.iter().zip(&bytes[i..]))
-                        .skip(DISPLACED)
+                        .skip(JUMP)
                         .all(|(p, b)| p.is_none_or(|p| p == *b))
                 {
                     found.push(base + offset + i);
@@ -319,32 +323,40 @@ pub(crate) fn jump_to(target: usize) -> [u8; 14] {
     j
 }
 
-/// Puts ours in front of the stub at `stub`.
+/// Puts ours in front of the stub at `stub`, and of another mod's there: that
+/// is then called as the stub was.
 pub fn install(stub: usize) -> Result<(), &'static str> {
-    let displaced = read(stub, DISPLACED).ok_or("the stub is not readable")?;
-    if displaced[..]
-        != pattern()
-            .iter()
-            .take(DISPLACED)
-            .map(|b| b.unwrap_or(0))
-            .collect::<Vec<_>>()[..]
-    {
-        return Err("the stub changed");
-    }
+    let own: Vec<u8> = (pattern().iter().take(DISPLACED))
+        .map(|b| b.unwrap_or(0))
+        .collect();
+    let theirs = match crate::native::look(stub, &own).0 {
+        Begins::Itself => None,
+        Begins::Elsewhere(to) => {
+            tracing::info!("another mod reads the achievement reports too");
+            Some(to)
+        }
+        Begins::Unknown => return Err("the stub changed"),
+    };
     let page = page_near(stub).ok_or("no room near the stub")?;
     // The page: a jump to ours, then the displaced instructions and a jump
-    // back past them.
+    // back past them; or one to where theirs led.
     let relay = page;
     let original = page + 16;
     let mut bytes = Vec::with_capacity(64);
     bytes.extend(jump_to(token as *const () as usize));
     bytes.extend([0xCC, 0xCC]);
-    bytes.extend(&displaced);
-    bytes.extend(jump_to(stub + DISPLACED));
+    if let Some(theirs) = theirs {
+        bytes.extend(jump_to(theirs));
+    } else {
+        bytes.extend(&own);
+        bytes.extend(jump_to(stub + DISPLACED));
+    }
     // SAFETY: the page is ours, read-write-execute, and large enough.
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), page as *mut u8, bytes.len()) };
     ORIGINAL.store(original, Ordering::Release);
     let rel = (relay as i64 - (stub as i64 + 5)) as i32;
+    // (Of another's jump only what ours takes: what it goes back to stays.)
+    let len = if theirs.is_some() { 5 } else { DISPLACED };
     let mut patch = [0x90u8; DISPLACED];
     patch[0] = 0xE9;
     patch[1..5].copy_from_slice(&rel.to_le_bytes());
@@ -352,18 +364,12 @@ pub fn install(stub: usize) -> Result<(), &'static str> {
     // SAFETY: the stub's first bytes, checked above; made writable for the
     // write, then given their protection back.
     unsafe {
-        if VirtualProtect(
-            stub as *const c_void,
-            DISPLACED,
-            PAGE_EXECUTE_READWRITE,
-            &mut old,
-        ) == 0
-        {
+        if VirtualProtect(stub as *const c_void, len, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
             return Err("the stub could not be made writable");
         }
-        std::ptr::copy_nonoverlapping(patch.as_ptr(), stub as *mut u8, DISPLACED);
-        VirtualProtect(stub as *const c_void, DISPLACED, old, &mut old);
-        FlushInstructionCache(GetCurrentProcess(), stub as *const c_void, DISPLACED);
+        std::ptr::copy_nonoverlapping(patch.as_ptr(), stub as *mut u8, len);
+        VirtualProtect(stub as *const c_void, len, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), stub as *const c_void, len);
     }
     Ok(())
 }
@@ -371,6 +377,66 @@ pub fn install(stub: usize) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    unsafe extern "system" fn theirs(
+        _: *mut c_void,
+        options: u32,
+        _: *const c_char,
+        _: *const c_char,
+        _: usize,
+        _: *const c_void,
+        _: usize,
+        _: *const c_void,
+        _: *mut c_void,
+    ) -> i32 {
+        options as i32 + 1
+    }
+
+    /// Whatever jump another mod has put over the stub, it is found, ours
+    /// goes in front, and theirs is called as before.
+    #[test]
+    fn another_mod_may_be_in_front_of_the_stub() {
+        let there = theirs as *const () as usize;
+        let mut by_register = vec![0x48, 0xB8];
+        by_register.extend((there as u64).to_le_bytes());
+        by_register.extend([0xFF, 0xE0]);
+        for kind in 0..3 {
+            let page = page_near(own_module_base()).unwrap();
+            let relay = page + 0x800;
+            let mut bytes: Vec<u8> = pattern().iter().map(|b| b.unwrap_or(0)).collect();
+            let at = bytes.len();
+            let disp = (at - PROVIDER_DISP - 4) as u32;
+            bytes[PROVIDER_DISP..PROVIDER_DISP + 4].copy_from_slice(&disp.to_le_bytes());
+            bytes.extend(PROVIDER);
+            let jump = match kind {
+                0 => {
+                    let mut near = vec![0xE9];
+                    near.extend((0x800u32 - 5).to_le_bytes());
+                    near
+                }
+                1 => jump_to(there).to_vec(),
+                _ => by_register.clone(),
+            };
+            bytes[..jump.len()].copy_from_slice(&jump);
+            // SAFETY: a fresh page of this process, larger than both.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), page as *mut u8, bytes.len());
+                std::ptr::copy_nonoverlapping(jump_to(there).as_ptr(), relay as *mut u8, 14);
+            }
+            assert!(find().contains(&page), "{kind}");
+            install(page).unwrap();
+            assert_eq!(read(page, 1).unwrap(), [0xE9]);
+            assert_eq!(read(page + 5, at - 5).unwrap(), bytes[5..at], "{kind}");
+            let null = std::ptr::null_mut();
+            // SAFETY: the stub's own signature; neither of ours reads what
+            // is not there.
+            let said = unsafe {
+                let stub: Token = std::mem::transmute(page);
+                stub(null, 6, null.cast(), null.cast(), 0, null, 0, null, null)
+            };
+            assert_eq!(said, 7, "{kind}");
+        }
+    }
 
     /// With `LOCAL_ACHIEVEMENTS_GAME` naming the game's executable: its
     /// sections copied into executable memory, the stub is found exactly
@@ -412,7 +478,9 @@ mod tests {
                 std::ptr::copy_nonoverlapping(file[raw..].as_ptr(), (base + va) as *mut u8, len)
             };
         }
-        let found = find();
+        // (The other test's are not of the game.)
+        let mut found = find();
+        found.retain(|at| (base..base + image_size).contains(at));
         assert_eq!(found.len(), 1, "{found:x?}");
         let stub = found[0];
         install(stub).unwrap();

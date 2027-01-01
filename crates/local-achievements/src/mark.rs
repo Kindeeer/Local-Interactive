@@ -650,7 +650,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 
 /// `to` is to be the destination; None: no more.
 pub fn want(to: Option<(f32, f32)>) {
-    if crate::straight::can() {
+    if crate::straight::will() {
         return crate::straight::want(to);
     }
     if GIVEN_UP.load(Ordering::Acquire) {
@@ -684,7 +684,7 @@ pub fn runs() -> bool {
 pub fn by_map() -> bool {
     let by = larp_achievements::sets_on_game_map()
         && !GIVEN_UP.load(Ordering::Acquire)
-        && !crate::straight::can()
+        && !crate::straight::will()
         && !crate::input::aims();
     if by {
         state().before = cursor();
@@ -710,7 +710,7 @@ pub fn begin(by_map: bool) {
 
 /// `to` is chosen on the page, and may be asked for next; None: none is.
 pub fn aim(to: Option<(f32, f32)>) {
-    let to = to.filter(|_| !GIVEN_UP.load(Ordering::Acquire) && !crate::straight::can());
+    let to = to.filter(|_| !GIVEN_UP.load(Ordering::Acquire) && !crate::straight::will());
     let mut s = state();
     if s.aim.is_some() && s.aim == s.last {
         // (The card of the place just set is closed: that chooses none.)

@@ -294,18 +294,11 @@ pub(crate) fn read_picture(bytes: &[u8]) -> Option<Icon> {
     }
 }
 
-/// The pixels of the bitmap that `make` makes with GDI+.
-fn bitmap(
-    make: impl FnOnce(*mut *mut windows_sys::Win32::Graphics::GdiPlus::GpBitmap) -> bool,
-) -> Option<Icon> {
-    use windows_sys::Win32::Graphics::GdiPlus::{
-        BitmapData, GdipBitmapLockBits, GdipBitmapUnlockBits, GdipDisposeImage, GdipGetImageHeight,
-        GdipGetImageWidth, GdiplusStartup, GdiplusStartupInput, GpBitmap, ImageLockModeRead, Ok,
-        Rect,
-    };
-    const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+/// Whether GDI+ is there to be used.
+fn gdi_plus() -> bool {
+    use windows_sys::Win32::Graphics::GdiPlus::{GdiplusStartup, GdiplusStartupInput, Ok};
     static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let started = *STARTED.get_or_init(|| {
+    *STARTED.get_or_init(|| {
         let mut token = 0usize;
         let input = GdiplusStartupInput {
             GdiplusVersion: 1,
@@ -315,8 +308,62 @@ fn bitmap(
         };
         // SAFETY: plain out-parameters; GDI+ stays started for the process.
         unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) == Ok }
-    });
-    if !started {
+    })
+}
+
+/// Writes the pixels `bgra` of a picture `w` by `h` to `path` as a JPEG;
+/// whether it did.
+pub(crate) fn write_jpeg(path: &std::path::Path, (w, h): (u32, u32), bgra: &[u8]) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Graphics::GdiPlus::{
+        EncoderParameter, EncoderParameters, GdipCreateBitmapFromScan0, GdipDisposeImage,
+        GdipSaveImageToFile, GpBitmap, Ok,
+    };
+    use windows_sys::core::GUID;
+    const PIXEL_FORMAT_32BPP_RGB: i32 = 0x0002_2009;
+    const JPEG: GUID = GUID::from_u128(0x557cf401_1a04_11d3_9a73_0000f81ef32e);
+    const QUALITY: GUID = GUID::from_u128(0x1d5be4b5_fa4a_452d_9cdd_5db35105e7eb);
+    /// A number of 32 bits (`EncoderParameterValueTypeLong`).
+    const LONG: u32 = 4;
+    if w == 0 || h == 0 || bgra.len() != (w * h * 4) as usize || !gdi_plus() {
+        return false;
+    }
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut quality = 86u32;
+    let how = EncoderParameters {
+        Count: 1,
+        Parameter: [EncoderParameter {
+            Guid: QUALITY,
+            NumberOfValues: 1,
+            Type: LONG,
+            Value: (&raw mut quality).cast(),
+        }],
+    };
+    let (wide, high, row) = (w as i32, h as i32, w as i32 * 4);
+    // SAFETY: the bitmap reads the pixels, `h` rows of `row` bytes, only until
+    // it is disposed of; the name ends in a zero, the quality is one number.
+    unsafe {
+        let mut bitmap: *mut GpBitmap = std::ptr::null_mut();
+        let format = PIXEL_FORMAT_32BPP_RGB;
+        if GdipCreateBitmapFromScan0(wide, high, row, format, bgra.as_ptr(), &mut bitmap) != Ok {
+            return false;
+        }
+        let done = GdipSaveImageToFile(bitmap.cast(), name.as_ptr(), &JPEG, &how) == Ok;
+        GdipDisposeImage(bitmap.cast());
+        done
+    }
+}
+
+/// The pixels of the bitmap that `make` makes with GDI+.
+fn bitmap(
+    make: impl FnOnce(*mut *mut windows_sys::Win32::Graphics::GdiPlus::GpBitmap) -> bool,
+) -> Option<Icon> {
+    use windows_sys::Win32::Graphics::GdiPlus::{
+        BitmapData, GdipBitmapLockBits, GdipBitmapUnlockBits, GdipDisposeImage, GdipGetImageHeight,
+        GdipGetImageWidth, GpBitmap, ImageLockModeRead, Ok, Rect,
+    };
+    const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+    if !gdi_plus() {
         return None;
     }
     // SAFETY: the bitmap made, its bits read while locked, then disposed of.

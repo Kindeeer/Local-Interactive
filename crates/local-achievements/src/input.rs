@@ -105,14 +105,24 @@ fn still_held(open: bool, held: bool, at_rest: bool, since: Duration) -> bool {
     open || held && !at_rest && since <= DRAIN
 }
 
+/// The pad is held as if the list had just closed, or not any more.
+#[cfg(test)]
+pub(crate) fn held_for_tests(on: bool) {
+    OPEN_AT.store(ms(), Ordering::Relaxed);
+    PAD_HELD.store(on, Ordering::Relaxed);
+}
+
 /// Whether a kind's input is held now; `held` is that kind's flag, and
 /// `at_rest` whether the game's reading has nothing of it pressed.
 fn holding(held: &AtomicBool, at_rest: bool) -> bool {
     let now = ms();
     // (While the destination is set on the game's map the pad is ours too.)
     // (And over the game's own map, while our filter is open there.)
-    let open =
-        larp_achievements::game_held() || larp_achievements::over_open() || crate::mark::runs();
+    // (And while that map is left for a teleport.)
+    let open = larp_achievements::game_held()
+        || larp_achievements::over_open()
+        || crate::mark::runs()
+        || crate::leave::runs();
     if open {
         OPEN_AT.store(now, Ordering::Relaxed);
         PAD_HELD.store(true, Ordering::Relaxed);
@@ -333,13 +343,18 @@ pub(crate) fn between(state: &mut [u8], ok: bool) -> bool {
                 .filter(|b| held.ours(b.1, time, || ours & b.0 != 0))
                 .fold(now, |all, b| all & !b.1)
         };
+        static KEPT: AtomicBool = AtomicBool::new(false);
         if holding(&PAD_HELD, at_rest(state)) {
+            if !at_rest(state) && !KEPT.swap(true, Ordering::Relaxed) {
+                tracing::info!("the pad is used, and the game has none of it");
+            }
             state.fill(0);
             let by_pad = BY_PAD.load(Ordering::Relaxed);
             if let Some(x) = crate::pause::nudge().filter(|_| by_pad) {
                 state[20..24].copy_from_slice(&x.to_le_bytes());
             }
         } else {
+            KEPT.store(false, Ordering::Relaxed);
             let on = if confirms(ms()) { 0x4 } else { 0 };
             state[..4].copy_from_slice(&(kept | on).to_le_bytes());
             let axis =
@@ -355,6 +370,11 @@ pub(crate) fn between(state: &mut [u8], ok: bool) -> bool {
         state.fill(0);
         state[..4].copy_from_slice(&button.to_le_bytes());
         crate::pause::read();
+        return true;
+    }
+    if let Some(buttons) = crate::leave::buttons() {
+        state.fill(0);
+        state[..4].copy_from_slice(&buttons.to_le_bytes());
         return true;
     }
     if let Some(pad) = crate::mark::pad() {

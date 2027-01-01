@@ -48,7 +48,8 @@ pub const AROUND: f32 = 5.5;
 
 /// The Scoops', the loot boxes' and the safes' models.
 const SCOOPS: [u64; 2] = [0x30c4_edff_75b2_2870, 0x37a9_bc83_71c0_2112];
-const BOX: u64 = 0x1bee_d6ba_c032_3ac3;
+/// (The second one is fixed to a wall.)
+const BOXES: [u64; 2] = [0x1bee_d6ba_c032_3ac3, 0xf106_9774_0c04_07bd];
 /// The safes, each with how far from its middle, sideways, and how high above
 /// its foot things in it lie.
 const SAFES: [(u64, f32, f32); 4] = [
@@ -140,6 +141,7 @@ pub fn loot_seen(things: Vec<Thing>, me: [f32; 3], when: Instant) {
         std::thread::spawn(move || {
             checklist::place_ticked(place, true);
             super::found_sounds();
+            super::photos::got(place);
         });
     }
 }
@@ -164,7 +166,7 @@ pub fn loot_opened(all: &[(u64, [f32; 3])]) {
 /// The boxes and the Scoops among what is opened.
 fn opened(all: &[(u64, [f32; 3])]) -> HashSet<usize> {
     let places = all.iter().filter_map(|&(model, at)| match model {
-        BOX => place_at("lootboxes", at, BOX_BY),
+        _ if BOXES.contains(&model) => place_at("lootboxes", at, BOX_BY),
         _ if SCOOPS.contains(&model) => place_at("scoops", at, SCOOP_BY),
         _ => None,
     });
@@ -243,7 +245,7 @@ impl Watch {
         for t in now.iter().filter(|t| t.taken) {
             if SCOOPS.contains(&t.model) {
                 out.extend(place_at("scoops", t.at, SCOOP_BY));
-            } else if t.model == BOX && far(t.at, me) < REACH {
+            } else if BOXES.contains(&t.model) && far(t.at, me) < REACH {
                 out.extend(place_at("lootboxes", t.at, BOX_BY));
             }
         }
@@ -346,10 +348,10 @@ mod tests {
     fn what_was_opened_before_is_known_by_where_it_is() {
         let ((a, box_at), (b, scoop_at)) = (alone("lootboxes"), alone("scoops"));
         let all = [
-            (BOX, by(box_at, 1.0, 0.0)),
+            (BOXES[1], by(box_at, 1.0, 0.0)),
             (SCOOPS[1], by(scoop_at, 0.0, 1.0)),
             // A box far from any place, another thing at one.
-            (BOX, [90_000.0, 0.0, 0.0]),
+            (BOXES[0], [90_000.0, 0.0, 0.0]),
             (7, box_at),
         ];
         assert_eq!(opened(&all), [a, b].into());
@@ -359,13 +361,15 @@ mod tests {
     fn a_box_is_had_once_it_is_open() {
         let (place, at) = alone("lootboxes");
         let (me, begin) = (by(at, 0.8, 0.0), Instant::now());
-        let mut w = Watch::new();
-        looks(&mut w, &[thing(BOX, at, false)], me, begin, 0..5);
-        let open = thing(BOX, at, true);
-        assert_eq!(w.step(vec![open], me, begin), [place]);
-        // Not one that is out of reach.
-        let away = by(at, 4.0, 0.0);
-        assert!(Watch::new().step(vec![open], away, begin).is_empty());
+        for model in BOXES {
+            let mut w = Watch::new();
+            looks(&mut w, &[thing(model, at, false)], me, begin, 0..5);
+            let open = thing(model, at, true);
+            assert_eq!(w.step(vec![open], me, begin), [place]);
+            // Not one that is out of reach.
+            let away = by(at, 4.0, 0.0);
+            assert!(Watch::new().step(vec![open], away, begin).is_empty());
+        }
     }
 
     #[test]

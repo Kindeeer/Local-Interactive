@@ -14,6 +14,7 @@ use super::{Config, Item, Lang, Progress, config, folded, host, map, progress, s
 
 mod recorder;
 mod tally;
+mod told;
 
 pub(crate) use tally::{Rose, forget as tally_forget, last_session, shown, unlocked};
 
@@ -1360,7 +1361,7 @@ const COUNTED: &str = "@counted/";
 const BEGUN: &str = "@started/";
 
 /// Whether a key is a tick of the user's: not a choice of the map's.
-fn is_tick(key: &str) -> bool {
+pub(crate) fn is_tick(key: &str) -> bool {
     !key.starts_with('@') || key.starts_with(PLACE) || key.starts_with(MET)
 }
 
@@ -1397,12 +1398,17 @@ pub(crate) fn copy_text() -> Option<String> {
     (!none && !s.ticks_frozen).then(|| file_text(&s))
 }
 
-/// The ticks in a copy's text, without the map's choices: whether there is
-/// something new to copy goes by these.
-pub(crate) fn ticks_in(text: &str) -> BTreeMap<String, u32> {
-    let mut all = parse_ticks(text);
-    all.retain(|k, _| of_a_save(k));
-    all
+/// The same for a copy, also when there are none; None only when they could
+/// not be read.
+pub(crate) fn copy_whole() -> Option<String> {
+    let mut s = state();
+    ticks(&mut s);
+    (!s.ticks_frozen).then(|| file_text(&s))
+}
+
+/// The ticks and the map's choices in a copy's text.
+pub(crate) fn all_in(text: &str) -> BTreeMap<String, u32> {
+    parse_ticks(text)
 }
 
 /// The user's ticks alone, without the map's choices, as `mine_restored`
@@ -1593,6 +1599,9 @@ fn bottle_found(was: u32) {
         ticks.retain(|k, _| !(anew && k.starts_with(BESIDE)));
         ticks.insert(format!("{BESIDE}{key}"), 1);
     });
+    if let Some(place) = map::place_of(key) {
+        super::photos::got(place);
+    }
 }
 
 /// What is made of the places for what is done as it is now: how far each
@@ -2050,7 +2059,7 @@ fn how_far(counts: &Counts) -> u32 {
 
 /// Whether a key is of a save, not a choice of the map's that is the same
 /// for all of them.
-fn of_a_save(key: &str) -> bool {
+pub(crate) fn of_a_save(key: &str) -> bool {
     is_tick(key) || [BESIDE, COUNTED, BEGUN].iter().any(|b| key.starts_with(b))
 }
 
@@ -2222,7 +2231,9 @@ fn gone(shown: bool) {
     }
     // (After it is so: what is made of it meanwhile is of before.)
     changed();
+    told::forget();
     tally::forget();
+    super::photos::forget();
     super::refresh_board();
 }
 
@@ -2325,9 +2336,14 @@ pub fn counts_read_as(found: Option<Counts>, whole: bool) {
     changed();
     recorder::counts_read();
     if told {
+        let sure = tally::settled();
         let rose = tally::told(whole);
+        super::photos::told(sure);
         if !rose.is_empty() {
             super::lines_rose(rose);
+        }
+        if whole {
+            told::read_whole();
         }
     }
     super::refresh_board();
@@ -3220,6 +3236,7 @@ fn change_as(how: impl FnOnce(&mut BTreeMap<String, u32>), by_game: bool) {
     if !frozen {
         write_ticks(text);
     }
+    told::again();
 }
 
 /// Does `tick` to the line.
@@ -3255,6 +3272,7 @@ pub(crate) fn set_for_tests(counts: Option<Counts>, own: &[(&str, u32)], reading
     s.reading = reading;
     s.ticks = Some(own.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect());
     drop(s);
+    told::forget();
     changed();
 }
 
@@ -3406,6 +3424,7 @@ mod tests {
                             | "@achievements"
                             | "@edit"
                             | "@teleport"
+                            | "@saves"
                             | "@tutorial"
                             | "@sound_style"
                             | "@map_pack"
@@ -3420,6 +3439,7 @@ mod tests {
                             | "@album_tab"
                             | "@album_hides"
                             | "@line_popup"
+                            | "@line_size"
                             | "@summary"
                             | "@simple_view"
                             | "@nearby"
@@ -3428,6 +3448,8 @@ mod tests {
                             | "@pattern"
                             | "@minimap"
                             | "@minimap_most"
+                            | "@compass"
+                            | "@loot_inside"
                             | "@icon_theme"
                             | "@icon_size"
                             | "@icon_opacity"
@@ -3437,6 +3459,8 @@ mod tests {
                             | "@trail"
                             | "@trail_clear"
                             | "@visits"
+                            | "@own_photos"
+                            | "@photo_hint"
                             | "@gps"
                             | "@gps_foot"
                             | "@gps_vehicle"
@@ -3490,6 +3514,21 @@ mod tests {
                             | "@n_area"
                             | "@n_own"
                             | "@n_tele"
+                            | "@n_discord"
+                            | "@n_more"
+                            | "@n_compass"
+                            | "@n_kinds"
+                            | "@n_list"
+                            | "@n_days"
+                            | "@n_photos"
+                            | "@n_animals"
+                            | "@n_screens"
+                            | "@n_tab"
+                            | "@players"
+                            | "@dc_write"
+                            | "@dc_talk"
+                            | "@dc_say"
+                            | "@dc_photos"
                             | "@n_icons"
                             | "@binds"
                     )

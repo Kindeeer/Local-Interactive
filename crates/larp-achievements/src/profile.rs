@@ -8,7 +8,7 @@
 //! The mod never changes the profile by itself.
 
 use super::map::cooldown;
-use super::{Lang, checklist, own, store};
+use super::{Lang, checklist, copies, own, photos, store};
 
 /// How many there can be, and how long a name is.
 pub(crate) const MOST: usize = 5;
@@ -105,13 +105,34 @@ pub(crate) fn names(lang: Lang) -> (Vec<String>, usize) {
     })
 }
 
-/// The name the user gave the one in use.
-pub(crate) fn name() -> String {
-    KEPT.with(|of| of.all[of.now].name.clone())
+/// Their numbers, and which is in use.
+pub(crate) fn ids() -> (Vec<u32>, usize) {
+    KEPT.with(|of| (of.all.iter().map(|p| p.id).collect(), of.now))
 }
 
-pub(crate) fn rename(name: &str) {
-    KEPT.change(|of| of.all[of.now].name = own::tidy(name, NAME));
+/// The number of the one in use, and whether there are others.
+pub(crate) fn id() -> u32 {
+    KEPT.with(|of| of.all[of.now].id)
+}
+
+pub(crate) fn several() -> bool {
+    KEPT.with(|of| of.all.len() > 1)
+}
+
+/// The name the user gave the one of this number.
+pub(crate) fn name(id: u32) -> String {
+    KEPT.with(|of| {
+        let one = of.all.iter().find(|p| p.id == id);
+        one.map(|p| p.name.clone()).unwrap_or_default()
+    })
+}
+
+pub(crate) fn rename(id: u32, name: &str) {
+    KEPT.change(|of| {
+        if let Some(p) = of.all.iter_mut().find(|p| p.id == id) {
+            p.name = own::tidy(name, NAME);
+        }
+    });
 }
 
 /// What is of the profile in use, as it waits; None: some of it could not be
@@ -162,6 +183,9 @@ pub(crate) fn switch(to: usize) -> bool {
     let Some(next) = next.filter(|&next| next != now) else {
         return false;
     };
+    // (The day's copy of the one left has all of its day.)
+    copies::day();
+    let _still = copies::still();
     // (What there is, is written down before any of it is changed.)
     let (Some(mine), Some(theirs)) = (waiting(), waits(next)) else {
         return false;
@@ -171,9 +195,8 @@ pub(crate) fn switch(to: usize) -> bool {
         return false;
     }
     KEPT.change(|of| of.now = to);
+    photos::others();
     put(&theirs);
-    // (The newest copy is what is brought back: of this profile.)
-    super::back_up();
     tracing::info!(from = now, to = next, "profiles: another in use");
     true
 }
@@ -196,6 +219,7 @@ pub(crate) fn add(name: &str) -> bool {
     };
     let id = KEPT.with(|of| of.all[at].id);
     store::remove(&part(id));
+    copies::forget(id);
     let done = switch(at);
     if !done {
         KEPT.change(|of| {
@@ -218,7 +242,28 @@ pub(crate) fn drop_now() -> bool {
         of.now -= usize::from(of.now > at);
     });
     store::remove(&part(id));
+    copies::forget(id);
+    photos::profile_gone(id);
     true
+}
+
+/// The one of this number goes the same way, in use or not; the one in use
+/// stays so where it is another.
+pub(crate) fn drop_of(id: u32) -> bool {
+    let at = |id: u32| ids().0.iter().position(|i| *i == id);
+    let used = self::id();
+    if id == used {
+        return drop_now();
+    }
+    // (What is of it is written to the file by way of using it.)
+    if !several() || !at(id).is_some_and(switch) {
+        return false;
+    }
+    let done = drop_now();
+    if self::id() != used && !at(used).is_some_and(switch) {
+        tracing::warn!(used, "profiles: the one in use before is not again");
+    }
+    done
 }
 
 #[cfg(test)]
