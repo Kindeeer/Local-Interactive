@@ -257,12 +257,36 @@ static POINTER: Mutex<Pointer> = Mutex::new(Pointer {
 const LEFT: u32 = 1;
 const RIGHT: u32 = 2;
 
-/// The pointer in the game's picture, if the host knows.
+/// Fits the host's pointer from output pixels into the overlay's area.
+fn fit_pointer(
+    (x, y): (f32, f32),
+    (area_w, area_h): (u32, u32),
+    (out_w, out_h): (u32, u32),
+) -> (f32, f32) {
+    let (aw, ah, ow, oh) = (area_w as f32, area_h as f32, out_w as f32, out_h as f32);
+    if !(aw > 0.0 && ah > 0.0 && ow > 0.0 && oh > 0.0) {
+        return (x, y);
+    }
+    let scale = (aw / ow).min(ah / oh);
+    (
+        (aw - ow * scale) * 0.5 + x * scale,
+        (ah - oh * scale) * 0.5 + y * scale,
+    )
+}
+
+/// The pointer in the game's picture, in the overlay's pixels, if the host knows.
 fn pointer() -> Option<(f32, f32)> {
     let ask = host()?.input.pointer_pos?;
     let (mut x, mut y) = (0.0, 0.0);
     // SAFETY: the host's own function, into two numbers of ours.
-    (unsafe { ask(&mut x, &mut y) } && x.is_finite() && y.is_finite()).then_some((x, y))
+    if !(unsafe { ask(&mut x, &mut y) } && x.is_finite() && y.is_finite()) {
+        return None;
+    }
+    // The host answers in output pixels; the overlay draws on the swapchain, which can be smaller.
+    Some(match (crate::layers::area(), crate::game::output_size()) {
+        (Some(area), Some(output)) => fit_pointer((x, y), area, output),
+        _ => (x, y),
+    })
 }
 
 /// The wheel, 120 a notch, whether the host counts notches or so.
@@ -696,5 +720,34 @@ mod tests {
     fn a_wheel_goes_by_notches() {
         assert_eq!((wheel(1), wheel(-2), wheel(120)), (120, -240, 120));
         assert_eq!(wheel(i32::MAX), 1200);
+    }
+
+    #[test]
+    fn the_pointer_fits_the_overlay() {
+        assert_eq!(
+            fit_pointer((1280.0, 720.0), (1920, 1080), (2560, 1440)),
+            (960.0, 540.0)
+        );
+        assert_eq!(
+            fit_pointer((0.0, 0.0), (1920, 1080), (2560, 1440)),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            fit_pointer((2560.0, 1440.0), (1920, 1080), (2560, 1440)),
+            (1920.0, 1080.0)
+        );
+        // Letterboxed: a 16:9 output centred in a 16:10 overlay.
+        assert_eq!(
+            fit_pointer((0.0, 0.0), (1920, 1200), (2560, 1440)),
+            (0.0, 60.0)
+        );
+        assert_eq!(
+            fit_pointer((2560.0, 1440.0), (1920, 1200), (2560, 1440)),
+            (1920.0, 1140.0)
+        );
+        assert_eq!(
+            fit_pointer((12.0, 34.0), (0, 1080), (2560, 1440)),
+            (12.0, 34.0)
+        );
     }
 }
