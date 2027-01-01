@@ -1270,6 +1270,50 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 
 /// The user's ticks: a line's key and how many of it, or a step's.
 pub(crate) const FILE: &str = "checklist.txt";
+pub(crate) const PROGRESS_FILE: &str = "progress.txt";
+
+/// Last written snapshot of `PROGRESS_FILE` so unchanged reads skip disk I/O.
+static LAST_PROGRESS: Mutex<String> = Mutex::new(String::new());
+
+/// Builds the read-only `progress.txt` snapshot listing every place currently
+/// completed either in the running game or by a manual tick.
+fn progress_text(places: &[map::Place], had: &[Had]) -> String {
+    let mut keys: Vec<(&str, &str)> = places
+        .iter()
+        .zip(had)
+        .filter_map(|(p, h)| match h {
+            Had::Game => Some((p.key, "game")),
+            Had::Own => Some((p.key, "own")),
+            _ => None,
+        })
+        .collect();
+    keys.sort_unstable_by_key(|&(k, _)| k);
+    let mut out = String::from(
+        "# Auto-detected completed places from the running game (read-only snapshot).\n",
+    );
+    for (key, how) in keys {
+        out.push_str(key);
+        out.push('\t');
+        out.push_str(how);
+        out.push('\n');
+    }
+    out
+}
+
+/// Writes `progress.txt` (or the `[[progress.txt]]` section of the single file)
+/// whenever the set of completed places changes after reading from the game.
+fn write_progress() {
+    let had = places_had();
+    let text = progress_text(&map::data().places, &had);
+    let mut last = LAST_PROGRESS.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last == text {
+        return;
+    }
+    match store::write(PROGRESS_FILE, &text) {
+        Ok(()) => *last = text,
+        Err(e) => tracing::warn!("checklist: progress snapshot not written: {e}"),
+    }
+}
 const FILE_HEADER: &str =
     "# What you ticked on the checklist yourself, kept on this PC only: <what>\t<how many>\n";
 
@@ -2329,6 +2373,7 @@ pub fn counts_read_as(found: Option<Counts>, whole: bool) {
         if !rose.is_empty() {
             super::lines_rose(rose);
         }
+        write_progress();
     }
     super::refresh_board();
 }
