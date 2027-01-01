@@ -952,9 +952,11 @@ fn standing(state: &State, got: &Progress, source: Source) -> Vec<Had> {
 }
 
 /// Whether the game has all of `line` and asks for all of it, and the steps
-/// are just those.
+/// are just those. (Not when its detailed lists were read: the steps then
+/// tell what was done, and a coarse line-done share does not fill them in.)
 fn every_one_done(line: &Line, counts: &Counts) -> bool {
-    line.need == line.all
+    !detailed(counts)
+        && line.need == line.all
         && steps_of(line.key).len() == line.all as usize
         && in_game(line, counts).is_some_and(|n| n >= line.all)
 }
@@ -2443,8 +2445,38 @@ fn in_achievements(line: &Line, got: &Progress) -> Option<u32> {
     Some((u64::from(goal) * u64::from(percent) / 100) as u32)
 }
 
+/// Whether the counts include the game's detailed lists, not only its shares.
+fn detailed(counts: &Counts) -> bool {
+    counts.met
+        || counts.completed.is_some()
+        || !counts.missions.is_empty()
+        || !counts.found.is_empty()
+        || !counts.marks.is_empty()
+        || !counts.any.is_empty()
+        || !counts.rows.is_empty()
+        || !counts.challenges.is_empty()
+        || !counts.races.is_empty()
+        || !counts.vaults.is_empty()
+        || !counts.stats.is_empty()
+}
+
 /// How many of each line.
 type ByLine = HashMap<&'static str, u32>;
+
+/// How many of each line the map's places and kinds can tell of in all.
+fn known_totals() -> &'static ByLine {
+    static TOTALS: OnceLock<ByLine> = OnceLock::new();
+    TOTALS.get_or_init(|| {
+        let d = map::data();
+        let mut out = map::counted(d.places.iter().map(|p| p.key));
+        for of in &d.species {
+            if of.counts {
+                *out.entry(of.what).or_default() += 1;
+            }
+        }
+        out
+    })
+}
 
 /// A line as it stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -2493,27 +2525,31 @@ impl Goal {
             let n = |key: &str| had[steps_of(key)].iter().filter(|h| done(h)).count();
             (n(line.key) + n(more)) as u32
         };
-        // (The game's share of the story has a few small missions in it that no
-        // checklist names: with its list of those done the steps are exact.)
-        let listed = |c: &&Counts| {
-            let begun = c.shares.get(&line.row).is_none_or(|&n| n < 99.99);
-            line.key == "story" && begun && !c.missions.is_empty()
+        let steps_total = steps(|_| true);
+        let map_total = known_totals().get(line.key).copied().unwrap_or(0);
+        let total = steps_total.max(map_total).min(line.all);
+        let visible = steps(|h| h.done()).max(of(done)).min(line.all);
+        let game_visible = steps(|h| *h == Had::Game).max(of(told)).min(line.all);
+        let (raw, detailed) = if source == Source::Hand {
+            (0, false)
+        } else if let Some(counts) = &state.counts {
+            let raw = in_game(line, counts)
+                .or_else(|| in_achievements(line, got))
+                .unwrap_or(0);
+            (raw, detailed(counts))
+        } else {
+            (in_achievements(line, got).unwrap_or(0), false)
         };
+        // A coarse share or achievement cannot claim more than the listed
+        // steps and places done while some of them are still not done.
         let found = if source == Source::Hand {
             0
-        } else if state.counts.as_ref().filter(listed).is_some() {
-            steps(|h| *h == Had::Game)
+        } else if detailed && total > 0 && visible < total {
+            game_visible
         } else {
-            state
-                .counts
-                .as_ref()
-                .and_then(|c| in_game(line, c))
-                .or_else(|| in_achievements(line, got))
-                .unwrap_or(0)
-                .max(steps(|h| *h == Had::Game))
-                .max(of(told))
+            raw.max(game_visible)
         };
-        let floor = found.max(steps(|h| h.done())).max(of(done));
+        let floor = found.max(visible);
         Goal {
             line,
             have: floor.max(ticked.unwrap_or(0)).min(line.all),
@@ -3572,6 +3608,22 @@ mod tests {
     }
 
     #[test]
+    fn a_share_cannot_outrun_the_listed_items() {
+        // The game's optional tasks say 100%, but only the listed mission is
+        // done: the line's count follows the list, not the share.
+        let mut c = shares(&[("tasks", 100.0)]).unwrap();
+        let Some(Mark::Mission(names)) = listed().steps[steps_of("tasks").start].mark else {
+            panic!("a task");
+        };
+        c.missions.insert(names[0]);
+        assert_eq!(goal("tasks", Some(c), None, Source::Auto).have, 1);
+        // The same for a line counted by its places.
+        let mut c = shares(&[("kenton", 100.0)]).unwrap();
+        c.found.insert(0xdead_beef);
+        assert_eq!(goal("kenton", Some(c), None, Source::Auto).have, 0);
+    }
+
+    #[test]
     fn lines_beyond_the_100_are_their_counters() {
         for (key, n, have) in [("doubloons", 5, 5), ("bottles", 0, 0), ("bottles", 900, 6)] {
             let mut c = shares(&[]).unwrap();
@@ -3877,7 +3929,8 @@ mod tests {
         assert_eq!(had(1.0, &[1], true), (Own, No));
         assert_eq!(had(1.0, &[1, least], false), (Game, No));
         // All are finished, of one it is known that its time still stands.
-        assert_eq!(had(42.0, &[1], false), (Tried, Game));
+        // The share alone does not tick the routes without their own rows.
+        assert_eq!(had(42.0, &[1], false), (Tried, No));
     }
 
     #[test]
@@ -4723,7 +4776,9 @@ mod tests {
         let had = standing(&s, &Progress::new(), Source::Auto);
         let done: Vec<usize> = steps_of("vaults").filter(|&i| had[i].done()).collect();
         assert_eq!(done, [step("vaults", "fleeca-tequesta-small")]);
-        assert_eq!(goal("vaults", Some(c), None, Source::Auto).have, 2);
+        // The count follows the listed steps: the vault of no checklist step
+        // does not show there while the listed vaults are still not done.
+        assert_eq!(goal("vaults", Some(c), None, Source::Auto).have, 1);
         // The bank itself is another thing.
         assert!(!had[step("banks", "fleeca-tequesta-small")].done());
     }
