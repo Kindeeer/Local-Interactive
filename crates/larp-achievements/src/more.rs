@@ -1,5 +1,6 @@
 //! What else can be done with the place chosen on the menu's map, in a
-//! little list over its card: one button opens it.
+//! little list over its card: one button opens it. The same button does so on
+//! the game's own map (`map_page::details`).
 
 use super::*;
 
@@ -18,6 +19,10 @@ pub(crate) enum Act {
     /// The player is taken there at once, or to their own destination.
     Teleport,
     ToGoal,
+    /// A copy of the player's own photo of it, signed, to send to somebody;
+    /// and that photo goes.
+    SharePhoto,
+    DropPhoto,
 }
 
 /// What can be done with `place`.
@@ -39,7 +44,64 @@ pub(crate) fn acts(place: usize) -> Vec<Act> {
             all.push(Act::ToGoal);
         }
     }
+    let photo = map::photos_of(place).first().copied();
+    if photo.and_then(photos::place).is_some() {
+        all.extend([Act::SharePhoto, Act::DropPhoto]);
+    }
     all
+}
+
+/// The same on the game's own map, which is not gone over to another place.
+pub(crate) fn acts_there(place: usize) -> Vec<Act> {
+    let mut all = acts(place);
+    all.retain(|a| !matches!(a, Act::To(_)));
+    all
+}
+
+/// What the button of that list says: what is in it.
+pub(crate) fn told(lang: Lang) -> &'static str {
+    let key = if config().teleport && host().teleports() {
+        "@more_teleport"
+    } else {
+        "@more_places"
+    };
+    checklist::word(lang, key)
+}
+
+/// `act` is done with `place`, where it is one of those done at once: false,
+/// where not.
+pub(crate) fn at_once(act: Act, place: usize) -> bool {
+    match act {
+        Act::Route => {
+            if own::route().iter().any(|s| s.0 == place) {
+                own::route_drop(place);
+            } else {
+                own::route_add(place);
+            }
+            trip::replan();
+        }
+        Act::Visit => own::visit(place, own::visited_at(place).is_none()),
+        Act::SharePhoto => photos::share(place, config().lang),
+        Act::DropPhoto => photos::delete(place),
+        _ => return false,
+    }
+    true
+}
+
+/// Where `act` takes the player.
+pub(crate) fn takes_to(act: Act, place: usize) -> Option<crate::Teleport> {
+    match act {
+        Act::Teleport => Some(map::teleport_to(place)),
+        Act::ToGoal => host().destination().map(|(x, y)| crate::Teleport {
+            x,
+            y,
+            z: None,
+            street: map::street_at(x, y),
+            close: false,
+            under: false,
+        }),
+        _ => None,
+    }
 }
 
 /// What a row says.
@@ -58,6 +120,8 @@ pub(crate) fn word(lang: Lang, act: Act, place: usize) -> String {
         Act::Visit => "@visit_add",
         Act::Teleport => "@teleport_here",
         Act::ToGoal => "@teleport_goal",
+        Act::SharePhoto => "@photo_share",
+        Act::DropPhoto => "@photo_drop",
     };
     checklist::word(lang, key).to_owned()
 }
@@ -103,33 +167,14 @@ pub(super) fn choose(b: &mut Board, at: usize) {
     match acts(place).get(at) {
         Some(&Act::To(to)) => map::show(to),
         Some(Act::Note) => entry::open(b, entry::About::Note(place)),
-        Some(Act::Route) => {
-            if own::route().iter().any(|s| s.0 == place) {
-                own::route_drop(place);
-            } else {
-                own::route_add(place);
-            }
-            trip::replan();
-            b.refresh();
-        }
-        Some(Act::Visit) => {
-            own::visit(place, own::visited_at(place).is_none());
-            b.refresh();
-        }
-        Some(act @ (Act::Teleport | Act::ToGoal)) => {
-            let to = match act {
-                Act::Teleport => Some(map::teleport_to(place)),
-                _ => host().destination().map(|(x, y)| crate::Teleport {
-                    x,
-                    y,
-                    z: None,
-                    street: map::street_at(x, y),
-                    close: false,
-                }),
-            };
-            // (The game goes on for it.)
-            if let Some(to) = to {
-                b.close();
+        Some(&act) => {
+            if at_once(act, place) {
+                b.refresh();
+            } else if let Some(to) = takes_to(act, place) {
+                // (The game goes on for it.)
+                if !crate::hand_back(b) {
+                    b.close();
+                }
                 host().teleport(to);
             }
         }

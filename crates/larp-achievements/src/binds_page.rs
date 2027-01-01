@@ -677,6 +677,14 @@ pub(super) fn paint(
 
 /// A line of the list, in `r`; what the mouse finds of it goes to `spot`
 /// (None: the line itself).
+/// With what the page's key goes to another mod that has it too: the page
+/// takes it only with just its own modifiers held, and the others look only
+/// at the key. None for a key of more than one.
+fn shared(c: &Config) -> Option<String> {
+    let key = c.key.filter(|_| c.key_mods == 0)?;
+    Some(checklist::word(c.lang, "@key_others").replace("{}", &key_text(key, MOD_SHIFT)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_line(
     c: &mut paint::Canvas,
@@ -717,7 +725,18 @@ fn paint_line(
         Line::Act(i) => checklist::text(lang, ACTS[i].word),
         Line::Fixed(word, _) => checklist::text(lang, word),
     };
-    let mut about = about;
+    // (Which of the two mods opens with a key both have is settled there.)
+    let others = (line == Line::Opens && !p.pad)
+        .then(|| shared(&d.config))
+        .flatten()
+        .map(|more| {
+            let stop = match lang {
+                Lang::Ja | Lang::ZhHans | Lang::ZhHant => "。",
+                _ => ". ",
+            };
+            format!("{about}{stop}{more}")
+        });
+    let mut about = others.as_deref().unwrap_or(about);
     let mut left;
     match line {
         Line::Opens => {

@@ -18,8 +18,8 @@ use super::{
     NAV_PAGE_DOWN, NAV_PAGE_UP, NAV_RIGHT, NAV_UP, Notice, NoticeData, NoticeTheme, Press, Prompts,
     ROWS, Row, Settings, accent_of, album, change_config, choose_theme, config, end_capture, gear,
     glyph, glyphs_own, gui, hex_text, host, key_or_pad, map_page, notice_canvas, paint, pal,
-    pattern, press, pressed_prompt, sample_data, scale, settings_step, small_top, use_list_look,
-    words,
+    pattern, photos, press, pressed_prompt, sample_data, scale, settings_step, small_top,
+    use_list_look, words,
 };
 
 /// What is chosen in the window.
@@ -100,7 +100,7 @@ const START: [Row; 5] = [
 ];
 const LOOK: [Row; 4] = [Row::FoundSound, Row::Position, Row::Seconds, Row::Sound];
 const GAME: [Row; 3] = [Row::LinePopup, Row::Summary, Row::Nearby];
-const MAP: [Row; 3] = [Row::SameFilter, Row::Minimap, Row::Mark];
+const MAP: [Row; 4] = [Row::SameFilter, Row::Minimap, Row::Mark, Row::Compass];
 const ICONS: [Row; 6] = [
     Row::IconTheme,
     Row::IconSize,
@@ -109,13 +109,19 @@ const ICONS: [Row; 6] = [
     Row::SearchCircle,
     Row::TourLength,
 ];
-const EXTRAS: [Row; 5] = [
+const EXTRAS: [Row; 6] = [
     Row::MapColors,
     Row::Panel,
     Row::Trail,
     Row::Visits,
     Row::Teleport,
+    Row::OwnPhotos,
 ];
+/// Those of `EXTRAS` there are: nothing is said of the player's own photos
+/// where none can be taken.
+fn extra_rows() -> &'static [Row] {
+    &EXTRAS[..EXTRAS.len() - usize::from(!photos::can())]
+}
 /// The maps the places can be on, side by side.
 const MAPS: [MapOn; 3] = [MapOn::Page, MapOn::Game, MapOn::Both];
 const LIST: [Row; 6] = [
@@ -158,6 +164,7 @@ const DOWNS: [&[Spot]; PAGES] = [
         Spot::Set(Row::SameFilter),
         Spot::Set(Row::Minimap),
         Spot::Set(Row::Mark),
+        Spot::Set(Row::Compass),
         Spot::Next(MAP_PAGE),
     ],
     &[
@@ -175,6 +182,7 @@ const DOWNS: [&[Spot]; PAGES] = [
         Spot::Set(Row::Trail),
         Spot::Set(Row::Visits),
         Spot::Set(Row::Teleport),
+        Spot::Set(Row::OwnPhotos),
         Spot::Next(EXTRAS_PAGE),
     ],
     &[
@@ -209,7 +217,8 @@ fn page_of(spot: Spot) -> usize {
         Spot::Theme(_) | Spot::Accent(_) | Spot::Sound => 1,
         Spot::Set(row) if START.contains(&row) => 0,
         Spot::Set(row) if LOOK.contains(&row) => 1,
-        Spot::Set(row) if GAME.contains(&row) || row == Row::NearbyRange => GAME_PAGE,
+        Spot::Set(row) if GAME.contains(&row) => GAME_PAGE,
+        Spot::Set(Row::LineSize | Row::NearbyRange) => GAME_PAGE,
         Spot::Maps(_) => MAP_PAGE,
         Spot::Set(row) if MAP.contains(&row) => MAP_PAGE,
         Spot::Set(row) if ICONS.contains(&row) => ICONS_PAGE,
@@ -275,15 +284,21 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
         Row::Summary => (word(lang, "@summary"), about(lang, "@w_summary")),
         Row::Nearby => (word(lang, "@nearby"), about(lang, "@w_nearby")),
         Row::NearbyRange => checklist::text(lang, "@nearby_range"),
-        Row::Second => {
+        Row::Second | Row::LineSize => {
             // (The first half of what the gear says: there is little room.)
-            let (name, about) = checklist::text(lang, "@second");
+            let of = if row == Row::Second {
+                "@second"
+            } else {
+                "@line_size"
+            };
+            let (name, about) = checklist::text(lang, of);
             let half = about.split([';', '；', '。', '.']).next();
             (name, half.unwrap_or(about).trim_end())
         }
         Row::SameFilter => checklist::text(lang, "@same_filter"),
         Row::AlbumHides => checklist::text(lang, "@album_hides"),
         Row::Minimap => (word(lang, "@minimap"), word(lang, "@wm_mini")),
+        Row::Compass => checklist::text(lang, "@compass"),
         Row::Mark => checklist::text(lang, "@game_map"),
         Row::IconTheme => checklist::text(lang, "@icon_theme"),
         Row::MinimapMost => checklist::text(lang, "@minimap_most"),
@@ -300,6 +315,7 @@ fn named(c: &Config, row: Row) -> (&'static str, String) {
         Row::Achievements => checklist::text(lang, "@achievements"),
         Row::Edit => checklist::text(lang, "@edit"),
         Row::Teleport => checklist::text(lang, "@teleport"),
+        Row::OwnPhotos => checklist::text(lang, "@own_photos"),
         Row::Pattern => checklist::text(lang, "@pattern"),
         Row::WindowSize => checklist::text(lang, "@w_size"),
         Row::WindowSide => checklist::text(lang, "@w_side"),
@@ -322,6 +338,7 @@ fn switch(c: &Config, row: Row) -> Option<bool> {
         Row::SameFilter => Some(c.same_filter),
         Row::AlbumHides => Some(c.album_hides),
         Row::Minimap => Some(c.on_minimap()),
+        Row::Compass => Some(c.on_compass()),
         Row::Mark => Some(c.mark),
         Row::Panel => Some(c.progress_panel),
         Row::Trail => Some(c.trail),
@@ -359,10 +376,12 @@ fn value_word(c: &Config, row: Row) -> String {
         Row::IconTheme
         | Row::MinimapMost
         | Row::IconSize
+        | Row::LineSize
         | Row::IconOpacity
         | Row::SearchCircle
         | Row::TourLength
         | Row::MapColors
+        | Row::OwnPhotos
         | Row::FoundSound => c.own_word(row),
         Row::Pattern => word(c.lang, c.pattern.word()).to_owned(),
         Row::WindowSize => size_word(c),
@@ -585,7 +604,9 @@ fn moved(spot: Spot, nav: u32, theme: usize, accent: usize) -> Spot {
         (Spot::Maps(_), NAV_DOWN) => Some(Spot::Set(MAP[0])),
         // What shows over the game, side by side.
         (Spot::Set(row), NAV_LEFT | NAV_RIGHT) if GAME.contains(&row) => beside(row),
-        (Spot::Set(Row::LinePopup | Row::Summary), NAV_DOWN) => Some(Spot::Next(GAME_PAGE)),
+        (Spot::Set(Row::LinePopup), NAV_DOWN) => Some(Spot::Set(Row::LineSize)),
+        (Spot::Set(Row::LineSize), NAV_UP) => Some(Spot::Set(Row::LinePopup)),
+        (Spot::Set(Row::LineSize | Row::Summary), NAV_DOWN) => Some(Spot::Next(GAME_PAGE)),
         // The buttons at the bottom: back, then forward.
         (Spot::Back(p), NAV_RIGHT) => Some(forward_button(p)),
         (Spot::Next(p), NAV_LEFT) if p > 0 => Some(Spot::Back(p)),
@@ -604,9 +625,13 @@ fn moved(spot: Spot, nav: u32, theme: usize, accent: usize) -> Spot {
         let Some(i) = list.iter().position(|&s| s == from) else {
             continue;
         };
+        let there = |s: &Spot| match s {
+            Spot::Set(Row::OwnPhotos) => photos::can(),
+            _ => true,
+        };
         let to = match nav {
-            NAV_UP => i.checked_sub(1).map(|i| list[i]),
-            NAV_DOWN if from == spot => list.get(i + 1).copied(),
+            NAV_UP => list[..i].iter().rev().copied().find(there),
+            NAV_DOWN if from == spot => list[i + 1..].iter().copied().find(there),
             _ => None,
         };
         return to.unwrap_or(spot);
@@ -1099,7 +1124,12 @@ fn draw(s: &mut Sheet, d: &BoardData, w: &Welcome) -> Option<Vec<Hit>> {
     let (title, about) = if page == NEWS_PAGE {
         news::title(&d.config)
     } else {
-        let title = word(lang, "@w_title").replace("{}", host().name());
+        // (After the first start it is the guide, not a welcome.)
+        let title = if w.again || !d.config.tutorial {
+            format!("{} · {}", word(lang, "@tutorial"), host().name())
+        } else {
+            word(lang, "@w_title").replace("{}", host().name())
+        };
         (title, word(lang, ABOUT[page]))
     };
     s.text(left + 92.0, 20.0, &title, (38.0, 600), pal().white);
@@ -1271,10 +1301,10 @@ fn start_page(
         checklist::text(lang, "@binds").0,
         [left, top, middle - GAP / 2.0, bottom],
     );
-    let profile = checklist::text(lang, "@own_profile").0;
+    let saves = word(lang, "@saves");
     let beside = [middle + GAP / 2.0, top, right, bottom];
-    of_the_gear(s, lang, "@w_profile", profile, beside);
-    of_the_gear(s, lang, "@w_copy", words(lang).set_backup, at(1.0));
+    of_the_gear(s, lang, "@w_profile", saves, beside);
+    of_the_gear(s, lang, "@w_copy", saves, at(1.0));
     of_the_gear(s, lang, "@w_again", word(lang, "@tutorial"), at(0.0));
     Some(())
 }
@@ -1364,10 +1394,10 @@ fn game_page(
     for (i, &row) in GAME.iter().enumerate() {
         let x = x0 + i as f32 * (wide + gap);
         setting(s, d, row, [x, y0, x + wide, y0 + 64.0], spot, spots);
-        let bottom = if i == 2 {
-            y1 - note_h - GAP - ROW - GAP
-        } else {
-            y1
+        let bottom = match i {
+            0 => y1 - ROW - GAP,
+            2 => y1 - note_h - GAP - ROW - GAP,
+            _ => y1,
         };
         let card = [x, y0 + 64.0 + 12.0, x + wide, bottom];
         s.area(card, 9.0, SCENE);
@@ -1377,7 +1407,16 @@ fn game_page(
         let shown = if i == 0 {
             let mut n = sample(d, c.clone());
             n.notice = Notice::Line(Box::new(rose()));
-            picture(s, c, 1.0, room, |k| notice_canvas(&n, k), place)?
+            // (As large beside the largest as it is over the game.)
+            let largest = super::LINE_WIDE * super::LINE_PART * 1.5;
+            picture(
+                s,
+                c,
+                room.0 / largest,
+                room,
+                |k| notice_canvas(&n, k),
+                place,
+            )?
         } else {
             let card = |k: f32| Some((super::corner::sample_card(c, i == 1, k)?, 16.0 * k));
             picture(s, c, 1.0, room, card, place)?
@@ -1386,6 +1425,8 @@ fn game_page(
             dim(s, shown, SCENE);
         }
     }
+    let size = [x0, y1 - ROW, x0 + wide, y1];
+    setting(s, d, Row::LineSize, size, spot, spots);
     let x = x0 + 2.0 * (wide + gap);
     let y = y1 - note_h - GAP - ROW;
     setting(s, d, Row::NearbyRange, [x, y, x1, y + ROW], spot, spots);
@@ -1412,14 +1453,19 @@ fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<H
     // The minimap, larger than it is.
     let (top, mid) = (low + 20.0, x0 + 1_010.0);
     let room = [mid + 24.0, top, x1, y1];
-    let mini_h = y1 - top - 32.0;
+    // (The game's compass over it.)
+    let strip = 62.0;
+    let mini_h = y1 - top - 32.0 - strip;
     let mini_w = (mini_h * 1.8).min(room[2] - room[0] - 32.0);
     let mini = ((mini_w * k).round() as u32, (mini_h * k).round() as u32);
     let tour = map_page::tour(c, size, mini)?;
     use_list_look(c);
     s.area(room, 9.0, SCENE);
     let x = (room[0] + room[2] - mini_w) / 2.0;
-    s.c.lay(x * k, (top + 16.0) * k, mini, &tour.mini, 9.0 * k);
+    s.c.lay(x * k, (top + 16.0 + strip) * k, mini, &tour.mini, 9.0 * k);
+    let at = ((room[0] + room[2]) / 2.0 * k, (top + 45.0) * k);
+    map_page::compass_strip(&mut s.c, c, at, mini_w / 2.0 * k, k * 0.6, c.on_compass())?;
+    use_list_look(c);
     if !c.mark {
         // Our arrow over the game, in place of the way on the minimap.
         let (cx, cy) = ((x + mini_w + room[2]) / 2.0, (room[1] + room[3]) / 2.0);
@@ -1486,12 +1532,17 @@ fn map_tab(s: &mut Sheet, d: &BoardData, spot: Spot, at: Area, spots: &mut Vec<H
         spots.push((Spot::Maps(i), at, false));
     }
     // The minimap's switch and the route's, and what can be done there.
-    let high = 56.0;
-    for (i, &row) in MAP.iter().enumerate() {
-        let y = top + i as f32 * (high + 7.0);
+    let rows = &MAP;
+    let (high, gap) = if rows.len() > 3 {
+        (46.0, 4.0)
+    } else {
+        (56.0, 7.0)
+    };
+    for (i, &row) in rows.iter().enumerate() {
+        let y = top + i as f32 * (high + gap);
         setting(s, d, row, [x0, y, mid, y + high], spot, spots);
     }
-    let y = top + MAP.len() as f32 * (high + 7.0);
+    let y = top + rows.len() as f32 * (high + gap);
     let pad = d.device != Device::Keys;
     let confirm = glyphs_own(d.device, c).confirm;
     let tips = [
@@ -1583,11 +1634,12 @@ fn extras_page(
     let mid = x0 + 736.0;
     s.heading(x0, y0, &word(c.lang, "@wp_extras").to_uppercase());
     let high = 60.0;
-    for (i, &row) in EXTRAS.iter().enumerate() {
+    let rows = extra_rows();
+    for (i, &row) in rows.iter().enumerate() {
         let y = y0 + 32.0 + i as f32 * (high + 11.0);
         setting(s, d, row, [x0, y, mid, y + high], spot, spots);
     }
-    let low = y0 + 32.0 + EXTRAS.len() as f32 * (high + 11.0) + 12.0;
+    let low = y0 + 32.0 + rows.len() as f32 * (high + 11.0) + 12.0;
     s.heading(x0, low, &word(c.lang, "@w_game_map").to_uppercase());
     let x = mid + 32.0;
     s.heading(x, y0, &word(c.lang, "@w_page_map").to_uppercase());
@@ -2512,12 +2564,12 @@ mod tests {
     fn every_spot_is_reached() {
         let seen = reached();
         // The openers, four settings and the button; the themes, accents,
-        // the sound, four settings and two buttons; four settings and two
-        // buttons; three maps, three settings and two buttons; six settings
-        // and two buttons; five and two; nine and two; six, the places' editor and two
+        // the sound, four settings and two buttons; five settings and two
+        // buttons; three maps, four settings and two buttons; six settings
+        // and two buttons; six and two; nine and two; six, the places' editor and two
         // buttons.
         let look = THEMES + ACCENTS + 1 + 4 + 2;
-        assert_eq!(seen.len(), 8 + look + 6 + 8 + 8 + 7 + 11 + 9);
+        assert_eq!(seen.len(), 8 + look + 7 + 9 + 8 + 8 + 11 + 9);
         for page in 0..PAGES {
             assert!(seen.contains(&first(page, 4)));
             assert!(seen.contains(&forward_button(page)));
@@ -2545,6 +2597,10 @@ mod tests {
         assert_eq!(moved(game[2], NAV_LEFT, 4, 2), game[1]);
         assert_eq!(moved(game[2], NAV_RIGHT, 4, 2), game[2]);
         assert_eq!(moved(game[1], NAV_DOWN, 4, 2), Spot::Next(GAME_PAGE));
+        let size = Spot::Set(Row::LineSize);
+        assert_eq!(moved(game[0], NAV_DOWN, 4, 2), size);
+        assert_eq!(moved(size, NAV_UP, 4, 2), game[0]);
+        assert_eq!(moved(size, NAV_DOWN, 4, 2), Spot::Next(GAME_PAGE));
         // The buttons: back beside forward, both up to the last setting.
         let back = Spot::Back(PAGES - 1);
         assert_eq!(moved(Spot::Go, NAV_LEFT, 4, 2), back);
@@ -2575,10 +2631,10 @@ mod tests {
     #[test]
     fn each_setting_is_here_once() {
         let mut here = vec![Row::Key, Row::Pad, Row::Theme, Row::SoundStyle];
-        here.extend([Row::NearbyRange, Row::Arrange, Row::Maps]);
+        here.extend([Row::NearbyRange, Row::LineSize, Row::Arrange, Row::Maps]);
         here.extend(START.into_iter().chain(LOOK).chain(GAME));
         here.extend(MAP.into_iter().chain(ICONS).chain(EXTRAS).chain(LIST));
-        // (Those of "Better GPS" are on its own page of the settings.)
+        // (Those of "Better GPS" are on its own tab.)
         let gps = GpsPart::ALL.map(Row::OfGps);
         here.extend(gps);
         let on_page = page_list(GPS_PAGE);
@@ -2586,11 +2642,9 @@ mod tests {
         for (i, row) in here.iter().enumerate() {
             assert!(!here[..i].contains(row), "{row:?} twice");
         }
-        let mut told = vec![Row::Binds, Row::Backup, Row::Restore, Row::Tutorial];
-        told.push(Row::Gps);
+        let mut told = vec![Row::Binds, Row::Saves, Row::Tutorial];
         told.extend([Row::Export, Row::Import, Row::Fit, Row::FitAll]);
         told.extend([Row::ClearTrail, Row::LangFile]);
-        told.extend([Row::Profile, Row::ProfileDrop]);
         for row in ROWS.iter().filter(|r| !r.is_head()) {
             assert!(here.contains(row) != told.contains(row), "{row:?}");
         }
@@ -2631,7 +2685,9 @@ mod tests {
         assert_eq!(steps(Spot::Go), None);
         // The overlays' switches are side by side: left and right go there.
         assert_eq!(slides(Spot::Set(Row::Nearby)), None);
-        assert_eq!(slides(Spot::Set(Row::NearbyRange)), Some(Row::NearbyRange));
+        for row in [Row::NearbyRange, Row::LineSize] {
+            assert_eq!(slides(Spot::Set(row)), Some(row));
+        }
         let mut c = Config {
             list_w: 100,
             list_h: 100,
@@ -2676,6 +2732,7 @@ mod tests {
     pub(super) fn data(config: Config, device: Device, spot: Spot) -> BoardData {
         BoardData {
             aside: None,
+            games_map: false,
             items: Vec::new(),
             got: Progress::new(),
             config,
@@ -2726,6 +2783,7 @@ mod tests {
             position: 5,
             seconds: 12,
             line_popup: false,
+            line_size: 150,
             summary: false,
             nearby_range: 100,
             maps: MapOn::Game,
@@ -2745,6 +2803,8 @@ mod tests {
             trail: true,
             shop_visits: true,
             teleport: true,
+            own_photos: 500,
+            photos_told: true,
             gps: super::super::Gps {
                 on_foot: 50,
                 in_vehicle: 200,
@@ -2770,7 +2830,7 @@ mod tests {
     fn each_change_is_seen() {
         type Change = fn(&mut Config);
         let of_gps = |part| Spot::Set(Row::OfGps(part));
-        let changes: [(Spot, Change); 43] = [
+        let changes: [(Spot, Change); 46] = [
             (Spot::Set(Row::Second), |c| c.second = 99),
             (Spot::Set(Row::Checklist), |c| {
                 c.checklist = checklist::Source::Button
@@ -2788,11 +2848,15 @@ mod tests {
             (Spot::Set(Row::Position), |c| c.position = 5),
             (Spot::Set(Row::Seconds), |c| c.seconds += 1),
             (Spot::Set(Row::LinePopup), |c| c.line_popup = !c.line_popup),
+            (Spot::Set(Row::LineSize), |c| c.line_size = 110),
             (Spot::Set(Row::Summary), |c| c.summary = !c.summary),
             (Spot::Set(Row::Nearby), |c| c.nearby = !c.nearby),
             (Spot::Set(Row::NearbyRange), |c| c.nearby_range = 200),
             (Spot::Set(Row::Minimap), |c| {
                 c.minimap = Some(!c.on_minimap())
+            }),
+            (Spot::Set(Row::Compass), |c| {
+                c.compass = Some(!c.on_compass())
             }),
             (Spot::Set(Row::SameFilter), |c| {
                 c.same_filter = !c.same_filter
@@ -2813,6 +2877,7 @@ mod tests {
             (Spot::Set(Row::Trail), |c| c.trail = true),
             (Spot::Set(Row::Visits), |c| c.shop_visits = true),
             (Spot::Set(Row::Teleport), |c| c.teleport = true),
+            (Spot::Set(Row::OwnPhotos), |c| c.own_photos = 250),
             (Spot::Maps(0), |c| c.maps = MapOn::Page),
             (of_gps(GpsPart::OnFoot), |c| c.gps.on_foot = 110),
             (of_gps(GpsPart::InVehicle), |c| c.gps.in_vehicle = 90),
@@ -3035,6 +3100,12 @@ mod tests {
                 ..Config::default()
             };
             let d = data(config, Device::Xbox, spot);
+            if page == 0 {
+                // (As the settings open it.)
+                let image = paint(&d, &Welcome { spot, again: true }, 1920, 1080).unwrap();
+                let path = dir.join("guide.png");
+                png(&path, image.width, image.height, &image.pixels);
+            }
             let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
             png(
                 &dir.join(format!("page{}.png", page + 1)),
@@ -3061,6 +3132,16 @@ mod tests {
             let d = data(config, Device::Xbox, spot);
             let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
             let name = format!("icons-{}.png", theme.name());
+            png(&dir.join(name), image.width, image.height, &image.pixels);
+            // And all there is besides, among it a photo of the player's own.
+            let spot = Spot::Set(Row::OwnPhotos);
+            let config = Config {
+                icon_theme: theme,
+                ..other(Lang::Pl)
+            };
+            let d = data(config, Device::Xbox, spot);
+            let image = paint(&d, &Welcome { spot, again: false }, 1920, 1080).unwrap();
+            let name = format!("extras-{}.png", theme.name());
             png(&dir.join(name), image.width, image.height, &image.pixels);
         }
         // The list on another screen than the game.

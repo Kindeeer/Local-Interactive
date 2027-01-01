@@ -105,7 +105,20 @@ pub(crate) fn write(name: &str, text: &str) -> Result<()> {
     match (host().one_file(), host().file(name)) {
         (Some(one), _) => put_at(&one, |parts| set(parts, name, text)),
         (None, Some(path)) => write_whole(&path, text),
-        (None, None) => Ok(()),
+        (None, None) => return Ok(()),
+    }?;
+    if [super::FILE, super::checklist::FILE].contains(&name) || super::own::copied(name) {
+        super::copies::soon();
+    }
+    Ok(())
+}
+
+/// Where a file of its own goes that is not one of the parts: beside the one
+/// file. None while it is not known where.
+pub(crate) fn beside(name: &str) -> Option<PathBuf> {
+    match host().one_file() {
+        Some(one) => Some(one.with_file_name(name)),
+        None => host().file(name),
     }
 }
 
@@ -135,6 +148,19 @@ pub(crate) fn remove(name: &str) {
         let _ = put_at(&one, |parts| parts.retain(|(n, _)| n != name));
     } else if let Some(path) = host().file(name) {
         let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The same for all of `names`, at once.
+pub(crate) fn remove_all(names: &[String]) {
+    match host().one_file() {
+        _ if names.is_empty() => {}
+        Some(one) => {
+            if let Err(e) = put_at(&one, |parts| parts.retain(|(n, _)| !names.contains(n))) {
+                tracing::warn!("achievements: parts not removed: {e}");
+            }
+        }
+        None => names.iter().for_each(|name| remove(name)),
     }
 }
 

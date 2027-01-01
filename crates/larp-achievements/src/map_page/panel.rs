@@ -56,7 +56,7 @@ fn canvas(c: &Config, bars: &[Bar], k: f32) -> Option<Canvas> {
     let accent = accent_of(c);
     let high = bars.len() as f32 * HIGH + 2.0 * AROUND - 6.0;
     let mut cv = Canvas::new((WIDE * k).round() as u32, (high * k).round() as u32)?;
-    gui::ground(&mut cv, k);
+    gui::window(&mut cv, k);
     let name_f = paint::font(14.5 * k, 500);
     let n_f = paint::font(13.5 * k, 600);
     for (i, b) in bars.iter().enumerate() {
@@ -111,7 +111,7 @@ pub(super) fn on_page(
 #[derive(PartialEq)]
 pub(super) struct PanelFor {
     shows: map::Over,
-    look: (IconTheme, Lang, Rgb),
+    look: (gui::Dress, Lang),
     k: u32,
 }
 
@@ -121,7 +121,7 @@ pub(super) fn over_for(k: f32) -> Option<PanelFor> {
     let on = c.progress_panel && !map::over_hidden();
     on.then(|| PanelFor {
         shows: map::over_for(),
-        look: (c.icon_theme, c.lang, accent_of(c)),
+        look: (gui::dress(c), c.lang),
         k: k.to_bits(),
     })
 }

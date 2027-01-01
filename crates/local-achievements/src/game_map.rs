@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use larp_achievements::{GameMap, Shown, Sizes};
+use larp_achievements::{GameMap, Here, Shown, Sizes};
 
 use crate::input::{read_into, read_u32, read_u64};
 
@@ -70,6 +70,17 @@ const TEXT: usize = 0x38c;
 const MAP_SIGNS: usize = 0x3a8;
 const RADAR_SIGNS: usize = 0x3a4;
 
+/// And how it has its compass: 0 always, 1 while there is a destination, 2
+/// not at all.
+const COMPASS_SET: usize = 0x3dc;
+/// What the game's interface is made of, by number: the compass, and in it
+/// how it is (these: it shows, there is none) and its number.
+const PARTS: usize = 0x74d_dc08;
+const COMPASS: u32 = 88;
+const SHOWN: u32 = 4;
+const NOT_THERE: u32 = 2;
+const NUMBER: usize = 0xc;
+
 /// The sheet the game's interface is laid out on: how wide and high, then
 /// the half of each.
 const SHEET: usize = 0x74e_1930;
@@ -124,14 +135,26 @@ fn sheet(image: usize) -> Option<(f32, f32)> {
 pub struct Follow {
     looked: Option<Instant>,
     was: Option<Sizes>,
+    /// Whether it has its compass, as told, and whether that was on the
+    /// screen as last seen.
+    compass: Option<u8>,
+    seen: bool,
+    /// The settings' word for it as last read, and since when there is none.
+    word: Option<u32>,
+    gone: Option<Instant>,
 }
 
 impl Follow {
     pub const NEW: Follow = Follow {
         looked: None,
         was: None,
+        compass: None,
+        seen: false,
+        word: None,
+        gone: None,
     };
     const EACH: Duration = Duration::from_millis(250);
+    const GONE: Duration = Duration::from_secs(180);
 
     pub fn look(&mut self) {
         if self.looked.is_some_and(|t| t.elapsed() < Self::EACH) || !crate::straight::can() {
@@ -151,6 +174,134 @@ impl Follow {
             larp_achievements::game_sizes(now);
             self.was = Some(now);
         }
+        let has = settings(crate::here::image()).and_then(|s| read_u32(s + COMPASS_SET));
+        if has != std::mem::replace(&mut self.word, has) {
+            self.seen = false;
+        }
+        let has = match has {
+            Some(0) => 1,
+            Some(1) => 2,
+            Some(2) => 0,
+            _ => u8::MAX,
+        };
+        // (Set in an earlier game it can be there with the settings' word for
+        // none: then what is on the screen tells. The game's own camera, as
+        // one stands still, has none for a while.)
+        match compass_at(crate::here::image()) {
+            Some(SHOWN) => (self.seen, self.gone) = (true, None),
+            Some(NOT_THERE) => {
+                let since = *self.gone.get_or_insert_with(Instant::now);
+                self.seen &= since.elapsed() < Self::GONE;
+            }
+            _ => self.gone = None,
+        }
+        let has = if has == 0 && self.seen { 1 } else { has };
+        if self.compass != Some(has) {
+            tracing::info!(has, "the game's compass");
+            larp_achievements::compass_is(has);
+            self.compass = Some(has);
+        }
+    }
+}
+
+/// Whether the game's compass is on the screen: not with the phone or a menu,
+/// in a scene, or where the player has it off.
+pub fn compass_shows() -> bool {
+    crate::straight::can() && compass_at(crate::here::image()) == Some(SHOWN)
+}
+
+fn compass_at(image: usize) -> Option<u32> {
+    let part = way(image + PARTS + COMPASS as usize * 8)?;
+    (read_u32(part + NUMBER)? == COMPASS).then(|| read_u32(part))?
+}
+
+/// Which way the game looks, as the screen shows it by now.
+#[derive(Default)]
+pub struct Ways {
+    seen: VecDeque<(Instant, Here)>,
+    /// The last few ways it gave, and when it first did.
+    given: VecDeque<(Instant, Here)>,
+}
+
+impl Ways {
+    /// The game looks another way once a frame of its own, and it is looked
+    /// at more often: the way stays the same only once it has for so long.
+    const STAYS: Duration = Duration::from_millis(25);
+    /// In the middle of each frame the game has the way of the frame before
+    /// for a while: one it gave so short ago is not where it looks now.
+    const AGAIN: Duration = Duration::from_millis(150);
+
+    /// `behind` what is read.
+    pub fn look(&mut self, behind: Duration) -> Option<Here> {
+        let now = Instant::now();
+        self.add(now, crate::here::here()?);
+        self.at(now.checked_sub(behind)?)
+    }
+
+    /// The newest way, of what the game gives now and gave before.
+    fn newest(&mut self, now: Instant, is: Here) -> Here {
+        if let Some(&(_, last)) = self.given.back() {
+            let again = |g: &(Instant, Here)| g.1 == is && now - g.0 < Self::AGAIN;
+            if last == is || self.given.iter().any(again) {
+                return last;
+            }
+        }
+        if self.given.len() > 3 {
+            self.given.pop_front();
+        }
+        self.given.push_back((now, is));
+        is
+    }
+
+    fn add(&mut self, now: Instant, is: Here) {
+        let is = self.newest(now, is);
+        if let Some(&(at, was)) = self.seen.back()
+            && was == is
+        {
+            let many = self.seen.len();
+            if many > 1 && self.seen[many - 2].1 == is {
+                self.seen[many - 1].0 = now;
+                return;
+            }
+            if now - at < Self::STAYS {
+                return;
+            }
+        }
+        self.seen.push_back((now, is));
+    }
+
+    fn at(&mut self, then: Instant) -> Option<Here> {
+        while self.seen.len() > 1 && self.seen[1].0 <= then {
+            self.seen.pop_front();
+        }
+        let &(at, was) = self.seen.front()?;
+        let Some(&(next, is)) = self.seen.get(1).filter(|_| at <= then) else {
+            return Some(was);
+        };
+        let t = (then - at).as_secs_f32() / (next - at).as_secs_f32().max(1e-6);
+        Some(between(&was, &is, t))
+    }
+
+    /// It is not looked at any more.
+    pub fn shut(&mut self) {
+        self.seen.clear();
+        self.given.clear();
+    }
+}
+
+/// So much of the way from `a` to `b`; at a cut of the camera's, `b`.
+fn between(a: &Here, b: &Here, t: f32) -> Here {
+    let of = |a: f32, b: f32| a + (b - a) * t;
+    let ahead = (of(a.ahead.0, b.ahead.0), of(a.ahead.1, b.ahead.1));
+    let long = ahead.0.hypot(ahead.1);
+    if long < 0.7 || (a.x - b.x).hypot(a.y - b.y) > 50.0 {
+        return *b;
+    }
+    Here {
+        x: of(a.x, b.x),
+        y: of(a.y, b.y),
+        z: of(a.z, b.z),
+        ahead: (ahead.0 / long, ahead.1 / long),
     }
 }
 
@@ -260,6 +411,7 @@ fn read((camera, on): (usize, usize)) -> Option<GameMap> {
     map.on_its_sign = sign.is_some();
     map.strip_open = strip_open(crate::here::image());
     map.of_ours = sign.and_then(crate::icons::place_of);
+    map.of_theirs = sign.and_then(larp_achievements::place_of_games_sign);
     Some(map)
 }
 
@@ -463,6 +615,26 @@ impl RadarWatch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn it_turns_the_short_way_and_not_at_a_cut() {
+        let at = |x: f32, ahead: (f32, f32)| super::Here {
+            x,
+            y: 0.0,
+            z: 0.0,
+            ahead,
+        };
+        let (north, east) = (at(0.0, (0.0, 1.0)), at(2.0, (1.0, 0.0)));
+        let half = super::between(&north, &east, 0.5);
+        assert!((half.ahead.0 - half.ahead.1).abs() < 1e-6 && half.x == 1.0);
+        assert!((half.ahead.0.hypot(half.ahead.1) - 1.0).abs() < 1e-6);
+        let away = at(900.0, (0.0, 1.0));
+        assert_eq!(super::between(&north, &away, 0.1), away);
+        assert_eq!(
+            super::between(&north, &at(0.0, (0.0, -1.0)), 0.5).ahead.1,
+            -1.0
+        );
+    }
+
     use super::*;
 
     fn map(x: f32) -> GameMap {
@@ -538,6 +710,51 @@ mod tests {
         assert!(past.seen.len() < 60, "{}", past.seen.len());
         past.forget();
         assert!(past.at(ms(9000)).is_none());
+    }
+
+    /// Looked at more often than the game draws, the way goes on evenly.
+    #[test]
+    fn the_way_turns_evenly() {
+        let t = Instant::now();
+        let ms = |n: u64| t + Duration::from_millis(n);
+        let way = |x: f32| Here {
+            x,
+            y: 0.0,
+            z: 0.0,
+            ahead: (0.0, 1.0),
+        };
+        let mut ways = Ways::default();
+        assert!(ways.at(t).is_none());
+        // (A frame of the game's each 12 ms, looked at each 4.)
+        for n in 0..=10u64 {
+            ways.add(ms(n * 4), way((n / 3) as f32));
+        }
+        for (n, x) in [(6, 0.5), (12, 1.0), (15, 1.25), (30, 2.5)] {
+            assert!((ways.at(ms(n)).unwrap().x - x).abs() < 0.01, "{n}");
+        }
+        // It stands, and is still there as it turns again.
+        for n in 0..50 {
+            ways.add(ms(44 + n * 4), way(3.0));
+        }
+        ways.add(ms(244), way(4.0));
+        assert_eq!(ways.at(ms(238)).unwrap().x, 3.0);
+        assert!((ways.at(ms(242)).unwrap().x - 3.5).abs() < 0.01);
+        assert!(ways.seen.len() < 4);
+        // The game gives the way of the frame before again in every frame.
+        let mut ways = Ways::default();
+        for n in 1..=8u64 {
+            ways.add(ms(n * 20), way(n as f32));
+            ways.add(ms(n * 20 + 12), way(n as f32 - 1.0));
+        }
+        for n in 130..160 {
+            let x = ways.at(ms(n)).unwrap().x;
+            assert!((x - n as f32 / 20.0).abs() < 0.01, "{n}: {x}");
+        }
+        // It may look there again, and stay.
+        for n in 0..50 {
+            ways.add(ms(180 + n * 4), way(7.0));
+        }
+        assert_eq!(ways.at(ms(376)).unwrap().x, 7.0);
     }
 
     #[test]

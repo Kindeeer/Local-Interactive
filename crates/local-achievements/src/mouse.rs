@@ -250,6 +250,47 @@ fn modules() -> Vec<usize> {
     }
 }
 
+/// A test's: the program's modules take the game's window for the one in
+/// front though it is not, and move and keep no cursor, read no keys.
+#[cfg(feature = "pilot")]
+pub fn as_if_in_front() -> usize {
+    unsafe extern "system" fn yes(_: usize, _: usize) -> i32 {
+        1
+    }
+    unsafe extern "system" fn none(vk: i32) -> i16 {
+        let held = crate::pilot::KEY.load(Ordering::Acquire);
+        if held != 0 && vk == held as i32 {
+            i16::MIN
+        } else {
+            0
+        }
+    }
+    unsafe extern "system" fn front() -> usize {
+        crate::overlay::game_window().map_or(0, |w| w as usize)
+    }
+    let to = [
+        ("ClipCursor", yes as *const () as usize),
+        ("SetCursorPos", yes as *const () as usize),
+        ("SetForegroundWindow", yes as *const () as usize),
+        ("GetAsyncKeyState", none as *const () as usize),
+        ("GetForegroundWindow", front as *const () as usize),
+    ];
+    let modules = modules();
+    let mut n = 0;
+    for (call, ours) in to {
+        for &m in &modules {
+            let some = slots(m, |at, holds, name| {
+                let were: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(holds)));
+                // SAFETY: a slot of an import table, of a call that takes
+                // and gives no more than ours.
+                name == Some(call) && unsafe { put(at, 0, ours, were) }
+            });
+            n += some.unwrap_or(0);
+        }
+    }
+    n
+}
+
 /// A call to come here: its name, Windows' own address of it, ours for each
 /// of the ways, and what was called before.
 type To = (&'static str, usize, [usize; WAYS], &'static Were);

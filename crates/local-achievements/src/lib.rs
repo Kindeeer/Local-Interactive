@@ -22,6 +22,7 @@ mod icons;
 mod input;
 mod knows;
 mod leap;
+mod leave;
 mod loot;
 mod mark;
 mod mouse;
@@ -29,6 +30,7 @@ mod native;
 mod opened;
 mod overlay;
 mod pause;
+mod photo;
 #[cfg(feature = "pilot")]
 mod pilot;
 mod profile;
@@ -36,6 +38,7 @@ mod ps;
 mod stats;
 mod straight;
 mod tele;
+mod theirs;
 
 /// The pictures and sounds the DLL carries (`build.rs`).
 mod bundle {
@@ -111,12 +114,17 @@ pub(crate) const HOME: &str = "Local-interactives";
 /// The file of the settings and ticks, in it (and of 3.0's tests, beside the dll).
 pub(crate) const ONE_FILE: &str = "local_achievements.txt";
 
+/// The log of the last run, in the same folder.
+const LOG: &str = "local-interactive.log";
+/// Its name before 7.0.0.
+const OLD_LOG: &str = "local_achievements.log";
+
 fn start() {
     let folder = folder();
     let home = folder.join(HOME);
     let log = match std::fs::create_dir_all(&home) {
-        Ok(()) => home.join("local_achievements.log"),
-        Err(_) => std::env::temp_dir().join("local_achievements.log"),
+        Ok(()) => home.join(LOG),
+        Err(_) => std::env::temp_dir().join(LOG),
     };
     if let Ok(log) = std::fs::File::create(log) {
         let _ = tracing_subscriber::fmt()
@@ -128,6 +136,8 @@ fn start() {
                 tracing::Level::INFO
             })
             .try_init();
+        // One left by an older version would only be sent in by mistake.
+        let _ = std::fs::remove_file(home.join(OLD_LOG));
     }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -192,13 +202,12 @@ fn start() {
             at = format_args!("{stub:#x}"),
             "reading the game's achievement reports"
         ),
-        Err(e) => {
-            tracing::warn!(
-                at = format_args!("{stub:#x}"),
-                "not hooked: {e}; the mod does nothing"
-            );
-            return;
-        }
+        // (The map, the checklist and what is read of the game's memory do
+        // not need it.)
+        Err(e) => tracing::warn!(
+            at = format_args!("{stub:#x}"),
+            "not hooked: {e}; new achievements are not seen"
+        ),
     }
     input::hold(stub);
     here::found(stub);

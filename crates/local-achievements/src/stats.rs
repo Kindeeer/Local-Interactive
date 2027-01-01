@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -36,6 +37,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
 };
+use windows_sys::Win32::System::ProcessStatus::K32QueryWorkingSetEx;
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
 };
@@ -77,6 +80,9 @@ struct Memory<'a> {
     /// Where each region starts and how long it is, in order.
     regions: Vec<(usize, usize)>,
     copy: &'a dyn Fn(usize, &mut [u8]) -> bool,
+    /// The same for a piece of what is looked through from end to end: false
+    /// too for one that has nothing in it ([`copy_present`]).
+    sweep: &'a dyn Fn(usize, &mut [u8]) -> bool,
     /// When a look through it gives up.
     until: Option<Instant>,
 }
@@ -206,7 +212,7 @@ fn scan(mem: &Memory, ranges: &[(usize, usize)], needles: &[u32], known: &HashSe
             if mem.late() {
                 return out;
             }
-            if !(mem.copy)(at, &mut piece[..with]) {
+            if !(mem.sweep)(at, &mut piece[..with]) {
                 continue;
             }
             for (g, group) in piece[..n].as_chunks::<GROUP>().0.iter().enumerate() {
@@ -282,7 +288,7 @@ fn pointers(mem: &Memory, ranges: &[(usize, usize)], to: &[usize]) -> Vec<usize>
                 return Vec::new();
             }
             let piece = &mut piece[..CHUNK.min(size - start)];
-            if !(mem.copy)(base + start, piece) {
+            if !(mem.sweep)(base + start, piece) {
                 continue;
             }
             for (i, w) in piece.as_chunks::<8>().0.iter().enumerate() {
@@ -733,7 +739,7 @@ impl Activities {
                     let (of, group) = (long(place, Self::DEFINITION), long(place, Self::GROUP));
                     all_flags += &format!("{hash:08x}\t{flags:08x}\t{known}\t{of:x}\t{group:x}\n");
                     let mut about = vec![0u8; 0x40];
-                    if copy(of as usize, &mut about) {
+                    if copy(of, &mut about) {
                         all_about.extend_from_slice(&hash.to_le_bytes());
                         for list in [0x20, 0x30] {
                             let mut more = vec![0u8; 0x80];
@@ -822,9 +828,10 @@ impl Record {
         let m = mem.bytes(at, Self::LONG)?;
         let (class, what) = (long(&m, 0), long(&m, Self::WHAT));
         let when = long(&m, Self::WHEN);
-        // (The class is of the code, so not in here.)
+        // (The class is of the code, so not in here; and above 47 bits no
+        // program has anything: eight such were taken for records.)
         let is = (when < 2 || (1_500_000_000..1 << 32).contains(&when))
-            && class > 1 << 32
+            && (1 << 32..1 << 47).contains(&class)
             && mem.region(class).is_none()
             && what.is_multiple_of(8)
             && mem.region(what).is_some();
@@ -1085,10 +1092,14 @@ impl Challenges {
             return Ok(all);
         }
         let first = look(&mem.regions);
-        if first.is_empty() {
-            return Err("the first number is nowhere");
-        }
-        Self::find(mem, &first, numbers).ok_or("not all of them in records of the known shape")
+        let all = Self::find(mem, &first, numbers);
+        all.ok_or(if mem.late() {
+            "it took too long"
+        } else if first.is_empty() {
+            "the first number is nowhere"
+        } else {
+            "not all of them in records of the known shape"
+        })
     }
 
     /// All of them, from where the `first` of `numbers` may be: most are near
@@ -1109,16 +1120,21 @@ impl Challenges {
             let mut pieces: Vec<(usize, usize)> = mem.regions.iter().flat_map(pieces).collect();
             pieces.sort_by_key(|p| p.0.abs_diff(at));
             let mut out: HashMap<u32, usize> = HashMap::new();
+            let mut piece = vec![0u8; CHUNK + Self::LONG];
             for (start, long) in pieces {
-                let Some(m) = mem.bytes(start, long) else {
+                if mem.late() {
+                    return None;
+                }
+                let m = &mut piece[..long];
+                if !(mem.sweep)(start, m) {
                     continue;
-                };
+                }
                 for i in (0..=long.saturating_sub(Self::LONG)).step_by(8) {
-                    if word(&m, i) == kind as u32
-                        && all.contains(&word(&m, i + Self::BEFORE))
+                    if word(m, i) == kind as u32
+                        && all.contains(&word(m, i + Self::BEFORE))
                         && Self::record(&m[i..]).is_some_and(|r| r.0 == kind)
                     {
-                        out.insert(word(&m, i + Self::BEFORE), start + i);
+                        out.insert(word(m, i + Self::BEFORE), start + i);
                     }
                 }
                 if out.len() == all.len() {
@@ -1361,6 +1377,8 @@ struct Before {
     /// What the tables said as each was loaded, with the kinds met then: the
     /// same save loaded again has those again.
     loaded: Vec<(Counts, HashSet<u32>)>,
+    /// So many were loaded before.
+    saves: usize,
 }
 
 /// What part of the memory a look goes through.
@@ -1509,6 +1527,11 @@ fn search(
 struct Backoff {
     fails: u32,
     next: Option<Instant>,
+    /// When the last one ended, and how long it took.
+    last: Option<(Instant, Duration)>,
+    /// All was found since a save was loaded: what is missing then is not
+    /// what the game still loads.
+    whole: bool,
 }
 
 impl Backoff {
@@ -1524,11 +1547,37 @@ impl Backoff {
         self.fails += 1;
     }
 
-    /// A save is loaded: one more try at once, unless it failed often.
+    /// A save is loaded: one more try soon, unless it failed often.
     fn load(&mut self) {
         if self.fails < 4 {
             self.next = None;
+            self.whole = false;
         }
+    }
+
+    /// Whether the last one has rested, `least` and [`RESTS`] times what it
+    /// took. (What the game has only as it saves is missing again and again:
+    /// a look through all of the memory each time takes the game's frames.)
+    /// The first ones after a load, and when nothing at all is there (no
+    /// `least`), rest less.
+    fn rested(&self, least: Option<Duration>, now: Instant) -> bool {
+        self.last.is_none_or(|(ended, took)| {
+            let rest = match least {
+                Some(least) if self.whole || self.fails >= 4 => least.max(took * RESTS),
+                _ => took * 4,
+            };
+            now >= ended + rest
+        })
+    }
+
+    /// One that took so long ended `now`.
+    fn ended(&mut self, took: Duration, now: Instant) {
+        self.last = Some((now, took));
+    }
+
+    /// Nothing is missing.
+    fn found(&mut self) {
+        (self.fails, self.next, self.whole) = (0, None, true);
     }
 }
 
@@ -1540,6 +1589,14 @@ const AFTER_NONE: Duration = Duration::from_secs(10);
 /// found where it was, and when nothing was. (On a PC short of memory most of
 /// it is on the disk; meanwhile nothing new is counted.)
 const LONGEST: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(240)];
+/// So many times as long as it took nothing looks through all of the memory
+/// again, unless a save is loaded, nothing is where it was, or someone waits
+/// for it.
+const RESTS: u32 = 20;
+/// And so long at least, when what matters was found; and after a look for
+/// the challenges.
+const RESTED: Duration = Duration::from_secs(600);
+const A_MINUTE: Duration = Duration::from_secs(60);
 
 /// Where things were found, kept from one save to the next.
 #[derive(Debug, Default)]
@@ -1550,6 +1607,9 @@ struct Finder {
     /// The game's own tables of the kinds met were there: when they are not,
     /// it is loading a save, and all of the memory has only half of it.
     had_live: bool,
+    /// What the game's own table last said: the things found, where it was,
+    /// and how many saves were loaded before it. By it a stale copy is told.
+    home: Option<(HashSet<u32>, Where, usize)>,
 }
 
 impl Finder {
@@ -1576,8 +1636,81 @@ impl Finder {
     /// something new. When something is missing there, all of the memory, but
     /// not too often unless `forced`, and not while the save is being `loaded`:
     /// then that takes over a minute, and finds what is half there.
+    ///
+    /// What a look beyond the table brings that the table has not said is
+    /// asked of the table again before it is kept (`confirm`).
     #[allow(clippy::too_many_arguments)]
     fn read(
+        &mut self,
+        mem: &Memory,
+        wanted: &Wanted,
+        before: &Before,
+        known: Option<&Scan>,
+        forced: bool,
+        loaded: bool,
+        now: Instant,
+    ) -> (Option<Found>, Seen) {
+        let (mut found, seen) = self.read_where(mem, wanted, before, known, forced, loaded, now);
+        self.confirm(mem, wanted, before, seen.through, &mut found);
+        (found, seen)
+    }
+
+    /// A look through all of the memory can take old copies of the game's
+    /// table with it, and so find things not done. What it tells of that the
+    /// table has not said is asked of the table where that was last seen, and
+    /// only what it confirms stays; and of the copy nothing is kept, so that
+    /// no later look or glance goes by it. Not when another save was loaded
+    /// since: then the table may be elsewhere, and where it was is the old one.
+    /// (A look at places known already, `again`, brings no new ones.)
+    fn confirm(
+        &mut self,
+        mem: &Memory,
+        wanted: &Wanted,
+        before: &Before,
+        through: &str,
+        found: &mut Option<Found>,
+    ) {
+        let Some(f) = found.as_mut().filter(|f| f.parts & THINGS != 0) else {
+            return;
+        };
+        if self.thin(f) {
+            return;
+        }
+        if through == "home" {
+            self.home = Some((f.counts.found.clone(), f.at.clone(), before.saves));
+        }
+        let Some((had, at, _)) = (self.home.as_ref())
+            .filter(|h| through == "all" && h.2 == before.saves && !f.counts.found.is_subset(&h.0))
+        else {
+            return;
+        };
+        let things = at.things;
+        let table = search(mem, wanted, before, Through::Home(at), &mut Seen::default());
+        let Some(table) = table.filter(|t| t.parts & THINGS != 0 && t.at.things * 10 >= things * 9)
+        else {
+            return; // (The table is not there: what was read stays.)
+        };
+        // (What it says less than before is no word of it.)
+        if f.counts.found.is_subset(&table.counts.found) || !had.is_subset(&table.counts.found) {
+            return;
+        }
+        tracing::info!(
+            kept = table.counts.found.len(),
+            said = f.counts.found.len(),
+            "checklist: things found only in old copies of the game's table were left out"
+        );
+        f.counts.found.clone_from(&table.counts.found);
+        f.places.things = table.places.things;
+        f.at.homes.clone_from(&table.at.homes);
+        f.at.things = table.at.things;
+        self.at.homes.clone_from(&table.at.homes);
+        self.at.things = table.at.things;
+        self.home = Some((table.counts.found, table.at, before.saves));
+    }
+
+    /// The look itself: where things were, and else all of the memory.
+    #[allow(clippy::too_many_arguments)]
+    fn read_where(
         &mut self,
         mem: &Memory,
         wanted: &Wanted,
@@ -1592,9 +1725,16 @@ impl Finder {
             let at = &self.at;
             let through = known.map_or(Through::Home(at), |p| Through::Again(at, p));
             let mut seen = Seen::default();
-            let found = search(mem, wanted, before, through, &mut seen);
+            // (All of it there: some may be on the disk.)
+            let whole = Memory {
+                regions: mem.regions.clone(),
+                copy: mem.copy,
+                sweep: mem.copy,
+                until: mem.until,
+            };
+            let found = search(&whole, wanted, before, through, &mut seen);
             if let Some(f) = found.as_ref().filter(|f| self.good(f)) {
-                self.all = Backoff::default();
+                self.all.found();
                 self.remember(f);
                 return (found, seen);
             }
@@ -1604,34 +1744,52 @@ impl Finder {
             }
             first = Some((found, seen));
         }
-        if !(forced || self.all.due(now)) {
+        let some = first.as_ref().is_some_and(|f| f.0.is_some());
+        let rested = self.all.rested(some.then_some(RESTED), now);
+        if !(forced || self.all.due(now) && rested) {
             return first.unwrap_or_default();
         }
         let mut seen = Seen::default();
         let began = Instant::now();
-        let some = first.as_ref().is_some_and(|f| f.0.is_some());
         let all = Memory {
             regions: mem.regions.clone(),
             copy: mem.copy,
+            // (Nothing at all was found: it may have been put on the disk.)
+            sweep: if !some && self.all.fails % 2 == 1 {
+                mem.copy
+            } else {
+                mem.sweep
+            },
             until: Some(now + LONGEST[usize::from(!some)]),
         };
+        let free = free_ram().0;
+        LEFT_OUT.store(0, Ordering::Relaxed);
         let mut found = search(&all, wanted, before, Through::All, &mut seen);
         if let Some(f) = &mut found {
             f.thin = self.thin(f);
         }
+        let took = began.elapsed();
+        let parts = found.as_ref().map_or(0, |f| f.parts);
+        told_of_all("counts", &all, took, free, parts);
         match &found {
             // (Nothing to compare the list with yet.)
-            Some(f) if f.parts == PARTS => self.all = Backoff::default(),
+            Some(f) if f.parts == PARTS => self.all.found(),
             _ => {
                 if all.late() {
                     // (Not soon again: it would not be done then either.)
                     self.all.fails = self.all.fails.max(6);
                 }
-                let took = Duration::from_secs(began.elapsed().as_secs());
-                self.all.failed(AFTER_ALL, now + took);
+                self.all
+                    .failed(AFTER_ALL, now + Duration::from_secs(took.as_secs()));
             }
         }
-        if let Some(f) = &found {
+        self.all.ended(took, now + took);
+        // (Nor is less of it taken, as pages on the disk were left out.)
+        let things = |f: &Option<Found>| f.as_ref().map_or(0, |f| f.at.things);
+        let less = first
+            .as_ref()
+            .is_some_and(|f| things(&f.0) > things(&found));
+        if let Some(f) = found.as_ref().filter(|_| !less) {
             self.remember(f);
             self.at.far = f.far;
             return (found, seen);
@@ -1682,11 +1840,102 @@ pub(crate) fn regions() -> Vec<(usize, usize)> {
 }
 
 fn memory() -> Memory<'static> {
+    // (With memory to spare nothing of the game's is on the disk: what is not
+    // there then is empty.)
+    let (free, all) = free_ram();
+    let spare = free >= (all / 8).max(4 << 30);
     Memory {
         regions: regions(),
         copy: &copy,
+        sweep: if spare { &copy_present } else { &copy },
         until: None,
     }
+}
+
+/// The PC's memory in bytes: what is free of it, and all.
+fn free_ram() -> (u64, u64) {
+    // SAFETY: plain numbers, filled in by the query, which is told its length.
+    unsafe {
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = size_of_val(&m) as u32;
+        GlobalMemoryStatusEx(&mut m);
+        (m.ullAvailPhys, m.ullTotalPhys)
+    }
+}
+
+/// How much [`copy_present`] left out since the last look began.
+static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
+
+/// A line in the log about each look through all of the memory: these are
+/// what may be felt in the game.
+fn told_of_all(what: &str, mem: &Memory, took: Duration, free: u64, parts: u8) {
+    let gb = |bytes: u64| (bytes as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0;
+    tracing::info!(
+        what,
+        gb = gb(mem.regions.iter().map(|r| r.1 as u64).sum()),
+        empty_gb = gb(LEFT_OUT.load(Ordering::Relaxed)),
+        ms = took.as_millis() as u64,
+        free_gb_before = gb(free),
+        free_gb = gb(free_ram().0),
+        parts,
+        late = mem.late(),
+        "checklist: all of the game's memory was looked through"
+    );
+}
+
+/// As [`copy`], but only of the pages that are in the PC's memory; the others
+/// are as zeros, and where there is none it is false. To read a page brings
+/// it there: a port gives back those whose content it has on the card (some
+/// gigabytes, which stay the game's), and a look would fetch them all again.
+fn copy_present(base: usize, to: &mut [u8]) -> bool {
+    const PAGE: usize = 1 << 12;
+    const MANY: usize = 512;
+    if to.is_empty() {
+        return true;
+    }
+    let first = base & !(PAGE - 1);
+    let n = (base + to.len() - first).div_ceil(PAGE);
+    if n > MANY {
+        return copy(base, to);
+    }
+    // Each page's address, and in its place the answer: bit 0 is whether it
+    // is there.
+    let mut pages = [[0usize; 2]; MANY];
+    for (i, page) in pages[..n].iter_mut().enumerate() {
+        page[0] = first + i * PAGE;
+    }
+    // SAFETY: this process, and `n` entries of two words as the query has
+    // them.
+    let ok = unsafe {
+        K32QueryWorkingSetEx(
+            GetCurrentProcess(),
+            pages.as_mut_ptr().cast(),
+            (n * size_of::<[usize; 2]>()) as u32,
+        )
+    };
+    let there = |i: usize| ok == 0 || pages[i][1] & 1 == 1;
+    let many = (0..n).filter(|&i| there(i)).count();
+    LEFT_OUT.fetch_add(((n - many) * PAGE) as u64, Ordering::Relaxed);
+    if many == n {
+        return copy(base, to);
+    }
+    let end = base + to.len();
+    let mut i = 0;
+    while i < n {
+        let is = there(i);
+        let from = i;
+        while i < n && there(i) == is {
+            i += 1;
+        }
+        let part = (first + from * PAGE).max(base)..(first + i * PAGE).min(end);
+        let part = &mut to[part.start - base..part.end - base];
+        if !is {
+            part.fill(0);
+        } else if !copy((first + from * PAGE).max(base), part) {
+            return false;
+        }
+    }
+    many > 0
 }
 
 /// Copies the memory at `base` into `to`: through the system, so that a
@@ -1853,6 +2102,12 @@ struct Sought {
     said: &'static str,
 }
 
+impl Sought {
+    fn due(&self, now: Instant) -> bool {
+        self.wait.due(now) && self.wait.rested(Some(A_MINUTE), now)
+    }
+}
+
 impl Got {
     /// Another save is loaded: nothing of the one before is kept, only what
     /// and where it was is known.
@@ -1860,6 +2115,7 @@ impl Got {
         /// So many saves back.
         const MOST: usize = 8;
         let mut before = std::mem::take(&mut self.before);
+        before.saves += 1;
         if let (Some(counts), Some(met)) = (self.counts.take(), self.met.take()) {
             before.met.retain(|b| *b != met);
             before.met.push(met);
@@ -1888,21 +2144,25 @@ impl Got {
     /// has to be found once.
     fn look_for_challenges(&mut self, wanted: &Wanted, sought: &mut Sought) {
         let since = Instant::now();
-        let find = || {
-            Challenges::of(
-                &memory(),
-                wanted.challenges,
-                &self.places.hits,
-                &sought.were,
-            )
+        let free = free_ram().0;
+        LEFT_OUT.store(0, Ordering::Relaxed);
+        let mem = Memory {
+            until: Some(since + LONGEST[0]),
+            ..memory()
         };
+        let find = || Challenges::of(&mem, wanted.challenges, &self.places.hits, &sought.were);
         let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(find));
         let found = found.unwrap_or(Err("the look stopped on an error"));
-        let ms = since.elapsed().as_millis() as u64;
+        let took = since.elapsed();
+        let ms = took.as_millis() as u64;
+        // (One that was not done at once went through all of it.)
+        if found.is_err() || took >= Duration::from_secs(2) {
+            told_of_all("challenges", &mem, took, free, u8::from(found.is_ok()));
+        }
         let why = match found {
             Ok(all) => {
                 sought.were = all.0.iter().map(|c| c.1).collect();
-                sought.wait = Backoff::default();
+                sought.wait.found();
                 self.challenges = Some(all);
                 "found"
             }
@@ -1911,6 +2171,7 @@ impl Got {
                 why
             }
         };
+        sought.wait.ended(took, Instant::now());
         // (Not the same line again and again.)
         if why == "found" || sought.said != why {
             sought.said = why;
@@ -2299,7 +2560,7 @@ fn run() {
             let woken = WOKEN.wait_timeout(work, rest);
             drop(woken.unwrap_or_else(PoisonError::into_inner));
             // Right after a load the game may not have its challenges yet.
-            let due = sought.wait.due(Instant::now());
+            let due = sought.due(Instant::now());
             if let Some((wanted, _)) = job.as_ref().filter(|_| due && got.lacks_challenges()) {
                 got.look_for_challenges(wanted, &mut sought);
             }
@@ -2330,6 +2591,7 @@ fn run() {
                     let mem = Memory {
                         regions: kept_regions(&mut regions, now),
                         copy: &copy,
+                        sweep: &copy,
                         until: None,
                     };
                     let glance = || got.glance(&mem, wanted);
@@ -2461,7 +2723,7 @@ fn run() {
         if known && !same {
             more |= look(&mut got, false, false).0;
         }
-        if got.lacks_challenges() && (asked || sought.wait.due(Instant::now())) {
+        if got.lacks_challenges() && (asked || sought.due(Instant::now())) {
             got.look_for_challenges(&wanted, &mut sought);
         }
         more |= got.challenged() || challenged.take().is_some();
@@ -2988,6 +3250,7 @@ mod tests {
         run(&Memory {
             regions,
             copy: &copy,
+            sweep: &copy,
             until: None,
         })
     }
@@ -3029,6 +3292,251 @@ mod tests {
         // Gone: all of it is looked through, then not for a while.
         let through = [4, 5, 10, 15, 20].map(|after| read(&[], None, after).1.through);
         assert_eq!(through, ["all", "home", "all", "home", "all"]);
+    }
+
+    /// What the game has only as it saves comes and goes: not each time all
+    /// of the memory is looked through for it.
+    #[test]
+    fn what_comes_and_goes_is_not_looked_for_everywhere_each_time() {
+        let mut game = Game::new();
+        game.met = FOUND[THINGS..THINGS + 3].to_vec();
+        let whole = [game.runs(0x5_0000_0000), game.saves_at(0x40_0000_0000)];
+        let without = [game.runs(0x5_0000_0000)];
+        let mut finder = Finder::default();
+        let start = Instant::now();
+        let mut all = 0;
+        let mut read = |finder: &mut Finder, heaps: &[Made], after: u64| {
+            let now = start + Duration::from_secs(after);
+            let (found, seen) = with(heaps, |mem| {
+                finder.read(mem, &WANTED, &Before::default(), None, false, false, now)
+            });
+            assert!(found.is_some());
+            all += u32::from(seen.through == "all");
+            all
+        };
+        assert_eq!(read(&mut finder, &whole, 0), 1);
+        for minute in 1..10 {
+            read(&mut finder, &without, minute * 60);
+            read(&mut finder, &whole, minute * 60 + 30);
+        }
+        assert_eq!(read(&mut finder, &whole, 599), 1);
+        assert_eq!(read(&mut finder, &without, 660), 2);
+        // A load: soon again, a few times.
+        assert_eq!(read(&mut finder, &without, 700), 2);
+        finder.all.load();
+        assert_eq!(read(&mut finder, &without, 701), 3);
+        for after in 702..1260 {
+            read(&mut finder, &without, after);
+        }
+        assert_eq!(read(&mut finder, &without, 1260), 5);
+    }
+
+    /// Pages that are not in the PC's memory are not brought there.
+    #[test]
+    fn what_is_not_there_is_left_out() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_RELEASE, MEM_RESERVE, VirtualAlloc, VirtualFree,
+        };
+        const PAGE: usize = 1 << 12;
+        let size = 64 * PAGE;
+        // SAFETY: memory of our own, written within its size, freed at the
+        // end.
+        unsafe {
+            let how = MEM_COMMIT | MEM_RESERVE;
+            let at = VirtualAlloc(std::ptr::null(), size, how, PAGE_READWRITE);
+            assert!(!at.is_null());
+            let base = at as usize;
+            let mut to = vec![7u8; size];
+            // Nothing of it yet, and the look does not change that.
+            assert!(!copy_present(base, &mut to) && !copy_present(base, &mut to));
+            for page in [3, 4, 9] {
+                at.cast::<u8>()
+                    .add(page * PAGE)
+                    .write_bytes(page as u8, PAGE);
+            }
+            to.fill(7);
+            assert!(copy_present(base, &mut to));
+            for (i, page) in to.chunks(PAGE).enumerate() {
+                let is = if [3, 4, 9].contains(&i) { i as u8 } else { 0 };
+                assert!(page.iter().all(|b| *b == is), "{i}");
+            }
+            // From the middle of one to the middle of another.
+            let mut part = vec![7u8; 2 * PAGE];
+            assert!(copy_present(base + 2 * PAGE + 8, &mut part));
+            assert_eq!((part[0], part[PAGE - 8], part[2 * PAGE - 1]), (0, 3, 4));
+            assert!(!copy_present(base + 20 * PAGE, &mut part));
+            VirtualFree(at, 0, MEM_RELEASE);
+        }
+    }
+
+    /// A stale copy of the game's table brings things not done with it; the
+    /// table's own word is what stays.
+    #[test]
+    fn stale_copies_of_the_table_are_not_kept() {
+        let mut game = Game::new();
+        game.met = FOUND[THINGS..THINGS + 3].to_vec();
+        game.things[5].1 = Is::Found;
+        let mut stale = game.clone();
+        // (The copy tells of one more found than the game has done.)
+        stale.things[6].1 = Is::Found;
+        let mut finder = Finder::default();
+        let start = Instant::now();
+        let heaps = [game.runs(BASE), game.saves()];
+        // (The first look is of all of the memory; the second of the table's
+        // own regions: its word is kept to confirm by.)
+        let (first, seen) = with(&heaps, |mem| {
+            finder.read(mem, &WANTED, &Before::default(), None, false, false, start)
+        });
+        assert_eq!(seen.through, "all");
+        assert_eq!(first.unwrap().counts.found, [FOUND[5]].into());
+        let (home, seen) = with(&heaps, |mem| {
+            finder.read(
+                mem,
+                &WANTED,
+                &Before::default(),
+                None,
+                false,
+                false,
+                start + Duration::from_secs(1),
+            )
+        });
+        assert_eq!(seen.through, "home");
+        assert_eq!(home.unwrap().counts.found, [FOUND[5]].into());
+        // (Now a stale copy comes along with the game's things, and where the
+        // table was is forgotten, so all of the memory is looked through.)
+        finder.at.homes.clear();
+        let moved = [stale.runs(0x9_0000_0000), game.runs(BASE), game.saves()];
+        let (found, seen) = with(&moved, |mem| {
+            finder.read(
+                mem,
+                &WANTED,
+                &Before::default(),
+                None,
+                false,
+                false,
+                start + Duration::from_secs(2),
+            )
+        });
+        assert_eq!(seen.through, "all");
+        // (The table says the one thing; the copy's second was stale, and goes.)
+        assert_eq!(found.unwrap().counts.found, [FOUND[5]].into());
+    }
+
+    /// Nothing is kept of such a copy: the next look and the glance go by the
+    /// table alone.
+    #[test]
+    fn a_stale_copy_is_not_gone_by_later() {
+        let mut game = Game::new();
+        game.met = FOUND[THINGS..THINGS + 3].to_vec();
+        game.things[5].1 = Is::Found;
+        let mut stale = game.clone();
+        stale.things[6].1 = Is::Found;
+        let mut finder = Finder::default();
+        let before = Before::default();
+        let start = Instant::now();
+        let heaps = [game.runs(BASE), game.saves()];
+        let moved = [stale.runs(0x9_0000_0000), game.runs(BASE), game.saves()];
+        let mut look = |heaps: &[Made], forget: bool, s: u64| {
+            if forget {
+                finder.at.homes.clear();
+            }
+            let now = start + Duration::from_secs(s);
+            with(heaps, |mem| {
+                finder.read(mem, &WANTED, &before, None, false, false, now)
+            })
+        };
+        look(&heaps, false, 0);
+        look(&heaps, false, 1);
+        let (found, seen) = look(&moved, true, 2);
+        assert_eq!(seen.through, "all");
+        let found = found.unwrap();
+        let in_copy = |at: usize| at >= 0x9_0000_0000;
+        assert!(!found.places.things.iter().any(|t| in_copy(t.1)));
+        let mut got = Got::default();
+        got.add(Some(found));
+        assert_eq!(with(&moved, |mem| got.glance(mem, &WANTED)), None);
+        let (found, seen) = look(&moved, false, 3);
+        assert_eq!(seen.through, "home");
+        assert_eq!(found.unwrap().counts.found, [FOUND[5]].into());
+    }
+
+    /// Another save loaded has its table elsewhere, and the old one is still
+    /// where it was: that is not asked about the new one.
+    #[test]
+    fn the_table_of_another_save_is_not_asked() {
+        let mut old = Game::new();
+        old.met = FOUND[THINGS..THINGS + 3].to_vec();
+        old.things[5].1 = Is::Found;
+        let mut new = old.clone();
+        new.things[6].1 = Is::Found;
+        let mut finder = Finder::default();
+        let mut got = Got::default();
+        let start = Instant::now();
+        let heaps = [old.runs(BASE), old.saves()];
+        for s in 0..2 {
+            let now = start + Duration::from_secs(s);
+            let (found, _) = with(&heaps, |mem| {
+                finder.read(mem, &WANTED, &got.before, None, false, false, now)
+            });
+            got.add(found);
+        }
+        got.over();
+        finder.at.homes.clear();
+        let heaps = [new.runs(0x9_0000_0000), old.runs(BASE), old.saves()];
+        let now = start + Duration::from_secs(2);
+        let (found, seen) = with(&heaps, |mem| {
+            finder.read(mem, &WANTED, &got.before, None, false, false, now)
+        });
+        assert_eq!(seen.through, "all");
+        let all = [FOUND[5], FOUND[6]].into();
+        assert_eq!(found.unwrap().counts.found, all);
+    }
+
+    /// What the game really marks found stays, though a stale copy tells of
+    /// less of it.
+    #[test]
+    fn what_the_game_marks_is_kept_through_the_confirmation() {
+        let mut game = Game::new();
+        game.met = FOUND[THINGS..THINGS + 3].to_vec();
+        game.things[5].1 = Is::Found;
+        game.things[6].1 = Is::Found;
+        let mut stale = Game::new();
+        stale.met = FOUND[THINGS..THINGS + 3].to_vec();
+        stale.things[5].1 = Is::Found;
+        let mut finder = Finder::default();
+        let start = Instant::now();
+        let heaps = [game.runs(BASE), game.saves()];
+        with(&heaps, |mem| {
+            finder.read(mem, &WANTED, &Before::default(), None, false, false, start)
+        });
+        let (home, _) = with(&heaps, |mem| {
+            finder.read(
+                mem,
+                &WANTED,
+                &Before::default(),
+                None,
+                false,
+                false,
+                start + Duration::from_secs(1),
+            )
+        });
+        assert_eq!(home.unwrap().counts.found, [FOUND[5], FOUND[6]].into());
+        // (A stale copy tells of one less; the table's own word keeps both.)
+        finder.at.homes.clear();
+        let moved = [stale.runs(0x9_0000_0000), game.runs(BASE), game.saves()];
+        let (found, seen) = with(&moved, |mem| {
+            finder.read(
+                mem,
+                &WANTED,
+                &Before::default(),
+                None,
+                false,
+                false,
+                start + Duration::from_secs(2),
+            )
+        });
+        assert_eq!(seen.through, "all");
+        assert_eq!(found.unwrap().counts.found, [FOUND[5], FOUND[6]].into());
     }
 
     /// While a save is being loaded it is looked for only where it was, and
@@ -3091,6 +3599,7 @@ mod tests {
         let mem = Memory {
             regions: vec![(BASE, bytes.len())],
             copy: &copy,
+            sweep: &copy,
             until: None,
         };
         let read = |share: f32| {
@@ -3196,6 +3705,7 @@ mod tests {
             let late = Memory {
                 regions: mem.regions.clone(),
                 copy: mem.copy,
+                sweep: mem.sweep,
                 until: Some(Instant::now()),
             };
             let mut seen = Seen::default();
@@ -3414,6 +3924,7 @@ mod tests {
         let mem = Memory {
             regions: vec![(BASE, list.len())],
             copy: &copy,
+            sweep: &copy,
             until: None,
         };
         const OF_100: &[(u32, u32)] = &[(LINES[1], 100), (LINES[2], 100)];
@@ -3542,6 +4053,7 @@ mod tests {
         let mem = Memory {
             regions: vec![(BASE, m.len())],
             copy: &copy,
+            sweep: &copy,
             until: None,
         };
         let first = [BASE + 64, BASE + at(0) + 32];

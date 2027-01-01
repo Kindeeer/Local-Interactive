@@ -10,7 +10,7 @@ pub(crate) const SIZES: std::ops::RangeInclusive<u8> = 25..=150;
 
 /// The kinds that are looked for: what is hidden about the world, not what
 /// one goes to (shops, missions, robberies, races, jumps).
-const SOUGHT: [&str; 24] = [
+const SOUGHT: [&str; 28] = [
     "cards",
     "flamingos",
     "waink",
@@ -27,6 +27,10 @@ const SOUGHT: [&str; 24] = [
     "bottles",
     "lootboxes",
     "stashes",
+    "pickups",
+    "diving",
+    "outfits",
+    "parachutes",
     "eggs",
     "meteorites",
     "safes",
@@ -127,6 +131,13 @@ impl Circles {
         let (x, y) = self.at(place);
         let z = data().places[place].z.map(|z| z as f32);
         (x, y, z.filter(|_| self.radius(place).is_none()))
+    }
+
+    /// The same for its sign on the game's own map, which is on the ground.
+    pub(crate) fn on_the_ground(&self, place: usize) -> (f32, f32, Option<f32>) {
+        let (x, y) = self.at(place);
+        let vague = self.radius(place).is_some();
+        (x, y, super::ground_at(place).filter(|_| !vague))
     }
 
     /// Whether there are any at all.

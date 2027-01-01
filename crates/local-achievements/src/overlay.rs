@@ -15,9 +15,10 @@ use std::sync::{Mutex, PoisonError};
 use larp_achievements::{self as page, Host, Image, LastInput, Painter};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC,
-    HALFTONE, HBITMAP, HDC, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
+    BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+    DeleteObject, EndPaint, GdiFlush, GetDC, HALFTONE, HBITMAP, HDC, PAINTSTRUCT, ReleaseDC,
+    SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardLayout, ReleaseCapture, SetCapture, ToUnicodeEx, VK_CAPITAL,
@@ -53,6 +54,7 @@ static GUIDE_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static CORNER_WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// The window over the game's own map.
 static MAP_WINDOW: AtomicIsize = AtomicIsize::new(0);
+static COMPASS_WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// How far down the game's area a notice at the top middle reaches while it
 /// shows (0: none there), for the arrow to keep below it.
 static TOAST_LOW: AtomicU32 = AtomicU32::new(0);
@@ -87,6 +89,10 @@ const PAGE_KEY: u32 = wm::WM_APP + 3;
 const REVEAL_KEY: u32 = wm::WM_APP + 4;
 const TYPED: u32 = wm::WM_APP + 5;
 const CAPTURED: u32 = wm::WM_APP + 6;
+/// F11, while the page beside the game has the keys: the whole screen for it,
+/// or not.
+const FULL_KEY: u32 = wm::WM_APP + 8;
+const VK_F11: u8 = 0x7A;
 /// To the arrow's window: a place is guided to, its look comes quicker now.
 const GUIDE_WAKE: u32 = wm::WM_APP + 7;
 
@@ -148,6 +154,7 @@ fn board_busy() -> bool {
         || crate::pause::going()
         || crate::pause::button() != 0
         || crate::mark::runs()
+        || crate::leave::runs()
 }
 
 /// The arrow's tick as guiding has it.
@@ -288,11 +295,26 @@ impl Host for Mod {
     fn mark(&self, place: Option<(f32, f32)>) {
         crate::mark::want(place);
     }
+    fn marks_at_once(&self) -> bool {
+        crate::straight::will()
+    }
+    fn photographs(&self) -> bool {
+        crate::photo::can()
+    }
+    fn photograph(&self, most: (u32, u32)) -> Option<page::Shot> {
+        crate::photo::take(most)
+    }
+    fn photos(&self) -> Option<PathBuf> {
+        Some(self.folder.join(crate::HOME).join("photos"))
+    }
     fn teleports(&self) -> bool {
-        crate::tele::can()
+        crate::tele::can() && crate::pause::comes()
     }
     fn teleport(&self, to: page::Teleport) {
         crate::tele::want(to);
+    }
+    fn leave_map(&self) {
+        crate::leave::begin();
     }
     fn destination(&self) -> Option<(f32, f32)> {
         crate::tele::goal()
@@ -393,7 +415,7 @@ pub fn game_is_there() -> bool {
 
 /// The game's window: this process's largest visible top-level window (that
 /// can come in front).
-fn game_window() -> Option<HWND> {
+pub(crate) fn game_window() -> Option<HWND> {
     unsafe extern "system" fn each(hwnd: HWND, best: LPARAM) -> i32 {
         // SAFETY: `best` is the `(HWND, i64)` handed to `EnumWindows` below.
         let best = unsafe { &mut *(best as *mut (HWND, i64)) };
@@ -477,7 +499,7 @@ fn real_pixels() -> Option<isize> {
 /// `f` run with this thread in real pixels, and its context put back: so
 /// the game's place and the pointer are measured as the windows are,
 /// whichever thread asks.
-fn in_real_pixels<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn in_real_pixels<T>(f: impl FnOnce() -> T) -> T {
     let was = real_pixels();
     let done = f();
     if let (Some(was), Some(set)) = (was, set_dpi_context()) {
@@ -663,6 +685,21 @@ fn screens() -> Vec<Placed> {
     all.sort_by_key(|(device, ..)| *device);
     for (number, (_, screen, _)) in (1..).zip(&mut all) {
         screen.number = number;
+    }
+    // (A test's: number 9 is the game's own, as if it were another one.)
+    #[cfg(feature = "pilot")]
+    if let Some((device, screen, at)) = all.iter().find(|s| s.1.game).cloned() {
+        let game = false;
+        let number = 9;
+        all.push((
+            device,
+            page::Screen {
+                number,
+                game,
+                ..screen
+            },
+            at,
+        ));
     }
     all
 }
@@ -1121,6 +1158,7 @@ fn stay_over() {
     LAST.set(Some(Instant::now()));
     // From the lowest to the highest.
     for (window, name) in [
+        (&COMPASS_WINDOW, "compass"),
         (&MAP_WINDOW, "map"),
         (&CORNER_WINDOW, "corner"),
         (&GUIDE_WINDOW, "guide"),
@@ -1201,17 +1239,22 @@ fn behind_the_game_again() {
 /// smooth as the notice needs and no more of the game's time. The thread
 /// is ahead of the game until the notice is hidden.
 fn wait_frame() {
+    // (One refresh at 60 and 75 Hz, two at 120 and 144 Hz, three at 165 Hz,
+    // four at 240 Hz.)
+    wait_refresh(std::time::Duration::from_millis(13));
+}
+
+/// Waits for the screen's next refresh that is no sooner than `shortest`
+/// after the last one waited for.
+fn wait_refresh(shortest: std::time::Duration) {
     use std::cell::Cell;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
     /// What `GetThreadPriority` gives when it fails.
     const NO_PRIORITY: i32 = i32::MAX;
     thread_local! {
         static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
     }
-    // (One refresh at 60 and 75 Hz, two at 120 and 144 Hz, three at 165 Hz,
-    // four at 240 Hz.)
-    const SHORTEST: Duration = Duration::from_millis(13);
     if RAISED.get().is_none() {
         // SAFETY: this thread's own priority.
         let was = unsafe { GetThreadPriority(GetCurrentThread()) };
@@ -1224,13 +1267,13 @@ fn wait_frame() {
     for _ in 0..8 {
         // SAFETY: waits for the desktop's next composition.
         if unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() } != 0
-            || last.elapsed() >= SHORTEST
+            || last.elapsed() >= shortest
         {
             break;
         }
     }
     // No composition to wait for.
-    if let Some(rest) = SHORTEST.checked_sub(last.elapsed()) {
+    if let Some(rest) = shortest.checked_sub(last.elapsed()) {
         std::thread::sleep(rest);
     }
     LAST.set(Some(Instant::now()));
@@ -1325,6 +1368,18 @@ impl Sheet {
             self.longest = std::time::Duration::ZERO;
         }
         self.last = now;
+    }
+
+    /// The part of its picture at `spot` (left, top, width and height) onto
+    /// `dc`, from its left and top.
+    fn onto(&self, dc: HDC, (x, y, w, h): (u32, u32, u32, u32)) {
+        // SAFETY: this sheet's own DC, and one the caller has.
+        unsafe {
+            GdiFlush();
+            BitBlt(
+                dc, 0, 0, w as i32, h as i32, self.dc, x as i32, y as i32, SRCCOPY,
+            );
+        }
     }
 
     /// Its picture on `hwnd` at `(x, y)`.
@@ -1925,6 +1980,16 @@ impl Page {
         Some(page)
     }
 
+    /// The part of it a window beside the game shows: the page alone, or all
+    /// there is where it has the whole screen.
+    fn shown(&self) -> (u32, u32, u32, u32) {
+        if page::aside_full() {
+            (0, 0, self.sheet.w, self.sheet.h)
+        } else {
+            self.spot
+        }
+    }
+
     /// Only what is behind the page.
     fn clear(&mut self) {
         self.laid = None;
@@ -2096,57 +2161,216 @@ fn repaint_board(hwnd: HWND) {
     });
 }
 
-thread_local! {
-    /// The page on another screen, where it is and whether it had the keys.
-    static BESIDE: std::cell::RefCell<Option<(Page, (i32, i32), bool)>> =
-        const { std::cell::RefCell::new(None) };
+/// The page on another screen, in a window of its own there.
+struct Beside {
+    /// On a sheet as large as the room there is for the window's inside;
+    /// the window shows the part of it the page is on.
+    page: Page,
+    /// Whether it had the keys, as last painted.
+    held: bool,
+    /// What it has where the page has nothing.
+    ground: u32,
 }
 
-/// The page on the screen beside the game's: shown while the game is there
-/// (played or not, but not minimized), among that screen's other windows, and
-/// in front of them as it opens or takes the keys.
+thread_local! {
+    static BESIDE: std::cell::RefCell<Option<Beside>> = const { std::cell::RefCell::new(None) };
+}
+
+/// How much wider and higher the window `hwnd` is than what it shows inside.
+fn frame_of(hwnd: HWND) -> (i32, i32) {
+    let zero = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let (mut whole, mut inside) = (zero, zero);
+    // SAFETY: plain queries of a window of ours.
+    unsafe {
+        // (Minimized it has no inside: as it is made then.)
+        if wm::IsIconic(hwnd) != 0 {
+            wm::AdjustWindowRectEx(&mut whole, ASIDE_STYLE, 0, ASIDE_EX);
+        } else {
+            wm::GetWindowRect(hwnd, &mut whole);
+            wm::GetClientRect(hwnd, &mut inside);
+        }
+    }
+    (
+        (whole.right - whole.left) - (inside.right - inside.left),
+        (whole.bottom - whole.top) - (inside.bottom - inside.top),
+    )
+}
+
+/// The page on the screen beside the game's: a window as any other, there as
+/// long as the game is; in front of the others as it comes or takes the keys.
 fn repaint_aside(painter: &Painter) {
     let hwnd = ASIDE_WINDOW.load(Ordering::Relaxed) as HWND;
-    let Some((left, top, w, h)) = other_screen() else {
-        // (No game's window, or a minimized one: soon there is one again, or
-        // none to show for.)
-        if game_area().is_some() {
-            page::other_screen_gone();
-        }
+    // (No game's window, or a minimized one: it stays as it is, soon there is
+    // one again.)
+    if game_area().is_none() {
+        return;
+    }
+    let Some(room) = other_screen() else {
+        page::other_screen_gone();
         return hide_aside();
     };
-    if hwnd.is_null() || game_area().is_none() {
+    if hwnd.is_null() {
         return hide_aside();
     }
-    let Some(image) = painter(w, h) else {
+    let full = page::aside_full();
+    let turned = framed_for(hwnd, full);
+    let (left, top, w, h) = if full { whole_screen(room) } else { room };
+    let frame = frame_of(hwnd);
+    let room = |whole: u32, frame: i32| whole.saturating_sub(frame.max(0) as u32).max(1);
+    let (inside_w, inside_h) = (room(w, frame.0), room(h, frame.1));
+    let Some(image) = painter(inside_w, inside_h) else {
         return hide_aside();
     };
     let held = page::game_held();
     BESIDE.with_borrow_mut(|kept| {
-        if (kept.as_ref()).is_none_or(|(p, ..)| (p.sheet.w, p.sheet.h) != (w, h)) {
-            *kept = Page::new(w, h, None).map(|p| (p, (left, top), false));
+        let same = (kept.as_ref())
+            .is_some_and(|b| (b.page.sheet.w, b.page.sheet.h) == (inside_w, inside_h));
+        let first = kept.is_none();
+        // (Its corners are not cut there: the window has edges of its own.)
+        let ground = page::page_ground();
+        if !same || kept.as_ref().is_some_and(|b| b.ground != ground) {
+            let held = kept.as_ref().is_some_and(|b| b.held);
+            *kept = Page::new(inside_w, inside_h, None).map(|mut page| {
+                page.behind = Some(vec![ground; inside_w as usize * inside_h as usize]);
+                page.clear();
+                Beside { page, held, ground }
+            });
         }
-        let Some((page, at, had)) = kept else {
+        let Some(beside) = kept else {
             return hide(hwnd);
         };
         let spot = (
-            page::board_left(w, image.width),
-            page::board_top(h, image.height),
+            page::board_left(inside_w, image.width),
+            page::board_top(inside_h, image.height),
             image.width,
             image.height,
         );
-        page.lay(image, spot, 255, page::arranging());
-        page.sheet.put(hwnd, left, top);
-        *at = (left, top);
-        let first = !std::mem::replace(&mut page.sheet.up, true);
+        let was = beside.page.spot;
+        beside.page.lay(image, spot, 255, page::arranging());
+        // SAFETY: a window of ours; plain queries and changes of it.
+        let iconic = unsafe { wm::IsIconic(hwnd) } != 0;
+        let (wide, high) = if full { (w, h) } else { (spot.2, spot.3) };
+        let size = (wide as i32 + frame.0, high as i32 + frame.1);
+        let new = first || turned;
+        if new || !iconic && (was.2, was.3) != (spot.2, spot.3) {
+            let mut at: RECT = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if full {
+                (at.left, at.top) = (left, top);
+            } else if new {
+                let size = (size.0.max(0) as u32, size.1.max(0) as u32);
+                let (x, y) = page::aside_place(size, (w, h));
+                (at.left, at.top) = (left + x as i32, top + y as i32);
+            } else {
+                // SAFETY: as above.
+                unsafe { wm::GetWindowRect(hwnd, &mut at) };
+                // (Sized by its lower left corner, its right edge stays.)
+                if page::board_sized() {
+                    at.left += spot.0 as i32 - was.0 as i32;
+                }
+            }
+            let (x, y) = kept_in((at.left, at.top), size, (left, top, w, h));
+            let how = wm::SWP_NOZORDER | wm::SWP_NOACTIVATE | wm::SWP_NOCOPYBITS;
+            // SAFETY: as above.
+            unsafe {
+                wm::SetWindowPos(hwnd, std::ptr::null_mut(), x, y, size.0, size.1, how);
+            }
+        }
         if first {
             tracing::info!(left, top, w, h, "the page is on another screen");
         }
-        if first || held && !*had {
+        let comes = first || held && !beside.held;
+        beside.held = held;
+        if comes {
+            if iconic {
+                // SAFETY: as above.
+                unsafe { wm::ShowWindow(hwnd, wm::SW_SHOWNOACTIVATE) };
+            }
             in_front_there(hwnd);
         }
-        *had = held;
+        // SAFETY: a window of ours and its own DC, given back.
+        unsafe {
+            let dc = GetDC(hwnd);
+            beside.page.sheet.onto(dc, beside.page.shown());
+            ReleaseDC(hwnd, dc);
+        }
     });
+}
+
+/// Gives the window the frame it has, or none where it has the whole screen;
+/// whether that is another now.
+fn framed_for(hwnd: HWND, full: bool) -> bool {
+    let style = if full { ASIDE_FULL } else { ASIDE_STYLE };
+    // SAFETY: plain queries and changes of a window of ours.
+    unsafe {
+        let now = wm::GetWindowLongPtrW(hwnd, wm::GWL_STYLE) as u32;
+        if (now & wm::WS_CAPTION == wm::WS_CAPTION) != full {
+            return false;
+        }
+        if wm::IsIconic(hwnd) != 0 {
+            wm::ShowWindow(hwnd, wm::SW_SHOWNOACTIVATE);
+        }
+        let shows = wm::GetWindowLongPtrW(hwnd, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE;
+        wm::SetWindowLongPtrW(hwnd, wm::GWL_STYLE, (style | shows) as isize);
+        let how = wm::SWP_NOMOVE
+            | wm::SWP_NOSIZE
+            | wm::SWP_NOZORDER
+            | wm::SWP_NOACTIVATE
+            | wm::SWP_FRAMECHANGED;
+        wm::SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, how);
+    }
+    true
+}
+
+/// All of the screen whose room for windows is `room`: what is under the
+/// taskbar too.
+fn whole_screen(room: (i32, i32, u32, u32)) -> (i32, i32, u32, u32) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    let middle = POINT {
+        x: room.0 + room.2 as i32 / 2,
+        y: room.1 + room.3 as i32 / 2,
+    };
+    // SAFETY: plain queries, with a structure of the size it says.
+    unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(
+            MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        ) == 0
+        {
+            return room;
+        }
+        let r = info.rcMonitor;
+        (
+            r.left,
+            r.top,
+            (r.right - r.left).max(1) as u32,
+            (r.bottom - r.top).max(1) as u32,
+        )
+    }
+}
+
+/// Where a window `size` large goes that was to be `at`: wholly on the screen,
+/// or at its left and top where it is larger.
+fn kept_in(
+    at: (i32, i32),
+    size: (i32, i32),
+    (left, top, w, h): (i32, i32, u32, u32),
+) -> (i32, i32) {
+    let on = |at: i32, size: i32, from: i32, long: u32| at.min(from + long as i32 - size).max(from);
+    (on(at.0, size.0, left, w), on(at.1, size.1, top, h))
 }
 
 fn hide_aside() {
@@ -2156,10 +2380,220 @@ fn hide_aside() {
     }
 }
 
+/// How the page's window beside the game is made: one that can be moved,
+/// minimized and shut, with its button in the taskbar; it never takes the
+/// keyboard from the game by itself.
+const ASIDE_STYLE: u32 =
+    wm::WS_OVERLAPPED | wm::WS_CAPTION | wm::WS_SYSMENU | wm::WS_MINIMIZEBOX | wm::WS_MAXIMIZEBOX;
+/// And with the whole screen for it: without a frame.
+const ASIDE_FULL: u32 = wm::WS_POPUP | wm::WS_SYSMENU | wm::WS_MINIMIZEBOX;
+const ASIDE_EX: u32 = wm::WS_EX_APPWINDOW | wm::WS_EX_NOACTIVATE;
+
+fn window_beside() -> HWND {
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let (class, title) = (wide("LocalAchievementsBeside"), wide("Local-Interactive"));
+    real_pixels();
+    // SAFETY: a class and a window of ours, with NUL-terminated names; the
+    // attribute is a BOOL.
+    unsafe {
+        let instance =
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+        let class_info = wm::WNDCLASSW {
+            lpfnWndProc: Some(aside_proc),
+            hInstance: instance,
+            lpszClassName: class.as_ptr(),
+            hCursor: wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW),
+            ..std::mem::zeroed()
+        };
+        wm::RegisterClassW(&class_info);
+        let hwnd = wm::CreateWindowExW(
+            ASIDE_EX,
+            class.as_ptr(),
+            title.as_ptr(),
+            ASIDE_STYLE,
+            0,
+            0,
+            200,
+            200,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            return hwnd;
+        }
+        let dark: i32 = 1;
+        windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows_sys::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&raw const dark).cast(),
+            4,
+        );
+        for (which, side) in [
+            (wm::ICON_SMALL, wm::SM_CXSMICON),
+            (wm::ICON_BIG, wm::SM_CXICON),
+        ] {
+            let icon = icon(wm::GetSystemMetrics(side).max(16) as u32);
+            if !icon.is_null() {
+                wm::SendMessageW(hwnd, wm::WM_SETICON, which as WPARAM, icon as LPARAM);
+            }
+        }
+        hwnd
+    }
+}
+
+/// The window's icon, `side` pixels each way; null: there is none.
+fn icon(side: u32) -> wm::HICON {
+    use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+    let px = page::window_picture(side);
+    if px.len() != (side * side) as usize {
+        return std::ptr::null_mut();
+    }
+    let long = side as i32;
+    // SAFETY: bitmaps of as many pixels as handed over, freed after the icon
+    // has its own.
+    unsafe {
+        let colour = CreateBitmap(long, long, 1, 32, px.as_ptr().cast());
+        let mask = CreateBitmap(long, long, 1, 1, std::ptr::null());
+        let info = wm::ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: colour,
+        };
+        let icon = wm::CreateIconIndirect(&info);
+        DeleteObject(colour);
+        DeleteObject(mask);
+        icon
+    }
+}
+
+/// Whether the mouse, pressed at `at` in the window beside the game, was on
+/// the page's button for the whole screen (it did that then).
+fn full_button(at: LPARAM) -> bool {
+    let of = BESIDE.with_borrow(|b| {
+        let page = &b.as_ref()?.page;
+        Some((page.spot, page.shown(), (page.sheet.w, page.sheet.h)))
+    });
+    of.is_some_and(|(spot, shown, area)| {
+        let x = f32::from(at as u16 as i16) + shown.0 as f32;
+        let y = f32::from((at >> 16) as u16 as i16) + shown.1 as f32;
+        page::aside_pressed((x, y), area, (spot.2, spot.3))
+    })
+}
+
+/// Which part of the room the window beside the game shows, if `hwnd` is it.
+fn part_beside(hwnd: HWND) -> Option<page::PagePart> {
+    if hwnd as isize != ASIDE_WINDOW.load(Ordering::Relaxed) {
+        return None;
+    }
+    BESIDE.with_borrow(|b| {
+        let page = &b.as_ref()?.page;
+        let shown = page.shown();
+        Some(((shown.0, shown.1), (page.sheet.w, page.sheet.h)))
+    })
+}
+
+unsafe extern "system" fn aside_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    guarded("the page's window beside the game", || {
+        aside_message(hwnd, message, wparam, lparam)
+    })
+}
+
+fn aside_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        wm::WM_CLOSE => {
+            page::aside_shut();
+            hide_aside();
+            0
+        }
+        // (Made the largest by its frame: the whole screen, as by F11.)
+        wm::WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == wm::SC_MAXIMIZE => {
+            page::aside_full_switch();
+            0
+        }
+        wm::WM_KEYDOWN if wparam == WPARAM::from(VK_F11) => {
+            page::aside_full_switch();
+            0
+        }
+        wm::WM_LBUTTONDOWN if full_button(lparam) => 0,
+        wm::WM_ERASEBKGND => 1,
+        wm::WM_PAINT => {
+            // SAFETY: a window of ours, painted between the two calls.
+            unsafe {
+                let mut paint: PAINTSTRUCT = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut paint);
+                // (Painted while it is being made: it is, right after.)
+                BESIDE.with(|b| {
+                    if let Ok(b) = b.try_borrow()
+                        && let Some(b) = b.as_ref()
+                    {
+                        b.page.sheet.onto(dc, b.page.shown());
+                    }
+                });
+                EndPaint(hwnd, &paint);
+            }
+            0
+        }
+        wm::WM_EXITSIZEMOVE => {
+            left_there(hwnd);
+            0
+        }
+        // (What is not of its inside is Windows' own: its frame and buttons.)
+        wm::WM_MOUSEMOVE..=wm::WM_MOUSELAST | wm::WM_MOUSEACTIVATE | wm::WM_SETCURSOR => {
+            board_message(hwnd, message, wparam, lparam)
+        }
+        // SAFETY: the default handling of a window of ours.
+        _ => unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// The window beside the game was moved by its title: it is kept on the
+/// screen chosen for it, and comes there the next time.
+fn left_there(hwnd: HWND) {
+    if page::aside_full() {
+        return;
+    }
+    let Some(area) = other_screen() else {
+        return;
+    };
+    let mut at = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: plain queries and changes of a window of ours.
+    unsafe {
+        if wm::IsIconic(hwnd) != 0 || wm::GetWindowRect(hwnd, &mut at) == 0 {
+            return;
+        }
+        let size = (at.right - at.left, at.bottom - at.top);
+        let (x, y) = kept_in((at.left, at.top), size, area);
+        if (x, y) != (at.left, at.top) {
+            let how = wm::SWP_NOZORDER | wm::SWP_NOACTIVATE | wm::SWP_NOSIZE;
+            wm::SetWindowPos(hwnd, std::ptr::null_mut(), x, y, 0, 0, how);
+        }
+        let (left, top, w, h) = area;
+        let from = ((x - left) as f32, (y - top) as f32);
+        page::aside_moved(from, (size.0 as u32, size.1 as u32), (w, h));
+    }
+}
+
 /// Shows `hwnd` over the other windows, without its staying over them: put
 /// among those always over the others, and out again.
 fn in_front_there(hwnd: HWND) {
-    for after in [wm::HWND_TOPMOST, wm::HWND_NOTOPMOST] {
+    // (Not taken out again where it is to stay there: `keep_in_sight`.)
+    let stays = ASIDE_UP.load(Ordering::Relaxed);
+    let ways = [wm::HWND_TOPMOST, wm::HWND_NOTOPMOST];
+    for after in ways.into_iter().take(if stays { 1 } else { 2 }) {
         // SAFETY: a window of ours.
         unsafe {
             wm::SetWindowPos(
@@ -2183,15 +2617,44 @@ fn see_the_other_screen() {
         static LOOKED: std::cell::Cell<Option<std::time::Instant>> =
             const { std::cell::Cell::new(None) };
     }
-    if !page::board_aside() || LOOKED.get().is_some_and(|at| at.elapsed() < EVERY) {
+    if LOOKED.get().is_some_and(|at| at.elapsed() < EVERY) {
         return;
     }
     LOOKED.set(Some(std::time::Instant::now()));
+    if !page::board_aside() {
+        // (It is there by itself, as soon as there is something to press.)
+        if game_shown() && GREETED.load(Ordering::Relaxed) {
+            page::aside_by_itself();
+        }
+        return;
+    }
     // (A minimized game is on no screen: nothing is told by it.)
     if game_area().is_some() && other_screen().is_none() {
         tracing::info!("the page's screen is gone");
         page::other_screen_gone();
     }
+}
+
+/// Where the page's window beside the game is, on the screen.
+fn beside_at() -> Option<(i32, i32, u32, u32)> {
+    let hwnd = ASIDE_WINDOW.load(Ordering::Relaxed) as HWND;
+    let mut at = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: a plain query of a window of ours.
+    let there = !hwnd.is_null() && unsafe { wm::GetWindowRect(hwnd, &mut at) } != 0;
+    let long = |from: i32, to: i32| (to - from).max(0) as u32;
+    there.then(|| {
+        (
+            at.left,
+            at.top,
+            long(at.left, at.right),
+            long(at.top, at.bottom),
+        )
+    })
 }
 
 /// The page on the other screen is kept over all others there.
@@ -2202,6 +2665,16 @@ static ASIDE_UP: AtomicBool = AtomicBool::new(false);
 /// gone to (that is over it then), and again as the pad is used (`pressed`).
 /// One that only shows is a window as any other.
 fn keep_in_sight(pressed: bool) {
+    // Whether `other` is on the screen the page is on.
+    let on_its_screen = |other: HWND| {
+        use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+        let page = ASIDE_WINDOW.load(Ordering::Relaxed) as HWND;
+        // SAFETY: plain queries of window handles.
+        unsafe {
+            MonitorFromWindow(other, MONITOR_DEFAULTTONEAREST)
+                == MonitorFromWindow(page, MONITOR_DEFAULTTONEAREST)
+        }
+    };
     static FRONT: AtomicIsize = AtomicIsize::new(0);
     static HAD: AtomicBool = AtomicBool::new(false);
     if !page::board_aside() || BESIDE.with_borrow(Option::is_none) {
@@ -2213,9 +2686,12 @@ fn keep_in_sight(pressed: bool) {
     let front = unsafe { wm::GetForegroundWindow() };
     let went = FRONT.swap(front as isize, Ordering::Relaxed) != front as isize;
     let up = ASIDE_UP.load(Ordering::Relaxed);
-    let to = held && (ours || pressed || up && !went);
+    // (With the whole screen it is over the taskbar as well, until another
+    // program is in front on that screen.)
+    let alone = page::aside_full() && (ours || front.is_null() || !on_its_screen(front));
+    let to = held && (ours || pressed || up && !went) || alone;
     if HAD.swap(held, Ordering::Relaxed) != held || to != up {
-        tracing::debug!(held, ours, to, "the page on another screen");
+        tracing::info!(held, ours, to, "the page on another screen");
     }
     if ASIDE_UP.swap(to, Ordering::Relaxed) == to {
         return;
@@ -2270,7 +2746,7 @@ fn free_the_mouse() {
             if !was_free
                 && page::board_aside()
                 && LAST_INPUT.load(Ordering::Relaxed) == 1
-                && let Some((left, top, w, h)) = other_screen()
+                && let Some((left, top, w, h)) = beside_at()
                 && wm::GetCursorPos(&mut at) != 0
                 && !((left..left + w as i32).contains(&at.x)
                     && (top..top + h as i32).contains(&at.y))
@@ -2516,6 +2992,12 @@ fn is_ours(k: &wm::KBDLLHOOKSTRUCT, down: bool) -> bool {
         }
         return true;
     }
+    if vk == VK_F11 && mods == 0 && page::game_held() && page::board_aside() {
+        if down && !was {
+            post(&BOARD_WINDOW, FULL_KEY);
+        }
+        return true;
+    }
     if down && !was && !open && !alt_alone && page::over_key(vk, mods) {
         LAST_INPUT.store(1, Ordering::Relaxed);
         OVER_KEY.store(vk, Ordering::Relaxed);
@@ -2671,6 +3153,10 @@ static PAD_SINCE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock:
 /// The pad's buttons seen down since the last tick (while the page shows).
 static SEEN_BUTTONS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
+/// The welcome window had its turn (it is over the game, before the page is
+/// on another screen by itself).
+static GREETED: AtomicBool = AtomicBool::new(false);
+
 /// Greets with the welcome window, once, at the game's title screen: the game
 /// in front has drawn for a moment (or, where that cannot be told, has had a
 /// window for longer).
@@ -2695,6 +3181,7 @@ fn greet() {
     if since.elapsed() >= enough {
         DONE.set(true);
         let shown = page::greet();
+        GREETED.store(true, Ordering::Relaxed);
         tracing::info!(shown, "the welcome window");
     }
 }
@@ -2712,9 +3199,10 @@ fn tick() {
         state.map_or(0, |(_, ps)| if ps { 3 } else { 2 }),
         Ordering::Relaxed,
     );
-    // Where the cursor is while the page is shut: the move Windows sends as
-    // the page shows under it is no mouse's.
-    if !page::board_open_now() {
+    // Where the cursor is while the page is shut, and the filter and the
+    // details over the game's map: the move Windows sends as they show under
+    // it is no mouse's.
+    if !page::board_open_now() && !page::over_open() {
         let mut at = POINT { x: 0, y: 0 };
         // SAFETY: a point of ours.
         if in_real_pixels(|| unsafe { wm::GetCursorPos(&mut at) }) != 0 {
@@ -2782,6 +3270,7 @@ fn tick() {
     if !page::game_held() {
         page::over_tick(u32::from(buttons), &on_key, held_mods(), down);
     }
+    page::aside_tick();
     let filter = page::over_open();
     if !page::board_open() && !filter {
         return;
@@ -3031,8 +3520,12 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             page::reveal_key_pressed();
             return 0;
         }
+        FULL_KEY => {
+            page::aside_full_switch();
+            return 0;
+        }
         TYPED => {
-            page::window_message(hwnd, wm::WM_CHAR, wparam, 0);
+            page::window_message(hwnd, wm::WM_CHAR, wparam, 0, None);
             return 0;
         }
         CAPTURED => {
@@ -3046,6 +3539,7 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
             // (Asked here too: the game may not ask for its pad.)
             crate::mark::pad();
+            crate::leave::buttons();
             page::timers_tick();
             greet();
             tick();
@@ -3122,17 +3616,17 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     let shown = !page::game_held();
+    // (One that only shows has the keys and the pad by any click on it.)
+    if goes_down(message) {
+        page::clicked_on_aside();
+    }
     if message != wm::WM_CHAR
-        && let Some(r) = page::window_message(hwnd, message, wparam, lparam)
+        && let Some(r) = page::window_message(hwnd, message, wparam, lparam, part_beside(hwnd))
     {
         if matches!(message, wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN) {
             LAST_INPUT.store(1, Ordering::Relaxed);
         }
-        if message == wm::WM_LBUTTONDOWN {
-            page::typed_on_aside();
-        }
-        // (One that only showed has the keys by this click: to be typed in
-        // its search box, to set a key, or as it is over the game now.)
+        // (One that only showed has the keys by this click.)
         if shown && page::game_held() && brings_game_forward(message, in_front()) {
             bring_game_forward();
         }
@@ -3146,16 +3640,25 @@ fn board_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
 /// down) that brings the game in front: one of the process's windows is
 /// not in front (`front`) already.
 fn brings_game_forward(message: u32, front: bool) -> bool {
-    !front
-        && matches!(
-            message,
-            wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN | wm::WM_XBUTTONDOWN
-        )
+    !front && goes_down(message)
+}
+
+/// Whether `message` is a button of the mouse going down.
+fn goes_down(message: u32) -> bool {
+    matches!(
+        message,
+        wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN | wm::WM_XBUTTONDOWN
+    )
 }
 
 /// Puts the game's window in front, with the keyboard: allowed, as the
 /// click it follows came to this process.
 fn bring_game_forward() {
+    // (A test's does not take the keyboard from whoever uses the PC.)
+    #[cfg(feature = "pilot")]
+    if !crate::pilot::FRONT.load(Ordering::Acquire) {
+        return;
+    }
     let Some(game) = game_window() else {
         return;
     };
@@ -3254,11 +3757,9 @@ impl OverTheMinimap {
         let now = area.and_then(|(left, top, w, h)| {
             let shows = self.watch.shows()?;
             let (x, y, w, h) = page::minimap_place((w, h), shows);
-            Some((
-                (left + x, top + y, w, h),
-                self.watch.look(RADAR_BEHIND)?,
-                shows,
-            ))
+            let map = self.watch.look(RADAR_BEHIND)?;
+            let near = crate::here::here().is_none_or(|from| map.seen_from_near(&from));
+            near.then_some(((left + x, top + y, w, h), map, shows))
         });
         let Some((at, map, shows)) = now else {
             self.hide(hwnd);
@@ -3302,6 +3803,69 @@ impl OverTheMinimap {
             self.last = None;
             behind_the_game_again();
         }
+    }
+}
+
+/// The places at the compass move at every refresh, up to some 240 a second.
+const COMPASS_EVERY: std::time::Duration = std::time::Duration::from_micros(3_500);
+
+/// The window over the game's compass, and its thread: the places near the
+/// player in a row over it, while it shows.
+fn over_the_games_compass(hwnd: HWND) {
+    /// Looked at anew so often though the player stands still: a place may be
+    /// done, or others chosen.
+    const ANEW: std::time::Duration = std::time::Duration::from_millis(250);
+    let mut painted = std::time::Instant::now();
+    let mut ways = crate::game_map::Ways::default();
+    let mut row = page::Compass::default();
+    let mut sheet: Option<Sheet> = None;
+    let mut last = None;
+    // How many places are on the window as it is on the screen.
+    let mut signs = 0;
+    loop {
+        // SAFETY: this thread's own messages.
+        unsafe {
+            let mut msg: wm::MSG = std::mem::zeroed();
+            while wm::PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, wm::PM_REMOVE) != 0 {
+                wm::DispatchMessageW(&msg);
+            }
+        }
+        let area = (*PLACED.lock().unwrap_or_else(PoisonError::into_inner))
+            .filter(|p| p.1 && page::at_the_compass() && !page::game_stopped())
+            .map(|p| p.0)
+            .filter(|_| crate::game_map::compass_shows());
+        let now = area.and_then(|area| Some((area, ways.look(RADAR_BEHIND)?)));
+        let Some((area, from)) = now else {
+            if let Some(mut s) = sheet.take() {
+                s.hide(hwnd);
+                tracing::debug!(signs, "the compass is gone");
+                (last, signs) = (None, 0);
+                behind_the_game_again();
+            }
+            ways.shut();
+            std::thread::sleep(MAP_ASKED);
+            continue;
+        };
+        if last != Some((area, from)) || painted.elapsed() >= ANEW {
+            painted = std::time::Instant::now();
+            let (left, top, w, h) = area;
+            let (x, y, wide, high) = page::compass_place((w, h));
+            if sheet.as_ref().is_none_or(|s| (s.w, s.h) != (wide, high)) {
+                row = page::Compass::default();
+                sheet = Sheet::new(wide, high);
+            }
+            if let Some(s) = &mut sheet {
+                let now = row.draw(&from, (w, h), s.pixels(), (wide, high));
+                if is_seen(now, signs) {
+                    s.show(hwnd, left + x, top + y);
+                    signs = now;
+                }
+            }
+            last = Some((area, from));
+        }
+        // (As often as the screen shows another picture, as the game's own
+        // move beside them; there is little to paint.)
+        wait_refresh(COMPASS_EVERY);
     }
 }
 
@@ -3436,8 +4000,10 @@ fn over_the_games_map(hwnd: HWND) {
             filtered = filter;
         }
         let by_the_game = crate::icons::drawn_by_the_game();
-        let same = last.as_ref() == Some(&(area, map, page::over_map_for(), by_the_game));
-        if !same || over.waits() {
+        // (As it is before it is painted: the filter opens again as our places
+        // show, and would be there for the pad and in no picture.)
+        let of = Some((area, map, page::over_map_for(), by_the_game));
+        if last != of || over.waits() {
             if sheet.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
                 over = page::OverMap::default();
                 sheet = Sheet::new(w, h);
@@ -3458,7 +4024,7 @@ fn over_the_games_map(hwnd: HWND) {
                 took.1 += painted - t;
                 took.2 += painted.elapsed();
             }
-            last = Some((area, map, page::over_map_for(), by_the_game));
+            last = of;
         }
         if !map.by_cross() || filter {
             crate::drawn::let_go();
@@ -3497,9 +4063,16 @@ fn over_map_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) ->
     match message {
         wm::WM_MOUSEACTIVATE => wm::MA_NOACTIVATE as LRESULT,
         wm::WM_MOUSEMOVE | wm::WM_LBUTTONDOWN => {
-            // (Windows sends moves as the window is painted, too.)
-            static WAS: AtomicI64 = AtomicI64::new(i64::MIN);
-            let same = WAS.swap(lparam as i64, Ordering::Relaxed) == lparam as i64;
+            // (Windows sends moves as the window shows and is painted, too:
+            // they chose the row under a cursor that lay still, and made the
+            // prompts the keyboard's in a pad player's hands.)
+            let mut now = POINT {
+                x: i32::from(lparam as u16 as i16),
+                y: i32::from((lparam >> 16) as u16 as i16),
+            };
+            // SAFETY: a window of ours, and a point of ours.
+            unsafe { ClientToScreen(hwnd, &mut now) };
+            let same = CURSOR_AT.swap(cursor_key(now), Ordering::Relaxed) == cursor_key(now);
             if same && message == wm::WM_MOUSEMOVE {
                 return 0;
             }
@@ -3600,13 +4173,30 @@ pub fn run() {
                 std::thread::sleep(MAP_ASKED);
             }
         });
+        // The places at the game's compass, on one of its own as well.
+        std::thread::spawn(|| {
+            let hwnd = window("LocalAchievementsCompass", Some(wm::DefWindowProcW), true);
+            if hwnd.is_null() {
+                tracing::warn!("the compass's window could not be made; no places will show on it");
+                return;
+            }
+            COMPASS_WINDOW.store(hwnd as isize, Ordering::Relaxed);
+            for _ in 0..3 {
+                guarded("the places at the game's compass", || {
+                    over_the_games_compass(hwnd);
+                    0
+                });
+                hide(hwnd);
+                std::thread::sleep(MAP_ASKED);
+            }
+        });
         let board = window("LocalAchievementsPage", Some(board_proc), false);
         if board.is_null() {
             tracing::warn!("the page's window could not be made; it will not show");
             return;
         }
         BOARD_WINDOW.store(board as isize, Ordering::Relaxed);
-        let aside = window("LocalAchievementsBeside", Some(board_proc), false);
+        let aside = window_beside();
         ASIDE_WINDOW.store(aside as isize, Ordering::Relaxed);
         // The keyboard hook on a thread of its own that does nothing else,
         // so that it always answers in time.

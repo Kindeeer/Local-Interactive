@@ -77,7 +77,7 @@ const fn typed(name: &'static str, word: &'static str, pad: u32, nav: u32) -> Ac
     a
 }
 
-pub(crate) const COUNT: usize = 28;
+pub(crate) const COUNT: usize = 29;
 
 /// All of them, each place's together.
 pub(crate) const ACTS: [Act; COUNT] = [
@@ -204,6 +204,14 @@ pub(crate) const ACTS: [Act; COUNT] = [
         (0x45, 0),
         OVER_DETAILS,
     ),
+    act(
+        Place::Game,
+        "game_more",
+        "@b_more",
+        VIEW,
+        (0x4E, 0),
+        OVER_MORE,
+    ),
     typed("typing_erase", "@b_erase", X, NAV_ERASE),
     typed("typing_space", "@b_space", Y, NAV_SEARCH),
     typed("typing_left", "@b_left", LB, NAV_FILTER_BACK),
@@ -217,6 +225,7 @@ pub(crate) const ACTS: [Act; COUNT] = [
 /// On the game's own map, over one of our places.
 pub(crate) const OVER_MARK: u32 = 1;
 pub(crate) const OVER_DETAILS: u32 = 2;
+pub(crate) const OVER_MORE: u32 = 4;
 
 /// Where an action is among [`ACTS`].
 pub(crate) const TAB_BACK: usize = 0;
@@ -239,7 +248,8 @@ pub(crate) const MAP_TAB_NEXT: usize = 16;
 pub(crate) const MAP_MORE: usize = 17;
 pub(crate) const GAME_MARK: usize = 18;
 pub(crate) const GAME_DETAILS: usize = 19;
-pub(crate) const ERASE: usize = 20;
+pub(crate) const GAME_MORE: usize = 20;
+pub(crate) const ERASE: usize = 21;
 
 /// What is on which button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -706,6 +716,7 @@ mod tests {
         assert_eq!(ACTS[MAP_CODE].name, "map_code");
         assert_eq!(ACTS[MAP_MORE].name, "map_more");
         assert_eq!(ACTS[GAME_DETAILS].name, "game_details");
+        assert_eq!(ACTS[GAME_MORE].name, "game_more");
         assert_eq!(ACTS[ERASE + 7].name, "typing_done");
         let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         for (place, pad, nav) in [

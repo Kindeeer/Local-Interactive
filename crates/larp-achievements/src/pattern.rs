@@ -508,31 +508,108 @@ fn made(of: Of) -> Option<Arc<Ground>> {
             tile
         }
     };
-    let (drawing, tile) = &*tile;
     let (w, h) = (of.size.0 as usize, of.size.1 as usize);
-    let page = of.page.map(i32::from);
-    let [r, g, b] = page;
-    let plain = (r << 16 | g << 8 | b) as u32;
-    let mut px = vec![plain; w * h];
+    let mut px = vec![0; w * h];
     for (y, row) in px.chunks_exact_mut(w).enumerate() {
-        let part = drawing.strength * shows(y as f32, h as f32, of.k);
-        // (Of 255 * 256.)
-        let part = (part * 65_536.0 / 255.0) as i32;
-        let down =
-            (!drawing.down.is_empty()).then(|| drawing.down_at(y as f32 / (h - 1).max(1) as f32));
-        let line = &tile.px[(y % tile.h) * tile.w..][..tile.w];
-        for (to, &(own, much)) in row.iter_mut().zip(line.iter().cycle()) {
-            if much > 0 {
-                let a = i32::from(much) * part;
-                let own = down.unwrap_or(own);
-                let of = |c: usize| (page[c] + ((i32::from(own[c]) - page[c]) * a / 65_536)) as u32;
-                *to = of(0) << 16 | of(1) << 8 | of(2);
-            }
-        }
+        let much = shows(y as f32, h as f32, of.k);
+        on_row(row, 0, (y, h), &tile, of.page, much);
     }
     let ground = Arc::new(Ground { of, px });
     kept.ground = Some(ground.clone());
     Some(ground)
+}
+
+/// Row `y` of `h` from `x0` on: `page`, and the pattern on it, so `much`.
+fn on_row(
+    row: &mut [u32],
+    x0: usize,
+    (y, h): (usize, usize),
+    (drawing, tile): &(Drawing, Tile),
+    page: Rgb,
+    much: f32,
+) {
+    let page = page.map(i32::from);
+    let [r, g, b] = page;
+    row.fill((r << 16 | g << 8 | b) as u32);
+    // (Of 255 * 256.)
+    let part = (drawing.strength * much * 65_536.0 / 255.0) as i32;
+    let down =
+        (!drawing.down.is_empty()).then(|| drawing.down_at(y as f32 / (h - 1).max(1) as f32));
+    let line = &tile.px[(y % tile.h) * tile.w..][..tile.w];
+    let line = line.iter().cycle().skip(x0 % tile.w);
+    for (to, &(own, much)) in row.iter_mut().zip(line) {
+        if much > 0 {
+            let a = i32::from(much) * part;
+            let own = down.unwrap_or(own);
+            let of = |c: usize| (page[c] + ((i32::from(own[c]) - page[c]) * a / 65_536)) as u32;
+            *to = of(0) << 16 | of(1) << 8 | of(2);
+        }
+    }
+}
+
+/// How large the pattern is on a window over the game's map, and how much of
+/// it shows there, of what it is on the page: such a window is small, and its
+/// words are on the ground itself.
+const ON_WINDOW: (f32, f32) = (0.6, 0.75);
+
+/// How much of it shows on the card of what is nearby: that is read while
+/// driving.
+const ON_CARD: f32 = 0.6;
+
+/// The tiles of those (the filter, the card, the bars, the details and what is
+/// nearby may each have a scale of their own), the last one used first. They are not
+/// the page's: that may show at the same time.
+static ON_WINDOWS: Mutex<Vec<(Pattern, f32, Arc<(Drawing, Tile)>)>> = Mutex::new(Vec::new());
+
+/// Fills a part of `c`, a window over the game's map painted at scale `k`,
+/// with the page's colour and the pattern on it; false: none is on.
+pub(crate) fn window(c: &mut Canvas, part: (f32, f32, f32, f32), k: f32) -> bool {
+    on_part(c, part, k, (ON.get(), pal().page, ON_WINDOW.1))
+}
+
+/// Fills all of `c`, a card over the game, with `body` and `pattern` on it;
+/// false: that is none.
+pub(crate) fn card(c: &mut Canvas, k: f32, pattern: Pattern, body: Rgb) -> bool {
+    let all = (0.0, 0.0, c.w as f32, c.h as f32);
+    on_part(c, all, k, (pattern, body, ON_CARD))
+}
+
+fn on_part(
+    c: &mut Canvas,
+    (x0, y0, x1, y1): (f32, f32, f32, f32),
+    k: f32,
+    (pattern, page, much): (Pattern, Rgb, f32),
+) -> bool {
+    let k = k * ON_WINDOW.0;
+    let Some(of) = pattern.of() else {
+        return false;
+    };
+    let tile = {
+        let mut kept = ON_WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|t| t.0 == pattern);
+        if let Some(i) = kept.iter().position(|t| t.1 == k) {
+            kept[..=i].rotate_right(1);
+        } else {
+            let Some(drawing) = read(of.2) else {
+                return false;
+            };
+            let tile = drawing.tile(k);
+            kept.insert(0, (pattern, k, Arc::new((drawing, tile))));
+            kept.truncate(4);
+        }
+        kept[0].2.clone()
+    };
+    let (w, h) = (c.w as usize, c.h as usize);
+    let to = |v: f32, most: usize| (v.ceil().max(0.0) as usize).min(most);
+    let (x0, x1) = (x0.max(0.0) as usize, to(x1, w));
+    if x0 >= x1 {
+        return true;
+    }
+    for y in y0.max(0.0) as usize..to(y1, h) {
+        let row = &mut c.words()[y * w + x0..y * w + x1];
+        on_row(row, x0, (y, h), &tile, page, much);
+    }
+    true
 }
 
 /// Fills `c`, a part of a page `whole` large with its corner at `at` there,

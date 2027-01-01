@@ -2,6 +2,7 @@
 //! where the game's map has their places as it is moved, turned and tilted.
 //! Those of the kinds the game marks itself are left to it (`map::over`).
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use super::beside::{
@@ -9,8 +10,8 @@ use super::beside::{
     shared,
 };
 use super::details::{
-    Painted, TALL, darker, details_card, details_open, details_put, details_wide, painted_card,
-    painted_of, points_at,
+    Painted, TALL, darker, details_card, details_open, details_put, details_wide, list_card,
+    list_put, painted_card, painted_of, points_at,
 };
 use super::*;
 use crate::config;
@@ -31,6 +32,8 @@ pub struct GameMap {
     pub strip_open: bool,
     /// That sign is one of ours, of this place.
     pub of_ours: Option<usize>,
+    /// It is the game's own, for this place of ours.
+    pub of_theirs: Option<usize>,
 }
 
 /// `a`, then `b` (rows by columns, as the game keeps them).
@@ -74,6 +77,7 @@ impl GameMap {
             on_its_sign: false,
             strip_open: false,
             of_ours: None,
+            of_theirs: None,
         };
         let (x, y) = map.at(middle)?;
         ((x - 0.5).abs() < 0.01 && (y - 0.5).abs() < 0.01).then_some(map)
@@ -90,6 +94,7 @@ impl GameMap {
             on_its_sign: false,
             strip_open: false,
             of_ours: None,
+            of_theirs: None,
         };
         let sane = |v: f32| (100.0..=16_384.0).contains(&v);
         if !map.to.iter().all(|v| v.is_finite()) || !sane(size.0) || !sane(size.1) {
@@ -97,6 +102,16 @@ impl GameMap {
         }
         let (x, y) = map.at(player)?;
         ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y)).then_some(map)
+    }
+
+    /// Of the minimap: whether the game looks from near the player (`from`).
+    /// From high up, as a save is loaded, it has the minimap by its own word
+    /// but does not show it.
+    pub fn seen_from_near(&self, from: &crate::Here) -> bool {
+        const FAR: f32 = 150.0;
+        let [x, y, z] = self.middle;
+        let z = z / super::mini::FLAT;
+        (from.x - x).hypot(from.y - y).hypot(from.z - z) < FAR
     }
 
     pub(super) fn middle(&self) -> [f32; 3] {
@@ -140,6 +155,7 @@ impl GameMap {
             on_its_sign: next.on_its_sign,
             strip_open: next.strip_open,
             of_ours: next.of_ours,
+            of_theirs: next.of_theirs,
         }
     }
 
@@ -279,6 +295,10 @@ pub(super) struct Found {
     /// checklist's changes.
     pub(super) lists: map::Lists,
     of: Option<map::Over>,
+    /// The places the game has a sign for, and which of these it is that show
+    /// by that alone.
+    theirs: Arc<HashSet<usize>>,
+    beneath: Vec<usize>,
     /// Which stand for which, at so many metres a unit.
     pub(super) bunches: (f32, Vec<map::Bunch>),
     /// How large the pins were then, in percent.
@@ -298,6 +318,11 @@ impl Found {
             self.of = Some(now);
             self.bunches = (0.0, Vec::new());
         }
+        let theirs = map::theirs::now();
+        if !Arc::ptr_eq(&theirs, &self.theirs) {
+            self.theirs = theirs;
+            self.bunches = (0.0, Vec::new());
+        }
         let size = config().icon_size;
         if self.bunches.0 != m || self.size != size {
             self.size = size;
@@ -305,6 +330,13 @@ impl Found {
             lists
                 .pins
                 .retain(|p| m <= SERVICES || !Style::of(p.0).service);
+            let gives_way =
+                |p: &(usize, bool)| map::theirs::gives_way(&self.theirs, &self.lists, p);
+            self.beneath = (lists.pins.iter())
+                .filter(|p| gives_way(p))
+                .map(|p| p.0)
+                .collect();
+            lists.pins.retain(|p| !gives_way(p));
             self.bunches = (m, map::bunches(&lists, m * apart));
         }
         changes
@@ -339,7 +371,14 @@ impl Found {
 }
 
 /// What the details were painted of, their card, and its arrows.
-type Large = ((u32, u64, Painted), Slab, [Option<[f32; 4]>; 2]);
+type Large = ((u32, u64, Painted), Slab, Has);
+
+/// What can be pressed on it: the arrows of its photo, or the rows of the
+/// list.
+enum Has {
+    Arrows([Option<[f32; 4]>; 2]),
+    Rows(Vec<[f32; 4]>),
+}
 
 /// The pins as last put on it.
 #[derive(Default)]
@@ -476,7 +515,7 @@ impl OverMap {
         let on = map::circles::circles();
         let mut shown: Vec<(&map::Bunch, (f32, f32))> = (self.found.bunches.1.iter())
             .filter_map(|g| {
-                let (x, y, z) = on.spot(g.place);
+                let (x, y, z) = on.on_the_ground(g.place);
                 let (x, y) = map.at([x, y, z.unwrap_or(map.middle[2])])?;
                 let at = (x * wf, y * hf);
                 let inside = (0.0..wf).contains(&at.0) && (0.0..hf).contains(&at.1);
@@ -554,12 +593,22 @@ impl OverMap {
         }
         // The one pointed at, the nearest: its card. (Of ours the game draws
         // the one it says: of two on one spot that may be the other, or one
-        // that is only among others as the map shows now.)
-        let its = (map.of_ours).map(|p| {
+        // that is only among others as the map shows now.
+        // The same of the game's own, where ours is among those that show.)
+        let of_theirs = (map.of_theirs).filter(|p| found.lists.pins.iter().any(|l| l.0 == *p));
+        let its = map.of_ours.or(of_theirs).map(|p| {
             let it = shown.iter().find(|s| s.0.place == p);
             it.map_or((p, (px0, py0), 0.0), |(_, at)| (p, *at, far(at)))
         });
+        // (Where the game has a sign for it ours is not there, but its card.)
+        let beneath = found.beneath.iter().filter_map(|&p| {
+            let (x, y, z) = on.on_the_ground(p);
+            let (x, y) = map.at([x, y, z.unwrap_or(map.middle[2])])?;
+            let at = (x * wf, y * hf);
+            Some((p, at, far(&at)))
+        });
         let nearest = (shown.iter().map(|(g, at)| (g.place, *at, far(at))))
+            .chain(beneath)
             // (Beside a sign of the game's, whose card shows too, only the
             // one right under it.)
             .filter(|u| {
@@ -676,16 +725,24 @@ impl OverMap {
         let k = k.min(h / TALL).min(w / wide);
         let key = (k.to_bits(), changes, of);
         if self.details.as_ref().is_none_or(|d| d.0 != key) {
-            let card = details_card(config(), &of, open, k);
-            self.details = card.map(|(s, arrows)| (key, s, arrows));
+            self.details = if let Some(at) = of.list {
+                let card = list_card(config(), &of, (open.0, at), k);
+                card.map(|(s, rows)| (key, s, Has::Rows(rows)))
+            } else {
+                let card = details_card(config(), &of, open, k);
+                card.map(|(s, arrows)| (key, s, Has::Arrows(arrows)))
+            };
         }
-        let Some((_, s, arrows)) = &self.details else {
+        let Some((_, s, has)) = &self.details else {
             return;
         };
         darker(px);
         let at = ((area.0 - s.w) / 2, ((area.1 - s.h) / 2).max(0));
         s.lay(px, area, at);
-        details_put(at, (s.w, s.h), *arrows);
+        match has {
+            Has::Arrows(arrows) => details_put(at, (s.w, s.h), *arrows),
+            Has::Rows(rows) => list_put(at, (s.w, s.h), rows),
+        }
         self.painted.push((0, 0, area.0, area.1));
     }
 
@@ -825,6 +882,52 @@ mod tests {
         );
         // Behind who looks there is nothing.
         assert!(map.at([-582.0, -9000.0, 9000.0]).is_none());
+    }
+
+    /// One high up (on a billboard, 50 m) has its sign on the ground, where
+    /// the map shows what is under it; at its own height it would stand some
+    /// 50 m north of that. The far ones on the street stay as high as they are.
+    #[test]
+    fn a_sign_of_what_is_high_up_is_on_the_ground() {
+        let d = map::data();
+        let high = map::place_of("card_americas_hero_president_blunt_red").unwrap();
+        assert_eq!(d.places[high].z, Some(50));
+        let ground = map::ground_at(high).unwrap();
+        assert!((0.0..15.0).contains(&ground), "{ground}");
+        let on = map::circles::circles();
+        let ((x, y, z), its) = (on.on_the_ground(high), on.spot(high));
+        assert_eq!((x, y, z), (its.0, its.1, Some(ground)));
+        let kind = |key: &str| {
+            let l = d.layers.iter().find(|l| l.key == key).unwrap();
+            l.places.clone().filter(|&p| d.places[p].z.is_some())
+        };
+        // Those flown through under bridges and between roofs are over it.
+        let over = |p: usize| d.places[p].z.unwrap() as f32 - map::ground_at(p).unwrap();
+        assert!(kind("knife").filter(|&p| over(p) > 8.0).count() > 30);
+        for street in ["busstops", "stickups", "fuel"] {
+            assert!(kind(street).all(|p| over(p) <= 0.0), "{street}");
+        }
+        // None is under the ground or the water.
+        assert!((0..d.places.len()).all(|p| map::ground_at(p).is_none_or(|z| z >= 0.0)));
+    }
+
+    /// The minimap is only there while the game looks from near the player,
+    /// not from high up as a save is loaded.
+    #[test]
+    fn the_minimap_is_not_there_from_high_up() {
+        let mut map = seen();
+        map.middle = [-900.0, 200.0, 20.0 * super::super::mini::FLAT];
+        let from = |x: f32, z: f32| crate::Here {
+            x,
+            y: 200.0,
+            z,
+            ahead: (0.0, 1.0),
+        };
+        assert!(map.seen_from_near(&from(-900.0, 22.0)));
+        // (Behind an aircraft it is farther.)
+        assert!(map.seen_from_near(&from(-860.0, 60.0)));
+        assert!(!map.seen_from_near(&from(-900.0, 400.0)));
+        assert!(!map.seen_from_near(&from(2000.0, 22.0)));
     }
 
     /// As read of it at 2560x1080 (23 December 2026): it is told to be

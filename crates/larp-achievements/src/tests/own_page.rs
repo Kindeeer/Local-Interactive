@@ -2,6 +2,7 @@
 //! kept in files of its own: run by itself (`-- --ignored`), its pictures
 //! go to `OWN_PNG` (a folder; by default the builds' folder of pictures).
 
+use super::saves_page::{Line, Said};
 use super::*;
 
 static SHOWN: Mutex<Option<Painter>> = Mutex::new(None);
@@ -37,7 +38,21 @@ impl Host for Files {
         *SHOWN.lock().unwrap() = Some(painter);
     }
     fn hide_board(&self) {}
+    fn teleports(&self) -> bool {
+        true
+    }
+    fn teleport(&self, to: Teleport) {
+        *TAKEN.lock().unwrap() = Some((to, false));
+    }
+    fn leave_map(&self) {
+        if let Some(t) = TAKEN.lock().unwrap().as_mut() {
+            t.1 = true;
+        }
+    }
 }
+
+/// Where the player was taken, and whether the game's map was left for it.
+static TAKEN: Mutex<Option<(Teleport, bool)>> = Mutex::new(None);
 
 fn settle() {
     map::settle_for_tests();
@@ -135,6 +150,34 @@ fn done() -> (Option<Row>, Option<Row>) {
     (s.done, s.failed)
 }
 
+/// The page of the profiles and the copies, opened with the buttons where it
+/// is not yet, on this line's button.
+fn saves(on: Line, button: usize) {
+    if board().settings.is_none_or(|s| s.saves.is_none()) {
+        setting(Row::Saves);
+        tap(&[NAV_CONFIRM]);
+    }
+    let all = saves_page::items();
+    let to = all
+        .iter()
+        .position(|i| *i == on)
+        .expect("the line is there");
+    tap(&vec![NAV_UP; all.len()]);
+    tap(&vec![NAV_DOWN; to]);
+    tap(&[NAV_LEFT; 2]);
+    tap(&vec![NAV_RIGHT; button]);
+    let (line, its, _) = page().is();
+    assert_eq!((line, its), (on, button));
+}
+
+fn page() -> saves_page::Page {
+    board().settings.unwrap().saves.unwrap()
+}
+
+fn said() -> Option<Said> {
+    page().is().2
+}
+
 const BIG: (u32, u32) = (2560, 1440);
 
 #[test]
@@ -166,7 +209,7 @@ fn what_is_carried_comes_back_and_ticks_fit_the_save() {
     checklist::place_ticked(silent, false);
     own::set_note(told, "");
     map::choose(&map::Row::Lock(true));
-    let copies = backups().len();
+    let copies = copies::count(1);
     setting(Row::Import);
     tap(&[NAV_CONFIRM]);
     assert_ne!(kept("checklist.txt"), was.0);
@@ -175,11 +218,11 @@ fn what_is_carried_comes_back_and_ticks_fit_the_save() {
     assert_eq!(done(), (Some(Row::Import), None));
     assert_eq!((kept("checklist.txt"), own::copy_text()), was);
     // What was there before is in a copy, and comes back from it.
-    assert_eq!(backups().len(), copies + 1);
-    assert!(restore_newest());
+    assert_eq!(copies::count(1), copies + 1);
+    assert!(copies::restore_first());
     assert_ne!(kept("checklist.txt"), was.0);
     assert!(own::none());
-    assert!(restore_newest() && own::copy_text() == was.1);
+    assert!(copies::restore_first() && own::copy_text() == was.1);
     // A damaged one is told of, and nothing is another by it.
     std::fs::write(data.join("local-interactive-export-1.txt"), "what").unwrap();
     std::fs::write(data.join("another.txt"), "what").unwrap();
@@ -215,22 +258,209 @@ fn what_is_carried_comes_back_and_ticks_fit_the_save() {
     tap(&[NAV_CONFIRM]);
     assert!(checklist::place_had(told).done());
     save(&dir, "dopasuj-pewne", BIG);
-    let copies = backups().len();
+    let before = kept("checklist.txt");
     tap(&[NAV_CONFIRM]);
     assert_eq!(done(), (Some(Row::Fit), None));
-    assert_eq!(backups().len(), (copies + 1).min(BACKUPS_KEPT));
+    save(&dir, "dopasuj-zrobione", BIG);
+    assert_eq!(copies::offered()[0].kind, copies::Kind::Before);
     assert!(!checklist::place_had(told).done() && checklist::place_had(silent).done());
     assert!(
         checklist::place_had(told + 1).done(),
         "the game's own stays"
     );
+    // Taken back on the page of the copies, then done again.
+    let fitted = kept("checklist.txt");
+    saves(Line::Copy(copies::offered()[0].at), 0);
+    tap(&[NAV_CONFIRM, NAV_CONFIRM]);
+    assert_eq!(said(), Some(Said::Restored(true)));
+    assert_eq!(kept("checklist.txt"), before);
+    assert!(checklist::place_had(told).done());
+    setting(Row::Fit);
+    tap(&[NAV_CONFIRM, NAV_CONFIRM]);
+    assert_eq!(kept("checklist.txt"), fitted);
     // Those it cannot tell of go by the other button only.
     setting(Row::FitAll);
     tap(&[NAV_CONFIRM, NAV_CONFIRM]);
     assert!(!checklist::place_had(silent).done());
     assert_eq!(checklist::fits_not(true), Some(0));
     save(&dir, "dopasuj-wszystko", BIG);
-    assert!(restore_newest() && checklist::place_had(silent).done());
+    assert!(copies::restore_first() && checklist::place_had(silent).done());
+    board().close();
+}
+
+/// The rows of the copies in every look: one chosen, asked about, and done.
+#[test]
+#[ignore = "writes files of its own, and pictures to look at"]
+fn the_copies_in_every_look() {
+    let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let (dir, _) = begin("own-page-copies-looks");
+    let places = &(map::data().layers.iter().find(|l| l.key == "lootboxes"))
+        .unwrap()
+        .places;
+    for p in places.clone().take(3) {
+        checklist::place_ticked(p, true);
+        assert!(copies::keep(copies::Kind::Hand).is_some());
+    }
+    assert!(profile::add("Druga osoba") && profile::switch(0));
+    for theme in IconTheme::ALL {
+        let of = theme.name();
+        change_config(|c| c.icon_theme = theme, "icon_theme", of);
+        setting(Row::Saves);
+        save(&dir, &format!("motyw-{of}-wiersz"), BIG);
+        saves(Line::Copy(copies::offered()[1].at), 0);
+        tap(&[NAV_CONFIRM]);
+        save(&dir, &format!("motyw-{of}-pewne"), BIG);
+        tap(&[NAV_CONFIRM]);
+        assert_eq!(said(), Some(Said::Restored(true)));
+        save(&dir, &format!("motyw-{of}-zrobione"), BIG);
+    }
+    change_config(|c| c.icon_theme = IconTheme::Usual, "icon_theme", "usual");
+    board().close();
+}
+
+/// Copies of the last days are chosen from with the buttons, the one asked
+/// about is the one had back, and what there was comes back too; those of
+/// earlier versions are brought over; nothing done is a state like any other.
+#[test]
+#[ignore = "writes files of its own, and pictures to look at"]
+fn a_copy_of_a_day_is_had_back() {
+    let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let (dir, data) = begin("own-page-days");
+    let folder = data.join("backups");
+    let start = (map::data().layers.iter().find(|l| l.key == "lootboxes"))
+        .unwrap()
+        .places
+        .start;
+    let had = |n: usize| (0..n).all(|i| checklist::place_had(start + i).done());
+    // None yet.
+    saves(Line::Now, 0);
+    save(&dir, "kopie-brak", BIG);
+    let none = [Line::Profile(1), Line::Now, Line::New];
+    assert_eq!((saves_page::items(), copies::count(1)), (none.to_vec(), 0));
+
+    // As 6.0 kept them, one a day but for the last day's two.
+    let place = |i: usize| map::data().places[start + i].key;
+    for (n, stamp) in [
+        (1, "20261224-201500"),
+        (2, "20261226-221000"),
+        (3, "20261227-190000"),
+        (4, "20261228-233000"),
+        (5, "20261229-180500"),
+        (6, "20261230-101500"),
+        (7, "20261230-214000"),
+    ] {
+        let ticks: String = (0..n)
+            .map(|i| format!("@place/{}\t1\n", place(i)))
+            .collect();
+        store::write(&format!("achievements.backup-{stamp}.txt"), "1\t100\t5\n").unwrap();
+        store::write(&format!("checklist.backup-{stamp}.txt"), &ticks).unwrap();
+        store::write(&format!("mine.backup-{stamp}.txt"), "# mine\n").unwrap();
+    }
+    copies::begin();
+    assert!(store::names("achievements.backup-").is_empty());
+    assert!(store::names("checklist.backup-").is_empty());
+    let all = copies::offered();
+    let ticks: Vec<usize> = all.iter().map(|o| o.ticks).collect();
+    assert_eq!(ticks, [7, 6, 5, 4, 3, 2], "five days, and the day's other");
+    // Nothing was done here: no copy of that is made by itself.
+    copies::day();
+    assert_eq!(copies::offered(), all);
+
+    // One of the days is chosen; one press only asks.
+    setting(Row::Saves);
+    save(&dir, "wiersz", BIG);
+    saves(Line::Profile(1), 0);
+    save(&dir, "kopie", BIG);
+    saves(Line::Copy(all[3].at), 0);
+    save(&dir, "kopie-dzien", BIG);
+    tap(&[NAV_CONFIRM]);
+    save(&dir, "kopie-pewne", BIG);
+    assert!(!had(1));
+    // (A newer one made meanwhile does not take its place.)
+    assert!(copies::keep(copies::Kind::Hand).is_some());
+    tap(&[NAV_CONFIRM]);
+    assert_eq!(said(), Some(Said::Restored(true)));
+    assert!(had(4) && !had(5));
+    assert_eq!(unlocked_so_far(), 1);
+    save(&dir, "kopie-przywrocona", BIG);
+    // What there was is the first: nothing done, and so it is again.
+    assert_eq!(copies::offered()[0].kind, copies::Kind::Before);
+    assert_eq!(copies::offered()[0].ticks, 0);
+    tap(&[NAV_CONFIRM, NAV_CONFIRM]);
+    assert!(!had(1) && unlocked_so_far() == 0);
+    assert!(copies::restore_first() && had(4) && !had(5));
+
+    // One damaged since is not offered, and one damaged after it was asked
+    // about changes nothing.
+    let at = all[4].at;
+    let file = |at: u64| {
+        let named = |p: &PathBuf| p.to_string_lossy().contains(&stamp_at(at as i64));
+        let mut files = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path());
+        files.find(named).unwrap()
+    };
+    saves(Line::Copy(at), 0);
+    tap(&[NAV_CONFIRM]);
+    assert!(page().asks());
+    let whole = std::fs::read(file(at)).unwrap();
+    std::fs::write(file(at), &whole[..whole.len() / 2]).unwrap();
+    let now = kept("checklist.txt");
+    tap(&[NAV_CONFIRM]);
+    assert_eq!(said(), Some(Said::Failed));
+    assert_eq!(kept("checklist.txt"), now);
+    save(&dir, "kopie-uszkodzona", BIG);
+    assert!(copies::offered().iter().all(|o| o.at != at));
+
+    // What is told fits in every language.
+    let was = board().settings;
+    assert!(profile::add("") && profile::switch(0));
+    let first = Line::Copy(copies::offered()[0].at);
+    let cut = || std::mem::take(&mut *GEAR_CUT.lock().unwrap());
+    let show = || {
+        show_board();
+        settle();
+        SHOWN.lock().unwrap().clone().unwrap()(1920, 1080).unwrap();
+    };
+    cut();
+    for lang in Lang::ALL {
+        change_config(|c| c.lang = lang, "language", lang.code());
+        for done in [None, Some(Row::Import), Some(Row::Fit), Some(Row::FitAll)] {
+            setting(done.unwrap_or(Row::Saves));
+            if let Some(s) = board().settings.as_mut() {
+                s.done = done;
+            }
+            show();
+        }
+        for said in [
+            Said::Used,
+            Said::Gone,
+            Said::Last,
+            Said::Kept,
+            Said::Restored(true),
+            Said::Full,
+            Said::Failed,
+        ] {
+            if let Some(s) = board().settings.as_mut() {
+                s.saves = Some(saves_page::Page::at_item(Line::New, 0).say(said));
+            }
+            show();
+        }
+        for (on, button) in [(Line::Profile(1), 1), (Line::Profile(2), 2), (first, 0)] {
+            saves(on, button);
+            tap(&[NAV_CONFIRM]);
+            assert!(page().asks(), "{on:?}");
+            show();
+            if matches!(lang, Lang::De | Lang::Ru | Lang::Ja) {
+                save(&dir, &format!("jezyk-{}-{button}", lang.code()), BIG);
+            }
+        }
+        let cut = cut();
+        assert!(cut.is_empty(), "{lang:?}: {cut:?}");
+    }
+    change_config(|c| c.lang = Lang::Pl, "language", "pl");
+    board().settings = was;
     board().close();
 }
 
@@ -255,85 +485,151 @@ fn each_profile_has_its_own() {
     assert!(robbed());
     let choice = checklist::copy_text().unwrap();
     assert_eq!(names(), (vec!["Główny".to_owned()], 0));
-    // One alone cannot go.
-    setting(Row::ProfileDrop);
-    tap(&[NAV_CONFIRM, NAV_CONFIRM]);
-    assert_eq!((done(), names().0.len()), ((None, None), 1));
+    // The first one is there, and alone it cannot go; it is told why.
+    saves(Line::Profile(1), 1);
+    tap(&[NAV_CONFIRM]);
+    assert_eq!((said(), page().asks()), (Some(Said::Last), false));
     save(&dir, "profil-jeden", BIG);
+    tap(&[NAV_CONFIRM]);
+    assert_eq!(names().0.len(), 1);
 
-    // A new one, named with the keyboard: nothing of the first is in it.
-    setting(Row::Profile);
-    save(&dir, "profil", BIG);
-    tap(&[NAV_RIGHT]);
+    // A new one, named with the keyboard: nothing of the first is in it, and
+    // the first is in the list as it was.
+    saves(Line::New, 0);
     save(&dir, "profil-nowy", BIG);
     tap(&[NAV_CONFIRM]);
     assert!(board().entry.is_some());
     save(&dir, "profil-nazwa-pad", BIG);
     KEYS.store(true, Ordering::Relaxed);
-    typed("Od nowa");
+    typed("2");
     save(&dir, "profil-nazwa", BIG);
     tap(&[NAV_CONFIRM]);
-    assert!(board().entry.is_none() && board().settings.is_some());
-    assert_eq!(done(), (Some(Row::Profile), None));
-    assert_eq!(names(), (vec!["Główny".to_owned(), "Od nowa".into()], 1));
+    assert!(board().entry.is_none() && said() == Some(Said::Used));
+    assert_eq!(names(), (vec!["Główny".to_owned(), "2".into()], 1));
+    let profiles = |of: Vec<Line>| -> Vec<Line> {
+        of.into_iter()
+            .filter(|i| matches!(i, Line::Profile(_)))
+            .collect()
+    };
+    let both = vec![Line::Profile(1), Line::Profile(2)];
+    assert_eq!(profiles(saves_page::items()), both);
     assert!(!had(one) && own::note(one).is_none() && !robbed());
     save(&dir, "profil-drugi", BIG);
     checklist::place_ticked(two, true);
     own::set_note(two, "tutaj");
-    // Choosing does nothing yet; pressing does.
-    tap(&[NAV_LEFT]);
+    // Moving over them does nothing; the button does.
+    saves(Line::Profile(1), 0);
     assert!(had(two) && !had(one));
     save(&dir, "profil-inny", BIG);
     tap(&[NAV_CONFIRM]);
-    assert_eq!(names().1, 0);
+    assert_eq!((names().1, said()), (0, Some(Said::Used)));
     assert!(had(one) && !had(two) && robbed());
     assert_eq!(own::note(one).as_deref(), Some("żółta łódź"));
     assert!(own::note(two).is_none());
     assert_eq!(checklist::copy_text().unwrap(), choice);
-    // Moved off the row, what was chosen is not.
-    tap(&[NAV_RIGHT, NAV_DOWN, NAV_UP]);
-    assert_eq!(board().settings.unwrap().profile, None);
-    // Another name for the one in use; none is its first name again.
+    // Another name, for one not in use too; none is its first name again.
+    saves(Line::Profile(1), 0);
     tap(&[NAV_CONFIRM]);
     typed("Moja gra");
     tap(&[NAV_CONFIRM]);
-    assert_eq!(names().0[0], "Moja gra");
-    profile::rename("");
+    saves(Line::Profile(2), 1);
+    tap(&[NAV_CONFIRM]);
+    typed(" osoba");
+    tap(&[NAV_CONFIRM]);
+    assert_eq!(names(), (vec!["Moja gra".to_owned(), "2 osoba".into()], 0));
+    profile::rename(1, "");
     assert_eq!(names().0[0], "Główny");
-    // The copy made as one came into use is of it.
-    assert!(profile::switch(1) && restore_newest());
+    // Each has copies of its own, and only those are had back in it.
+    saves(Line::Now, 0);
+    tap(&[NAV_CONFIRM]);
+    assert_eq!(said(), Some(Said::Kept));
+    // (It is in the list at once, though it is just what there is.)
+    let made = copies::listed()[0];
+    assert!(made.same && made.kind == copies::Kind::Hand);
+    assert!(saves_page::items().contains(&Line::Copy(made.at)));
+    save(&dir, "profil-kopia", BIG);
+    let firsts = copies::count(1);
+    assert!(firsts > 0);
+    assert!(profile::switch(1) && had(two) && !had(one));
+    // (The one left as it was made has its day's copy.)
+    assert!(copies::count(2) > 0);
+    checklist::place_ticked(two, false);
+    assert!(copies::restore_first());
     assert!(had(two) && !had(one));
+    assert!(profile::switch(0) && had(one) && !had(two));
+    assert!(copies::count(1) >= firsts);
+    assert!(profile::switch(1));
     // Five at the most, and one without a name has its number.
     for _ in 0..3 {
         assert!(profile::add(""));
     }
     assert!(!profile::add("za dużo"));
     assert_eq!((names().0.len(), names().0[4].as_str()), (5, "Profil 5"));
-    setting(Row::Profile);
-    tap(&[NAV_RIGHT]);
-    assert_eq!(board().settings.unwrap().profile, Some(0), "no new one");
+    saves(Line::New, 0);
+    tap(&[NAV_CONFIRM]);
+    assert!(board().entry.is_none() && said() == Some(Said::Full));
     save(&dir, "profil-piec", BIG);
-    while names().0.len() > 2 {
-        assert!(profile::drop_now());
-        assert!(profile::switch(names().0.len() - 1));
+    assert!(profile::switch(1));
+    for id in 3..=5 {
+        assert!(profile::drop_of(id) && profile::id() == 2);
     }
     // The second goes, and comes back from the file written first.
     assert!(had(two));
     let files = carry::found().len();
-    setting(Row::ProfileDrop);
+    saves(Line::Profile(2), 1);
     tap(&[NAV_CONFIRM]);
     save(&dir, "profil-usun", BIG);
-    assert!(had(two));
+    assert!(had(two) && page().asks());
     tap(&[NAV_CONFIRM]);
-    assert_eq!(done(), (Some(Row::ProfileDrop), None));
+    assert_eq!(said(), Some(Said::Gone));
     assert_eq!(names(), (vec!["Główny".to_owned()], 0));
     assert!(had(one) && !had(two));
     save(&dir, "profil-usuniety", BIG);
-    assert!(carry::found().len() >= files);
+    assert_eq!(carry::found().len(), files + 1);
     assert!(kept("profile-2.txt").is_empty());
     assert!(profile::add("Znowu") && !had(two));
     assert!(carry::read(&carry::found()[0].path) && had(two));
-    board().close();
+
+    // The first one goes too, and while another is in use: that one stays as
+    // it is, and what the first had comes back from its file.
+    let second = checklist::copy_text().unwrap();
+    saves(Line::Profile(1), 2);
+    save(&dir, "profil-glowny", BIG);
+    tap(&[NAV_CONFIRM, NAV_CONFIRM]);
+    assert_eq!((said(), profile::id()), (Some(Said::Gone), 2));
+    assert_eq!(names(), (vec!["Znowu".to_owned()], 0));
+    assert_eq!(checklist::copy_text().unwrap(), second);
+    assert!(had(two) && !had(one));
+    save(&dir, "profil-glowny-usuniety", BIG);
+    saves(Line::Profile(2), 1);
+    tap(&[NAV_CONFIRM, NAV_CONFIRM]);
+    assert_eq!((said(), names().0.len()), (Some(Said::Last), 1));
+    let of_first = |f: &carry::Found| {
+        let text = std::fs::read_to_string(&f.path).unwrap_or_default();
+        text.contains("żółta łódź")
+    };
+    let files = carry::found();
+    let file = files
+        .iter()
+        .find(|f| of_first(f))
+        .expect("the first's file");
+    assert!(profile::add("") && !had(one));
+    assert!(carry::read(&file.path) && had(one) && !had(two));
+    assert_eq!(own::note(one).as_deref(), Some("żółta łódź"));
+
+    // The mouse: a button does what it says, a line only is chosen.
+    saves(Line::Profile(2), 0);
+    save(&dir, "profil-mysz", BIG);
+    let was = profile::id();
+    let b = &mut board();
+    let (line, button) = saves_page::spots(Line::Profile(2));
+    let p = b.settings.unwrap().saves.unwrap();
+    saves_page::pointer(b, p, line.0, line.1, true);
+    assert_eq!(profile::id(), was);
+    let p = b.settings.unwrap().saves.unwrap();
+    assert!(saves_page::pointer(b, p, button.0, button.1, true));
+    assert_eq!(profile::id(), 2);
+    b.close();
 }
 
 #[test]
@@ -698,8 +994,8 @@ fn an_encounter_is_begun_then_done() {
     // Those known by what happens there are one wherever they are.
     let known = || all.clone().filter(|&p| !d.places[p].sub.is_empty());
     let alone = all.clone().find(|&p| d.places[p].sub.is_empty()).unwrap();
-    assert_eq!((all.len(), known().count()), (889, 530));
-    assert_eq!(map::things(layer), 59 + 359);
+    assert_eq!((all.len(), known().count()), (1268, 542));
+    assert_eq!(map::things(layer), 59 + 726);
     let place = known().next().unwrap();
     let sub = d.places[place].sub;
     let same: Vec<usize> = known().filter(|&p| d.places[p].sub == sub).collect();
@@ -728,7 +1024,7 @@ fn an_encounter_is_begun_then_done() {
     assert!(kept("checklist.txt").contains("@started/"));
     // Begun it is not hidden, done it is.
     let shown = |hide: bool| map::over(&[layer], hide, &Default::default()).pins.len();
-    assert_eq!(shown(true), 889);
+    assert_eq!(shown(true), 1268);
     // (The map's own choices, kept anew, leave it.)
     map::choose(&map::Row::HideDone(true));
     map::choose(&map::Row::HideDone(false));
@@ -736,7 +1032,7 @@ fn an_encounter_is_begun_then_done() {
     assert!(map::press(same[1]));
     assert_eq!(had(place), checklist::Had::Own);
     assert!(!kept("checklist.txt").contains("@started/"));
-    assert_eq!(shown(true), 889 - same.len());
+    assert_eq!(shown(true), 1268 - same.len());
     // One nothing is known of is its own.
     assert!(map::press(alone));
     let begun = all.clone().filter(|&p| had(p) == checklist::Had::Tried);
@@ -747,6 +1043,187 @@ fn an_encounter_is_begun_then_done() {
     assert!(all.clone().all(|p| had(p) == checklist::Had::No));
     map::choose(&map::Row::HideDone(true));
     board().close();
+}
+
+/// The list of what else can be done with a place, on the game's own map as
+/// on the mod's.
+#[test]
+#[ignore = "writes files of its own, and pictures to look at"]
+fn the_list_is_on_the_games_map_too() {
+    let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let (dir, _) = begin("own-page-more");
+    checklist::set_for_tests(None, &[], checklist::Reading::Never);
+    let d = map::data();
+    let all = d.layers.iter().find(|l| l.key == "scoops").unwrap();
+    let place = (all.places.clone())
+        .find(|&p| map::circles::vague(p).is_none() && !map::photos_of(p).is_empty())
+        .unwrap_or(all.places.start);
+    let on_route = || own::route().iter().any(|s| s.0 == place);
+    let more = config().binds.pad[binds::GAME_MORE];
+    let press = |buttons: u32| {
+        over_tick(buttons, &|_| false, 0, false);
+        over_tick(0, &|_| false, 0, false);
+    };
+    let nav = |bit: u32| {
+        over_input(0);
+        over_input(bit);
+        over_input(0);
+    };
+    // On the mod's map: what is in the list, on a sign of its own.
+    map::set_for_tests(&[], &["scoops", "atms", "weapons"], &[]);
+    map::choose_for_tests(place);
+    board().refresh();
+    map::focus(true, false);
+    save(&dir, "lista-moda-bez", BIG);
+    change_config(|c| c.teleport = true, "teleport", "on");
+    for keys in [false, true] {
+        KEYS.store(keys, Ordering::Relaxed);
+        board_input(0);
+        save(&dir, &format!("lista-moda-{keys}"), BIG);
+    }
+    KEYS.store(false, Ordering::Relaxed);
+    tap(&[NAV_MORE, NAV_DOWN, NAV_DOWN]);
+    save(&dir, "lista-moda-otwarta", BIG);
+    tap(&[NAV_CONFIRM]);
+    let taken = || TAKEN.lock().unwrap().take();
+    let to = taken().unwrap();
+    assert!(!to.1 && to.0.x == d.places[place].x);
+    assert!(!board().open);
+
+    // On the game's.
+    over_map_shown(true);
+    map_page::point_for_tests(Some(place));
+    press(0);
+    press(more);
+    assert_eq!(map_page::list_for_tests(None), Some((place, 0)));
+    assert!(over_open() && !over_place());
+    nav(NAV_DOWN);
+    // (Put on the route here, it is gone to at once.)
+    let p = &d.places[place];
+    map::me_for_tests(Some(Here {
+        x: p.x + 500.0,
+        y: p.y,
+        z: 0.0,
+        ahead: (0.0, 1.0),
+    }));
+    nav(NAV_CONFIRM);
+    assert!(on_route());
+    assert_eq!(trip::kind(), Some(trip::Kind::Own));
+    assert_eq!(guide::to(), Some(place));
+    let png = |name: &str| Some(dir.join(format!("{name}.png")));
+    map_page::list_for_tests(png("lista-gry").as_deref());
+    nav(NAV_CONFIRM);
+    assert!(!on_route());
+    // (Taken out again, with nothing left on it that is over.)
+    assert!(trip::kind().is_none() && guide::to().is_none());
+    map::me_for_tests(None);
+    // Round its end, and its own button shuts it.
+    nav(NAV_UP);
+    nav(NAV_UP);
+    let last = more::acts_there(place).len() - 1;
+    assert_eq!(map_page::list_for_tests(None), Some((place, last)));
+    press(more);
+    assert!(map_page::list_for_tests(None).is_none() && !over_open());
+    // A note: the page opens for it alone, with its tab as it was after.
+    let tab = board().filter;
+    press(more);
+    nav(NAV_CONFIRM);
+    assert!(!over_open());
+    assert_eq!(
+        board().entry.as_ref().unwrap().about,
+        entry::About::Note(place)
+    );
+    typed("Obok bramy");
+    save(&dir, "lista-notatka", BIG);
+    KEYS.store(true, Ordering::Relaxed);
+    tap(&[0, NAV_CONFIRM]);
+    KEYS.store(false, Ordering::Relaxed);
+    assert_eq!(own::note(place).as_deref(), Some("Obok bramy"));
+    assert!(!board().open && board().entry.is_none() && board().filter == tab);
+    // The player is taken there: the map is left for it.
+    press(more);
+    nav(NAV_DOWN);
+    nav(NAV_DOWN);
+    map_page::list_for_tests(png("lista-gry-notatka").as_deref());
+    nav(NAV_CONFIRM);
+    let to = taken().unwrap();
+    assert!(to.1 && to.0.x == d.places[place].x && !over_open());
+    // Off, there is no such row, on either map.
+    change_config(|c| c.teleport = false, "teleport", "off");
+    assert!(!more::acts_there(place).contains(&more::Act::Teleport));
+    map_page::point_for_tests(None);
+    over_map_shown(false);
+    own::set_note(place, "");
+}
+
+/// The filter on the game's map looks for what is typed in the page's own
+/// window, with the pad on its keyboard, and is there again after it.
+#[test]
+#[ignore = "writes files of its own, and pictures to look at"]
+fn the_filter_on_the_games_map_finds_a_kind() {
+    let _page = PAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let (dir, _) = begin("own-page-seek");
+    checklist::set_for_tests(None, &[], checklist::Reading::Never);
+    let nav = |bit: u32| {
+        over_input(0);
+        over_input(bit);
+        over_input(0);
+    };
+    page_key_pressed();
+    assert!(!board().open);
+    let tab = board().filter;
+    over_map_shown(true);
+    page_key_pressed();
+    assert!(over_filter_open() && !board().open);
+    // A place's details beside it: the destination is set there with the
+    // game's own button, for which the filter shuts too.
+    map_page::point_for_tests(Some(0));
+    let details = config().binds.pad[binds::GAME_DETAILS];
+    over_tick(0, &|_| false, 0, false);
+    over_tick(details, &|_| false, 0, false);
+    over_input(0);
+    assert!(over_open() && over_filter_open() && !over_place());
+    assert!(over_input(NAV_CONFIRM) && !over_open());
+    map_page::point_for_tests(None);
+    page_key_pressed();
+    assert!(over_filter_open());
+    // The pad's button: its keyboard is there, and the filter waits.
+    nav(NAV_SEARCH);
+    assert!(!over_open() && board().keyboard.is_some());
+    let about = board().entry.as_ref().map(|e| e.about);
+    assert_eq!(about, Some(entry::About::Kinds));
+    typed("flam");
+    save(&dir, "szukaj-w-grze", BIG);
+    KEYS.store(true, Ordering::Relaxed);
+    tap(&[0, NAV_CONFIRM]);
+    assert!(!board().open && board().entry.is_none() && board().filter == tab);
+    assert!(over_filter_open() && map_page::sought() == "flam");
+    // The kind found is the row chosen.
+    let kind = |i: usize| map::data().layers[i].key == "flamingos";
+    let on = || map::over_for().0.iter().any(|&l| kind(l));
+    let was = on();
+    nav(NAV_CONFIRM);
+    assert_ne!(on(), was);
+    nav(NAV_CONFIRM);
+    // Back: every row, then out of it.
+    nav(NAV_BACK);
+    assert!(over_filter_open() && map_page::sought().is_empty());
+    nav(NAV_BACK);
+    assert!(!over_open());
+    // The game's map is left while it is typed, given up here: the filter
+    // is there with the map, once.
+    page_key_pressed();
+    nav(NAV_SEARCH);
+    over_map_shown(false);
+    tap(&[0, NAV_BACK]);
+    assert!(!board().open && !over_filter_open());
+    over_map_shown(true);
+    assert!(over_filter_open());
+    over_map_shown(false);
+    over_map_shown(true);
+    assert!(!over_filter_open());
+    over_map_shown(false);
+    KEYS.store(false, Ordering::Relaxed);
 }
 
 #[test]
@@ -868,7 +1345,7 @@ fn the_map_shows_the_trail_the_visits_and_how_far_it_is() {
 }
 
 /// The list of what else can be done opens from every card, however much is
-/// said beside it: with a photo the three dots had no room in some languages.
+/// said in it and beside it: its sign is over the card, all on the map.
 #[test]
 #[ignore = "writes files of its own, and pictures to look at"]
 fn the_dots_are_on_every_card() {
@@ -882,8 +1359,9 @@ fn the_dots_are_on_every_card() {
             .find(|&p| !map::photos_of(p).is_empty())
             .unwrap()
     };
-    let layers = ["atms", "stickups", "weapons", "scoops"];
+    let layers = ["atms", "stickups", "weapons", "scoops", "gangs"];
     map::set_for_tests(&[], &layers, &[]);
+    change_config(|c| c.teleport = true, "teleport", "on");
     let mut photos = 0;
     for place in layers.map(first) {
         for lang in Lang::ALL {
@@ -907,16 +1385,17 @@ fn the_dots_are_on_every_card() {
             save(&dir, &name, (1280, 720));
             let (photo, dots) = map_page::dots_for_tests();
             let dots = dots.unwrap();
-            assert!(dots.2 - dots.0 >= 26.0, "{name}: {dots:?}");
+            assert!(dots.2 - dots.0 >= 120.0 && dots.0 > 0.0, "{name}: {dots:?}");
             if let Some(photo) = photo {
                 photos += 1;
-                assert!(dots.0 - photo.2 >= 76.0, "{name}: {photo:?} {dots:?}");
+                assert!(dots.3 < photo.1, "{name}: {photo:?} {dots:?}");
             }
         }
     }
     eprintln!("{photos} cards with a photo");
     map::me_for_tests(None);
     change_config(|c| c.lang = Lang::Pl, "language", "pl");
+    change_config(|c| c.teleport = false, "teleport", "off");
     board().close();
 }
 
@@ -1229,7 +1708,10 @@ fn without_the_achievements() {
         // (Past the last one is the gear, then the first one.)
         tap(&[NAV_FILTER]);
     }
-    assert!(board().settings.is_some());
+    // (The GPS's own page, then the gear.)
+    assert!(board().settings.is_some_and(|s| s.gps.is_some()));
+    tap(&[NAV_FILTER]);
+    assert!(board().settings.is_some_and(|s| s.gps.is_none()));
     tap(&[NAV_FILTER]);
     assert_eq!(board().filter, Filter::Checklist);
     tap(&[NAV_FILTER_BACK]);
@@ -1292,7 +1774,24 @@ fn every_window_in_every_look() {
         board().refresh();
         map::focus(true, false);
         shot("map-card");
+        change_config(|c| c.teleport = true, "teleport", "on");
+        tap(&[NAV_MORE]);
+        shot("map-list");
+        tap(&[NAV_CONFIRM]);
+        shot("map-note");
+        tap(&[NAV_BACK]);
         map::focus(false, false);
+        // The same place on the game's own map, and the list there.
+        over_map_shown(true);
+        map_page::point_for_tests(place);
+        over_tick(0, &|_| false, 0, false);
+        over_tick(config().binds.pad[binds::GAME_MORE], &|_| false, 0, false);
+        over_tick(0, &|_| false, 0, false);
+        map_page::list_for_tests(Some(&dir.join(format!("{of}-game-list.png"))));
+        over_input(0);
+        over_input(NAV_BACK);
+        map_page::point_for_tests(None);
+        over_map_shown(false);
         for (what, row) in [
             ("set1", Row::Binds),
             ("set2", Row::SoundStyle),
@@ -1304,11 +1803,13 @@ fn every_window_in_every_look() {
             setting(row);
             shot(what);
         }
+        setting(Row::Compass);
+        shot("compass");
         setting(Row::Binds);
         tap(&[NAV_CONFIRM]);
         shot("binds");
-        setting(Row::Gps);
-        board().settings.as_mut().unwrap().gps = Some(gps_page::Page::default());
+        setting(Row::Binds);
+        board().settings = Some(Settings::gps_tab());
         shot("gps");
         setting(Row::Arrange);
         tap(&[NAV_CONFIRM]);
@@ -1321,6 +1822,26 @@ fn every_window_in_every_look() {
             shot(&format!("tour{i}"));
             tap(&[NAV_FILTER]);
         }
+        board().close();
+        // The kinds' signs that came last, each in the look's own.
+        let kinds = ["fuel", "pumps", "lootboxes", "stashes"];
+        let mut some = map_page::kinds_near(config(), (900, 500), 1.6, kinds).unwrap();
+        let to = dir.join(format!("{}-kinds.png", theme.name()));
+        let bytes = |w: &u32| [(w >> 16) as u8, (w >> 8) as u8, *w as u8];
+        let pixels: Vec<_> = some.words().iter().map(bytes).collect();
+        png(&to, some.w, some.h, &pixels);
+        // What is new, page after page, as it opens by itself.
+        change_config(|c| c.news_seen = [6, 0, 0], "news_seen", "6.0.0");
+        change_config(|c| c.tutorial = false, "tutorial", "off");
+        assert!(greet());
+        settle();
+        let mut i = 0;
+        while board().welcome.is_some() {
+            shot(&format!("news{i}"));
+            tap(&[NAV_CONFIRM]);
+            i += 1;
+        }
+        assert!(i > 2, "{i} pages");
         board().close();
         begin_again();
     }
@@ -1344,7 +1865,7 @@ fn every_setting_answers() {
                 s.confirm.is_some(),
                 s.binds,
                 s.gps,
-                s.profile,
+                s.saves,
             )
         });
         let other = (b.welcome.is_some(), b.arrange.is_some(), b.entry.is_some());
@@ -1383,18 +1904,12 @@ fn every_setting_answers() {
         board().close();
         begin_again();
     }
-    // Nothing for these here: no other screen, trail, profile or save.
-    let none = [
-        Row::Second,
-        Row::ClearTrail,
-        Row::ProfileDrop,
-        Row::Fit,
-        Row::FitAll,
-    ];
+    // Nothing for these here: no other screen, trail or save.
+    let none = [Row::Second, Row::ClearTrail, Row::Fit, Row::FitAll];
     assert_eq!(silent, none);
     for (i, part) in gps::Part::ALL.into_iter().enumerate() {
-        setting(Row::Gps);
-        board().settings.as_mut().unwrap().gps = Some(gps_page::Page::default());
+        setting(Row::Binds);
+        board().settings = Some(Settings::gps_tab());
         tap(&vec![NAV_DOWN; i]);
         let was = config().clone();
         tap(&[NAV_RIGHT]);

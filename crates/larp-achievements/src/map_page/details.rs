@@ -1,37 +1,46 @@
-//! The place pointed at on the game's own map: its two buttons there, one
-//! that marks it and one that shows its details, and those details, a large
-//! card in the middle of the screen while the game's input is ours.
+//! The place pointed at on the game's own map: its buttons there, one that
+//! marks it, one that shows its details and one that lists what else can be
+//! done with it (`more`), and those details, or that list, on a card in the
+//! middle of the screen while the game's input is ours.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use super::beside::{SHOWN, Slab};
 use super::*;
-use crate::binds::{GAME_DETAILS, GAME_MARK, OVER_DETAILS, OVER_MARK};
-use crate::{Config, config, device_now, own};
+use crate::binds::{GAME_DETAILS, GAME_MARK, GAME_MORE, OVER_DETAILS, OVER_MARK, OVER_MORE};
+use crate::{Config, config, device_now, host, more, own};
 
 /// The place whose card shows there now, and one more (0: none).
 static POINTED: AtomicUsize = AtomicUsize::new(0);
-/// What its buttons do now: `OVER_MARK`, `OVER_DETAILS`.
+/// What its buttons do now: `OVER_MARK`, `OVER_DETAILS`, `OVER_MORE`.
 static CAN: AtomicU32 = AtomicU32::new(0);
-/// The details show: every key and button is theirs.
+/// The details (or the list) show: every key and button is theirs.
 static OPEN: AtomicBool = AtomicBool::new(false);
 
 struct Details {
     place: usize,
     /// Which of its photos.
     photo: usize,
+    /// The list of what else can be done shows, and which row is chosen.
+    list: Option<usize>,
     /// The actions held as last told: none of them is a press.
     held: u32,
 }
 
+/// The buttons of a place, in the order they are shown.
+const BUTTONS: [usize; 3] = [GAME_MARK, GAME_DETAILS, GAME_MORE];
+
 static DETAILS: Mutex<Details> = Mutex::new(Details {
     place: 0,
     photo: 0,
+    list: None,
     held: 0,
 });
 
 /// Where its card and its arrows are on the sheet, in pixels.
 static CARD: Mutex<[Option<[f32; 4]>; 3]> = Mutex::new([None; 3]);
+/// And the rows of the list.
+static ROWS: Mutex<Vec<[f32; 4]>> = Mutex::new(Vec::new());
 
 fn details() -> std::sync::MutexGuard<'static, Details> {
     DETAILS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -58,15 +67,16 @@ fn word_for(place: usize) -> Option<&'static str> {
 /// The card of `place` shows there, or none does.
 pub(super) fn points_at(place: Option<usize>) {
     let can = place.map_or(0, |p| {
-        OVER_DETAILS | if word_for(p).is_some() { OVER_MARK } else { 0 }
+        OVER_DETAILS | OVER_MORE | if word_for(p).is_some() { OVER_MARK } else { 0 }
     });
     CAN.store(can, Ordering::Release);
     POINTED.store(place.map_or(0, |p| p + 1), Ordering::Release);
 }
 
-/// What can be done to the place pointed at, while nothing of ours is open.
+/// What can be done to the place pointed at, also beside the open filter;
+/// not while its details are.
 fn can() -> u32 {
-    if super::beside::over_open() || !SHOWN.load(Ordering::Acquire) {
+    if details_open() || !SHOWN.load(Ordering::Acquire) {
         return 0;
     }
     CAN.load(Ordering::Acquire)
@@ -86,7 +96,7 @@ pub fn over_place() -> bool {
 pub fn over_buttons() -> u32 {
     let can = can();
     let binds = &config().binds;
-    [GAME_MARK, GAME_DETAILS]
+    BUTTONS
         .into_iter()
         .filter(|&i| can & crate::binds::ACTS[i].nav != 0)
         .fold(0, |all, i| all | binds.pad[i])
@@ -98,38 +108,52 @@ pub fn over_key(vk: u8, mods: u8) -> bool {
     let binds = &config().binds;
     can != 0
         && vk != 0
-        && [GAME_MARK, GAME_DETAILS]
+        && BUTTONS
             .into_iter()
             .any(|i| can & crate::binds::ACTS[i].nav != 0 && binds.key[i] == (vk, mods))
 }
 
+/// Which of the place's buttons are held, as last looked at.
+static HELD: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// One of them is held for the place pointed at: whatever else it is, it is
+/// that one's now.
+pub(super) fn place_held() -> bool {
+    let held = HELD.load(Ordering::Relaxed);
+    held != u32::MAX && held & can() != 0
+}
+
 /// The pad's buttons and the keys held now, as often as they are looked at
-/// while our places are on the game's map: the two buttons, over a place and
+/// while our places are on the game's map: those buttons, over a place and
 /// in its details.
 /// `opens`: those that open the page are held, which is all they do.
 pub fn over_tick(pad: u32, held: &dyn Fn(u8) -> bool, mods: u8, opens: bool) {
-    static WAS: AtomicU32 = AtomicU32::new(u32::MAX);
     if !SHOWN.load(Ordering::Acquire) {
-        WAS.store(u32::MAX, Ordering::Relaxed);
+        HELD.store(u32::MAX, Ordering::Relaxed);
         return;
     }
     let binds = &config().binds;
-    let now = [GAME_MARK, GAME_DETAILS].into_iter().fold(0, |all, i| {
+    let now = BUTTONS.into_iter().fold(0, |all, i| {
         let (vk, with) = binds.key[i];
         let on = pad & binds.pad[i] != 0 || vk != 0 && with == mods && held(vk);
         all | if on { crate::binds::ACTS[i].nav } else { 0 }
     });
-    let pressed = now & !WAS.swap(now, Ordering::Relaxed);
+    let pressed = now & !HELD.swap(now, Ordering::Relaxed);
     if pressed == 0 || opens {
         return;
     }
     if details_open() {
-        if pressed & OVER_DETAILS != 0 {
-            shut_details();
-        } else {
-            // (Not while its lock is held: what it changes is painted.)
-            let place = details().place;
-            map::press(place);
+        let (place, list) = {
+            let d = details();
+            (d.place, d.list.is_some())
+        };
+        // (Not while its lock is held: what it changes is painted.)
+        match list {
+            _ if pressed & if list { OVER_MORE } else { OVER_DETAILS } != 0 => shut_details(),
+            true if pressed & OVER_DETAILS != 0 => details().list = None,
+            false if pressed & OVER_MORE != 0 => details().list = Some(0),
+            false if pressed & OVER_MARK != 0 => _ = map::press(place),
+            _ => {}
         }
         return;
     }
@@ -137,14 +161,16 @@ pub fn over_tick(pad: u32, held: &dyn Fn(u8) -> bool, mods: u8, opens: bool) {
     let Some(place) = POINTED.load(Ordering::Acquire).checked_sub(1) else {
         return;
     };
-    if pressed & OVER_DETAILS != 0 {
+    if pressed & (OVER_DETAILS | OVER_MORE) != 0 {
+        let list = pressed & OVER_DETAILS == 0;
         // (Of a circle there are none: its exact place, then them.)
-        if map::circles::reveal(place) {
+        if !list && map::circles::reveal(place) {
             return;
         }
         *details() = Details {
             place,
             photo: 0,
+            list: list.then_some(0),
             held: u32::MAX,
         };
         OPEN.store(true, Ordering::SeqCst);
@@ -162,6 +188,12 @@ pub fn over_tick(pad: u32, held: &dyn Fn(u8) -> bool, mods: u8, opens: bool) {
 pub(super) fn details_input(held: u32) -> bool {
     let mut d = details();
     let pressed = held & !std::mem::replace(&mut d.held, held);
+    if let Some(at) = d.list {
+        let place = d.place;
+        drop(d);
+        list_input(place, at, pressed);
+        return false;
+    }
     if pressed & crate::NAV_BACK != 0 {
         shut_details();
     } else if pressed & crate::NAV_CONFIRM != 0 {
@@ -171,6 +203,68 @@ pub(super) fn details_input(held: u32) -> bool {
         turn(&mut d, pressed & crate::NAV_RIGHT != 0);
     }
     false
+}
+
+/// The same in the list of what else can be done with `place`, its row `at`
+/// chosen.
+fn list_input(place: usize, at: usize, pressed: u32) {
+    let n = more::acts_there(place).len();
+    if pressed & crate::NAV_BACK != 0 {
+        shut_details();
+    } else if pressed & crate::NAV_CONFIRM != 0 {
+        list_choose(place, at);
+    } else if pressed & crate::NAV_UP != 0 {
+        details().list = Some((at.min(n) + n - 1) % n);
+    } else if pressed & crate::NAV_DOWN != 0 {
+        details().list = Some((at + 1) % n);
+    }
+}
+
+/// Row `at` of the list is done: a note is written in the page's own window,
+/// which opens for it alone; the place is on the route, and the list stays to
+/// say so; the player is taken there, the map shut first.
+fn list_choose(place: usize, at: usize) {
+    let Some(&act) = more::acts_there(place).get(at) else {
+        return;
+    };
+    let on_route = || own::route().iter().any(|s| s.0 == place);
+    let was = on_route();
+    if more::at_once(act, place) {
+        // (Put on the route here, the way there shows at once: nothing here
+        // tells that it is begun on the page. A trip that goes on stays.)
+        if act == more::Act::Route && !was && on_route() && trip::kind().is_none() {
+            trip::go(trip::Kind::Own, trip::Of::Route);
+        }
+        // (The mod's own map may show beside the game.)
+        crate::refresh_board();
+        // (With the photo its rows go.)
+        if matches!(act, more::Act::SharePhoto | more::Act::DropPhoto) {
+            shut_details();
+        }
+        return;
+    }
+    shut_details();
+    if act == more::Act::Note {
+        crate::entry::only(crate::entry::About::Note(place));
+    } else if let Some(to) = more::takes_to(act, place) {
+        host().teleport(to);
+        host().leave_map();
+    }
+}
+
+/// The mouse at `(x, y)` of the sheet: the row there is chosen.
+pub(super) fn list_pointer((x, y): (f32, f32)) {
+    if let Some(i) = row_at((x, y)) {
+        let mut d = details();
+        if d.list.is_some() {
+            d.list = Some(i);
+        }
+    }
+}
+
+fn row_at((x, y): (f32, f32)) -> Option<usize> {
+    let rows = ROWS.lock().unwrap_or_else(PoisonError::into_inner);
+    (rows.iter()).position(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
 }
 
 fn turn(d: &mut Details, on: bool) {
@@ -187,6 +281,15 @@ pub(super) fn details_click((x, y): (f32, f32)) {
         r.is_some_and(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
     };
     let [card, back, next] = *CARD.lock().unwrap_or_else(PoisonError::into_inner);
+    let (place, list) = {
+        let d = details();
+        (d.place, d.list.is_some())
+    };
+    if let Some(i) = row_at((x, y)).filter(|_| list) {
+        details().list = Some(i);
+        list_choose(place, i);
+        return;
+    }
     if on(&back) || on(&next) {
         turn(&mut details(), on(&next));
     } else if card.is_some() && !on(&card) {
@@ -198,51 +301,70 @@ pub(super) fn details_click((x, y): (f32, f32)) {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Painted {
     device: Device,
-    /// The two buttons' own, as they are set.
-    pads: [u32; 2],
-    keys: [(u8, u8); 2],
+    /// The buttons' own, as they are set.
+    pads: [u32; BUTTONS.len()],
+    keys: [(u8, u8); BUTTONS.len()],
+    /// The player can be taken elsewhere.
+    teleports: bool,
     /// The look of the icons.
-    theme: IconTheme,
+    theme: gui::Dress,
     /// The details: their place and photo.
     pub(super) open: Option<(usize, usize)>,
+    /// The list in their stead: its row chosen.
+    pub(super) list: Option<usize>,
+    /// What the list's rows change: it is on the route, the route is full,
+    /// it was visited.
+    kept: [bool; 3],
     /// The second, where a timer of the place is told.
     second: Option<u64>,
     /// Whether the place is only a circle.
     circle: bool,
+    /// The player's own photo of it.
+    photo: Option<usize>,
 }
 
 /// The same with no details open: of the card.
 pub(super) fn painted_card() -> Painted {
     Painted {
         open: None,
+        list: None,
         ..painted_of()
     }
 }
 
 pub(super) fn painted_of() -> Painted {
     let binds = &config().binds;
-    let both = [GAME_MARK, GAME_DETAILS];
-    let open = details_open().then(|| {
+    let (open, list) = if details_open() {
         let d = details();
-        (d.place, d.photo)
-    });
+        (Some((d.place, d.photo)), d.list)
+    } else {
+        (None, None)
+    };
     let place = open.map(|o| o.0);
     let place = place.or_else(|| POINTED.load(Ordering::Acquire).checked_sub(1));
     Painted {
         device: device_now(),
-        pads: both.map(|i| binds.pad[i]),
-        keys: both.map(|i| binds.key[i]),
-        theme: config().icon_theme,
+        pads: BUTTONS.map(|i| binds.pad[i]),
+        keys: BUTTONS.map(|i| binds.key[i]),
+        teleports: config().teleport && host().teleports(),
+        theme: gui::dress(config()),
         open,
+        list,
+        kept: place.map_or([false; 3], |p| {
+            let route = own::route();
+            let on = route.iter().any(|s| s.0 == p);
+            [on, route.len() >= own::STOPS, own::visited_at(p).is_some()]
+        }),
         second: place.and_then(cooldown::status).map(|_| crate::now()),
         circle: place.and_then(map::circles::vague).is_some(),
+        photo: place.and_then(photos::of),
     }
 }
 
 /// Buttons, and what they do.
 type Does = (Vec<Glyph>, String);
 
-/// What the two buttons do to `place`; `open`: in its details.
+/// What the buttons do to `place`; `open`: in its details.
 fn does(c: &Config, device: Device, place: usize, open: bool) -> Vec<Does> {
     let ps = device == Device::PlayStation;
     let on = |i: usize| -> Vec<Glyph> {
@@ -254,7 +376,9 @@ fn does(c: &Config, device: Device, place: usize, open: bool) -> Vec<Does> {
     if let Some(key) = word_for(place) {
         all.push((on(GAME_MARK), crate::welcome::large(&word(key))));
     }
+    let more = (on(GAME_MORE), more::told(c.lang).to_owned());
     if open {
+        all.push(more);
         if device != Device::Keys {
             all.push((vec![crate::pad_glyph(0x1000, ps)], word("@b_route")));
         }
@@ -272,12 +396,13 @@ fn does(c: &Config, device: Device, place: usize, open: bool) -> Vec<Does> {
             "@details"
         };
         all.push((on(GAME_DETAILS), word(key)));
+        all.push(more);
     }
     all.retain(|d| !d.0.is_empty());
     all
 }
 
-fn glyphs_wide(c: &mut Canvas, glyphs: &[Glyph], k: f32) -> f32 {
+pub(super) fn glyphs_wide(c: &mut Canvas, glyphs: &[Glyph], k: f32) -> f32 {
     let each = glyphs.iter().map(|g| {
         let g = pressed_glyph(c, g, -1000.0, -1000.0, k, false);
         g + 5.0 * k
@@ -371,10 +496,11 @@ pub(super) fn details_card(
     let beside = if take { TAKE_WIDE * k } else { 0.0 };
     let tall = tall.max(take_column(None, lang, place, (0.0, k), accent));
     let mut cv = Canvas::new((w + beside).round() as u32, tall.round() as u32)?;
-    gui::ground(&mut cv, k);
+    gui::window(&mut cv, k);
     let mut arrows = [None; 2];
     if let Some(&i) = photos.get(photo) {
         let _ = put_photo(&mut cv, i, (0.0, 0.0, w, photo_h), 0.0);
+        own_label(&mut cv, c, i, (6.0 * k, 6.0 * k), 1.2 * k);
         if n > 1 {
             let (r, cy) = (22.0 * k, photo_h / 2.0);
             arrows = [(16.0 * k + r, -1.0), (w - 16.0 * k - r, 1.0)].map(|(cx, way)| {
@@ -427,28 +553,115 @@ pub(super) fn details_card(
     cv.rect(m, y, w - m, y + (1.0 * k).max(1.0), pal().track);
     let cy = y + foot / 2.0;
     let all = does(c, of.device, place, true);
+    foot_of(&mut cv, &all, (m, cy, inner), k);
+    let r = 16.0 * k;
+    if !gui::worn() {
+        cv.outline(r, 1.5 * k, pal().track);
+    }
+    Some((Slab::of(cv, r, 255.0, photo_h, k), arrows))
+}
+
+/// How wide the list is, in units.
+const LIST_WIDE: f32 = 560.0;
+
+/// The list of what else can be done with `place`, its row `at` chosen, and
+/// where its rows are.
+pub(super) fn list_card(
+    c: &Config,
+    of: &Painted,
+    (place, at): (usize, usize),
+    k: f32,
+) -> Option<(Slab, Vec<[f32; 4]>)> {
+    crate::use_list_look(c);
+    let (lang, accent) = (c.lang, accent_of(c));
+    let (w, m, pad) = (LIST_WIDE * k, 24.0 * k, 10.0 * k);
+    let inner = w - 2.0 * m;
+    let name_f = paint::font(24.0 * k, 600);
+    let text_f = paint::font(17.0 * k, 400);
+    let row_f = paint::font(20.0 * k, 600);
+    let mut one = Canvas::new(1, 1)?;
+    let name = wrapped(&mut one, &map::place_name(lang, place), name_f, inner, 2);
+    let what = one.fitted(&of_what(lang, place), text_f, inner);
+    // (What was written about it, and where it is on the route: what the
+    // rows change.)
+    let note = own::note(place).map(|note| {
+        let word = checklist::word(lang, "@note");
+        wrapped(&mut one, &format!("{word}: {note}"), text_f, inner, 3)
+    });
+    let note = note.unwrap_or_default();
+    let acts = more::acts_there(place);
+    let (name_step, step, row, foot) = (31.0 * k, 23.0 * k, 46.0 * k, 54.0 * k);
+    let head = m * 0.8 + name_step * name.len() as f32 + step * (1 + note.len()) as f32 + 12.0 * k;
+    let tall = head + row * acts.len() as f32 + 12.0 * k + foot;
+    let mut cv = Canvas::new(w.round() as u32, tall.round() as u32)?;
+    gui::window(&mut cv, k);
+    let mut y = m * 0.8;
+    for l in &name {
+        let top = small_top(y + name_step / 2.0, name_f);
+        cv.text(m, top, l.trim_end(), name_f, pal().white);
+        y += name_step;
+    }
+    let lines = std::iter::once((&what, accent)).chain(note.iter().map(|l| (l, pal().muted)));
+    for (l, rgb) in lines {
+        let top = small_top(y + step / 2.0, text_f);
+        cv.text(m, top, l.trim_end(), text_f, rgb);
+        y += step;
+    }
+    y = head;
+    let mut rows = Vec::new();
+    for (i, &act) in acts.iter().enumerate() {
+        let r = [m - pad, y, w - m + pad, y + row];
+        let on = i == at;
+        if on {
+            cv.rounded(r[0], r[1], r[2], r[3], 9.0 * k, accent);
+        }
+        let rgb = if on { gui::on(accent) } else { pal().white };
+        let word = cv.fitted(&more::word(lang, act, place), row_f, inner);
+        cv.text(m, small_top(y + row / 2.0, row_f), &word, row_f, rgb);
+        rows.push(r);
+        y += row;
+    }
+    y += 12.0 * k;
+    cv.rect(m, y, w - m, y + (1.0 * k).max(1.0), pal().track);
+    let ps = of.device == Device::PlayStation;
+    let (go, back) = match of.device {
+        Device::Keys => (Glyph::Key("Enter".into()), Glyph::Key("Esc".into())),
+        _ => (crate::pad_glyph(0x1000, ps), crate::pad_glyph(0x2000, ps)),
+    };
+    let choose = crate::welcome::large(checklist::word(lang, "@b_confirm"));
+    let close = checklist::word(lang, "@b_close").to_owned();
+    foot_of(
+        &mut cv,
+        &[(vec![go], choose), (vec![back], close)],
+        (m, y + foot / 2.0, inner),
+        k,
+    );
+    let r = 16.0 * k;
+    if !gui::worn() {
+        cv.outline(r, 1.5 * k, pal().track);
+    }
+    Some((Slab::of(cv, r, 255.0, 0.0, k), rows))
+}
+
+/// Buttons and what they do, beside each other from `x` on, in `room`.
+fn foot_of(cv: &mut Canvas, all: &[Does], (x, cy, room): (f32, f32, f32), k: f32) {
     let f = paint::font(17.0 * k, 600);
     let (gk, gap) = (k * 0.95, 30.0 * k);
     let wide: f32 = (all.iter())
-        .map(|(g, t)| glyphs_wide(&mut cv, g, gk) + 4.0 * k + cv.width(t, f) + gap)
+        .map(|(g, t)| glyphs_wide(cv, g, gk) + 4.0 * k + cv.width(t, f) + gap)
         .sum();
-    let less = (inner / (wide - gap).max(1.0)).min(1.0);
+    let less = (room / (wide - gap).max(1.0)).min(1.0);
     let (gk, gap) = (gk * less, gap * less);
-    let mut x = m;
-    for (glyphs, word) in &all {
+    let mut x = x;
+    for (glyphs, word) in all {
         for g in glyphs {
-            x += pressed_glyph(&mut cv, g, x, cy, gk, false) + 5.0 * gk;
+            x += pressed_glyph(cv, g, x, cy, gk, false) + 5.0 * gk;
         }
         x += 4.0 * k * less;
         let f = paint::font(17.0 * k * less, 600);
         cv.text(x, small_top(cy, f), word, f, pal().white);
         x += cv.width(word, f) + gap;
     }
-    let r = 16.0 * k;
-    if !gui::worn() {
-        cv.outline(r, 1.5 * k, pal().track);
-    }
-    Some((Slab::of(cv, r, 255.0, photo_h, k), arrows))
 }
 
 /// How wide the column of what there is to take is, in units.
@@ -517,6 +730,9 @@ fn said_of(put: &mut dyn FnMut(&str, usize, Rgb), lang: Lang, place: usize) {
         hint => hint,
     };
     put(hint, 7, pal().white);
+    let (inside, card) = map::place_inside(lang, place);
+    put(inside, 2, pal().muted);
+    put(card, 3, pal().muted);
     put(map::place_near(lang, place).as_str(), 2, pal().muted);
 }
 
@@ -538,6 +754,15 @@ pub(super) fn details_put(at: (i32, i32), size: (i32, i32), arrows: [Option<[f32
         [Some(card), arrows[0].map(moved), arrows[1].map(moved)];
 }
 
+/// The same of the list, with its rows.
+pub(super) fn list_put(at: (i32, i32), size: (i32, i32), rows: &[[f32; 4]]) {
+    details_put(at, size, [None; 2]);
+    let (x, y) = (at.0 as f32, at.1 as f32);
+    *ROWS.lock().unwrap_or_else(PoisonError::into_inner) = (rows.iter())
+        .map(|r| [r[0] + x, r[1] + y, r[2] + x, r[3] + y])
+        .collect();
+}
+
 /// All of the sheet darker, for the details on it.
 pub(super) fn darker(px: &mut [u32]) {
     for p in px {
@@ -545,6 +770,71 @@ pub(super) fn darker(px: &mut [u32]) {
         let a = (*p >> 24) + 116;
         *p = *p & 0x00ff_ffff | a.min(255) << 24;
     }
+}
+
+/// `place` is the one pointed at.
+#[cfg(test)]
+pub(crate) fn point_for_tests(place: Option<usize>) {
+    points_at(place);
+}
+
+/// The list that shows: its place and row, and its picture where asked for.
+#[cfg(test)]
+pub(crate) fn list_for_tests(png: Option<&std::path::Path>) -> Option<(usize, usize)> {
+    let of = painted_of();
+    let (place, at) = (of.open?.0, of.list?);
+    if let Some(png) = png {
+        let (large, _) = list_card(config(), &of, (place, at), 1.0)?;
+        let card = super::beside::card_about(config(), &painted_card(), place, 1.0)?;
+        for (s, png) in [
+            (large, png.to_owned()),
+            (card, png.with_extension("karta.png")),
+        ] {
+            let mut px = vec![0xff40_4046u32; (s.w * s.h) as usize];
+            s.lay(&mut px, (s.w, s.h), (0, 0));
+            let of = |p: &u32| [(p >> 16) as u8, (p >> 8) as u8, *p as u8];
+            let rgb: Vec<[u8; 3]> = px.iter().map(of).collect();
+            crate::welcome::tests_png(&png, s.w as u32, s.h as u32, &rgb);
+        }
+    }
+    Some((place, at))
+}
+
+/// The card, the details and the list of `place`, the filter and the bars,
+/// each as wide as high and in red, green and blue, as they are over the
+/// game's map.
+#[cfg(test)]
+pub(crate) fn cards_for_tests(c: &Config, place: usize) -> Vec<(&'static str, u32, u32, Vec<Rgb>)> {
+    let mut of = painted_of();
+    (of.device, of.open, of.theme) = (Device::Xbox, Some((place, 0)), gui::dress(c));
+    let row = more::acts_there(place).len().saturating_sub(2);
+    let all = [
+        ("karta", beside::card_about(c, &of, place, 1.0)),
+        (
+            "szczegoly",
+            details_card(c, &of, (place, 0), 1.0).map(|s| s.0),
+        ),
+        ("lista", list_card(c, &of, (place, row), 1.0).map(|s| s.0)),
+        (
+            "filtr",
+            beside::filter_sample(c, 1.0).map(|(cv, r)| Slab::of(cv, r, 250.0, 0.0, 1.0)),
+        ),
+        (
+            "paski",
+            super::panel_sample(c, 1.0).map(|(cv, r)| Slab::of(cv, r, 250.0, 0.0, 1.0)),
+        ),
+    ];
+    (all.into_iter())
+        .map(|(name, slab)| {
+            let s = slab.unwrap();
+            let mut px = vec![0xff40_4046u32; (s.w * s.h) as usize];
+            s.lay(&mut px, (s.w, s.h), (0, 0));
+            let rgb = px
+                .iter()
+                .map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            (name, s.w as u32, s.h as u32, rgb.collect())
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -567,6 +857,77 @@ mod tests {
             .filter(|&p| !map::photos_of(p).is_empty())
             .max_by_key(of)
             .unwrap()
+    }
+
+    /// The same with the filter open beside it: its buttons are its still,
+    /// also the one that looks for a kind elsewhere, and the filter is there
+    /// once its details are shut.
+    #[test]
+    fn the_buttons_of_a_place_beside_the_open_filter() {
+        use crate::map_page::beside::{filter_key, over_filter_open};
+        let _page = crate::tests::PAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        checklist::set_for_tests(None, &[], checklist::Reading::Never);
+        let binds = config().binds;
+        let place = (0..map::data().places.len())
+            .find(|&p| map::timer_of(p).is_none() && map::can_tick_now(p) == Some(true))
+            .unwrap();
+        crate::over_map_shown(true);
+        points_at(Some(place));
+        assert!(filter_key() && over_filter_open());
+        // A key or a button, with what it is to the filter, as the host
+        // tells of both.
+        let press = |pad: u32, vk: u8| {
+            for (pad, vk) in [(0, 0), (pad, vk), (0, 0)] {
+                let held = |k: u8| vk != 0 && k == vk;
+                over_tick(pad, &held, 0, false);
+                crate::over_input(crate::actions_held(pad, &held, 0));
+            }
+        };
+        for keys in [true, false] {
+            let press = |i: usize| match keys {
+                true => press(0, binds.key[i].0),
+                false => press(binds.pad[i], 0),
+            };
+            assert!(over_place() && over_key(binds.key[GAME_MARK].0, 0));
+            press(GAME_MARK);
+            assert_eq!(map::can_tick_now(place), Some(false));
+            press(GAME_MARK);
+            assert_eq!(map::can_tick_now(place), Some(true));
+            for i in [GAME_DETAILS, GAME_MORE] {
+                press(i);
+                assert!(details_open() && !over_place());
+                assert_eq!(details().list.is_some(), i == GAME_MORE);
+                // Its own button shuts it, and so does back: only it.
+                press(i);
+                assert!(!details_open() && over_filter_open());
+                press(i);
+                crate::over_input(crate::NAV_BACK);
+                assert!(!details_open());
+                crate::over_input(crate::NAV_BACK);
+                crate::over_input(0);
+                assert!(over_filter_open() && over_place());
+            }
+        }
+        // With no place there the same button looks for a kind.
+        assert!(!crate::board_open_now());
+        assert_eq!(
+            binds.pad[GAME_DETAILS],
+            crate::binds::OWN.pad[crate::binds::SEARCH]
+        );
+        points_at(None);
+        press(binds.pad[GAME_DETAILS], 0);
+        assert!(!over_filter_open() && crate::board_open_now());
+        crate::entry::leave(&mut crate::board());
+        // So does the search's own key.
+        assert!(over_filter_open() && !crate::board_open_now());
+        for held in [0, crate::NAV_FIND] {
+            crate::over_input(held);
+        }
+        assert!(!over_filter_open() && crate::board_open_now());
+        crate::entry::leave(&mut crate::board());
+        crate::over_map_shown(false);
     }
 
     /// The buttons of a place pointed at: pressed they mark it and show its
@@ -592,7 +953,8 @@ mod tests {
         points_at(Some(place));
         over_tick(mark, &no_key, 0, false);
         assert_eq!(map::can_tick_now(place), Some(true));
-        assert!(over_place() && over_buttons() == mark | more);
+        let list = binds.pad[GAME_MORE];
+        assert!(over_place() && over_buttons() == mark | more | list);
         let key = binds.key[GAME_MARK];
         assert!(over_key(key.0, key.1) && !over_key(key.0, key.1 | 1) && !over_key(0, 0));
         over_tick(0, &no_key, 0, false);
@@ -647,6 +1009,8 @@ mod tests {
                 let of = painted(device, Some((place, 0)));
                 let (s, _) = details_card(&c, &of, (place, 0), 1.0).unwrap();
                 assert!((s.h as f32) < TALL, "{lang:?} {}", s.h);
+                let (s, rows) = list_card(&c, &of, (place, 0), 1.0).unwrap();
+                assert!((s.h as f32) < TALL && rows.len() >= 2, "{lang:?} {}", s.h);
                 crate::map_page::beside::card_about(&c, &of, place, 1.0).unwrap();
             }
             // And of every hideout with what there is to take from it.
@@ -680,7 +1044,8 @@ mod tests {
             };
             let turned = (0..map::data().places.len()).find(|&p| map::photos_of(p).len() > 1);
             let hideout = map::place_of("native_operation_region_f8768000_3655776105").unwrap();
-            let places = [told_most(lang), turned.unwrap(), hideout];
+            let loot = map::place_of("loot_gellhorn_8").unwrap();
+            let places = [told_most(lang), turned.unwrap(), hideout, loot];
             for (i, place) in places.into_iter().enumerate() {
                 for device in [Device::Keys, Device::PlayStation] {
                     let of = painted(device, Some((place, 0)));

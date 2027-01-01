@@ -56,6 +56,14 @@ const UNLOCK: usize = 0x4d9_dab0;
 /// (Not called; how the two lists below are looked through.)
 const LOOK_SPRITE: usize = 0x1cc_3750;
 const LOOK_STYLE: usize = 0x13c_ac80;
+/// Mods with icons of their own put a jump in front of these two, answer for
+/// theirs and leave the rest, ours too, to the game: then only what is behind
+/// the jump is looked at, from `BEHIND` on, and what `sum` makes of that.
+const LOOKS_THROUGH: [(usize, u64); 2] = [
+    (LOOK_SPRITE, 0x9466_374e_8a48_83ef),
+    (LOOK_STYLE, 0xa5ea_5d9e_23e3_f678),
+];
+const BEHIND: usize = 20;
 /// So much of each is looked at, and what `sum` makes of it.
 const LONG: usize = 0x40;
 /// There the first of the two asks for its thread's own memory, in nine
@@ -192,6 +200,26 @@ static CHOSEN: AtomicUsize = AtomicUsize::new(0);
 /// The numbers the game gave our icons, and their places.
 static NUMBERS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
+/// Whether `code` is how the function at `at` begins, `is` being what `sum`
+/// makes of the game's own; `jumps`: whether another mod is in front of it.
+fn known(at: usize, is: u64, code: &mut [u8; LONG], jumps: impl Fn() -> bool) -> bool {
+    if at == LOCK {
+        code[THREADS].fill(0);
+    }
+    if sum(code) == is {
+        return true;
+    }
+    let behind = LOOKS_THROUGH.iter().find(|l| l.0 == at).map(|l| l.1);
+    let changed = behind == Some(sum(&code[BEHIND..])) && jumps();
+    if changed {
+        tracing::info!(
+            at = format_args!("{at:#x}"),
+            "another mod has icons of its own"
+        );
+    }
+    changed
+}
+
 /// Whether the game can be asked for icons.
 pub fn can() -> bool {
     match CAN.load(Ordering::Acquire) {
@@ -202,11 +230,8 @@ pub fn can() -> bool {
             }
             let can = CODE.iter().all(|&(at, is)| {
                 let mut code = [0u8; LONG];
-                let read = read_into(image + at, &mut code);
-                if at == LOCK {
-                    code[THREADS].fill(0);
-                }
-                read && sum(&code) == is
+                read_into(image + at, &mut code)
+                    && known(at, is, &mut code, || crate::native::elsewhere(image + at))
             });
             CAN.store(if can { 1 } else { 2 }, Ordering::Release);
             tracing::info!(can, "asking the game for icons");
@@ -224,13 +249,17 @@ pub static OFF: AtomicBool = AtomicBool::new(false);
 /// its own): from then on the places are drawn by us.
 static FULL: AtomicBool = AtomicBool::new(false);
 
-/// Whether the game draws our places: chosen so, and it can.
+/// Whether the game draws our places: chosen so, it can, and it comes for
+/// what it is asked (else nobody would draw them).
 pub fn drawn_by_the_game() -> bool {
     #[cfg(feature = "pilot")]
     if OFF.load(Ordering::Acquire) {
         return false;
     }
-    larp_achievements::signs_by_the_game() && can() && !FULL.load(Ordering::Acquire)
+    larp_achievements::signs_by_the_game()
+        && can()
+        && crate::pause::comes()
+        && !FULL.load(Ordering::Acquire)
 }
 
 fn give_up(why: &'static str) {
@@ -987,5 +1016,53 @@ unsafe fn make(game: &Game, icons: usize, w: &Want, style: u32) -> Option<u32> {
             ask!(game, One, NO_TEXT, at);
         }
         Some(*((icon + ICON_NUMBER) as *const u32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_mod_in_front_of_how_icons_are_found_is_let_be() {
+        let own = [7u8; LONG];
+        let is = sum(&own);
+        assert!(known(FIND, is, &mut own.clone(), || false));
+        // Any other of the functions is called: it has to be the game's.
+        let mut other = own;
+        other[..5].copy_from_slice(&[0xe9, 0, 1, 0, 0]);
+        assert!(!known(FIND, is, &mut other.clone(), || true));
+        assert!(!known(LOOK_STYLE, is, &mut other, || true));
+    }
+
+    /// The same with the game's own code, where its file is given: a jump of
+    /// five bytes, as VISE puts it there, and one of fourteen.
+    #[test]
+    fn icons_are_the_games_with_a_mod_in_front() {
+        let Some(path) = std::env::var_os("LOCAL_ACHIEVEMENTS_GAME") else {
+            return;
+        };
+        let file = std::fs::read(path).unwrap();
+        let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        let pe = word(0x3c);
+        let first = pe + 24 + (word(pe + 20) & 0xffff);
+        let (from, raw) = (word(first + 12), word(first + 20));
+        for (at, is) in CODE {
+            let of: [u8; LONG] = file[at - from + raw..][..LONG].try_into().unwrap();
+            assert!(at == LOCK || known(at, is, &mut of.clone(), || false));
+            let looks = LOOKS_THROUGH.iter().any(|l| l.0 == at);
+            for jump in [
+                &[0xe9, 1, 2, 3, 4][..],
+                &crate::hook::jump_to(0x1234_5678_9abc),
+            ] {
+                let mut with = of;
+                with[..jump.len()].copy_from_slice(jump);
+                assert_eq!(known(at, is, &mut with.clone(), || true), looks);
+                // Something else there, or what is behind it is another's.
+                assert!(!known(at, is, &mut with.clone(), || false));
+                with[LONG - 1] ^= 1;
+                assert!(!known(at, is, &mut with, || true));
+            }
+        }
     }
 }

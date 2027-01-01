@@ -6,6 +6,11 @@
 //! (Not more often: it goes on by 67 ms each time, which four times a second
 //! is a quarter of its speed.)
 //!
+//! Before it is held its time is stopped by itself (`time`), as its own menu
+//! does it, and it goes on so for a few frames: its sounds hear of it. Held
+//! at once, the last of them would go on for as long as the page shows (the
+//! tyres of a car in a drift).
+//!
 //! A place is set on the game's own map (`mark`), which that map has to be
 //! open for: the game is let go then, its map opened by its own button
 //! behind the page, and left again once the place is set, for the game to be
@@ -240,6 +245,10 @@ fn breathes(from: u64, last: u64, now: u64) -> Option<bool> {
 /// Called where the game asks for its pad or its keys, on its own thread:
 /// comes back once the game may go on.
 pub fn wait_here() {
+    #[cfg(feature = "pilot")]
+    if crate::pilot::DEAF.load(Ordering::Acquire) {
+        return;
+    }
     stand();
     crate::straight::on_the_games_thread();
     crate::icons::on_the_games_thread();
@@ -259,6 +268,11 @@ fn stand() {
         let now = ms_now();
         let looks = now.saturating_sub(TICKED.load(Ordering::Relaxed)) < TICKS;
         if from == 0 || !looks {
+            time::goes_on();
+            return;
+        }
+        if time::stops(now) {
+            // (For the frames in which its sounds hear of it.)
             return;
         }
         if crate::straight::waits() {
@@ -277,6 +291,95 @@ fn stand() {
     }
 }
 
+/// The game's own time, stopped and let go on by the game itself: by the two
+/// functions its menu and its scripts do it with, each of which only leaves
+/// word for the game's next frame. They are of one build of the game
+/// (1.0.2.1) and called only where they are, byte for byte, the ones known,
+/// on the game's own thread; elsewhere it is held without that.
+mod time {
+    use super::{AtomicU8, AtomicU64, Ordering};
+
+    const STOP: usize = 0x222_6a50;
+    const GO_ON: usize = 0x222_6a60;
+    /// The two, and where the game takes their word and goes by it.
+    pub(super) const CODE: [(usize, usize, u64); 4] = [
+        (STOP, 0xf, 0xd0e4_9a1b_476a_ceeb),
+        (GO_ON, 0xf, 0x0e80_53bc_805e_888d),
+        (0x222_65d7, 0x2e, 0xe81b_3dfd_bc52_002b),
+        (0x222_6710, 0x2b, 0xaa2c_48c5_993e_0537),
+    ];
+    /// So long it goes on with its time stopped before it is held, in ms.
+    pub(super) const HEARD: u64 = 250;
+
+    /// 0: not looked yet; 1: they are there; 2: they are not.
+    static CAN: AtomicU8 = AtomicU8::new(0);
+    /// When it was stopped by us, by `ms_now`; 0: it is not.
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    /// For the pilot: held as before.
+    #[cfg(feature = "pilot")]
+    pub static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// For the pilot: only its time is stopped, it is not held.
+    #[cfg(feature = "pilot")]
+    pub static LONG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn can() -> bool {
+        #[cfg(feature = "pilot")]
+        if OFF.load(Ordering::Acquire) {
+            return false;
+        }
+        let image = crate::here::image();
+        if CAN.load(Ordering::Acquire) == 0 && image != 0 {
+            let can = crate::straight::known(image, &CODE);
+            CAN.store(if can { 1 } else { 2 }, Ordering::Release);
+            tracing::info!(can, "asking the game to stop its time");
+        }
+        CAN.load(Ordering::Acquire) == 1
+    }
+
+    /// Asks for it.
+    fn ask(at: usize) {
+        // SAFETY: the game's code is the one known (`can`), and this is its
+        // thread; it takes nothing and returns nothing.
+        unsafe {
+            let f: unsafe extern "system" fn() = std::mem::transmute(crate::here::image() + at);
+            f();
+        }
+    }
+
+    /// It is to be held: its time is stopped, the first time; whether it is
+    /// to go on yet for its sounds to hear of it.
+    pub(super) fn stops(now: u64) -> bool {
+        let since = SINCE.load(Ordering::Acquire);
+        if since != 0 {
+            return hears(since, now);
+        }
+        let can = can();
+        if can {
+            SINCE.store(now, Ordering::Release);
+            ask(STOP);
+        }
+        can
+    }
+
+    pub(super) fn hears(since: u64, now: u64) -> bool {
+        #[cfg(feature = "pilot")]
+        if LONG.load(Ordering::Acquire) {
+            return true;
+        }
+        now.saturating_sub(since) < HEARD
+    }
+
+    /// It is not held any more. (What it did not get from us stays: its own
+    /// menu may have stopped its time.)
+    pub(super) fn goes_on() {
+        if SINCE.swap(0, Ordering::AcqRel) != 0 {
+            ask(GO_ON);
+        }
+    }
+}
+#[cfg(feature = "pilot")]
+pub use time::{LONG as ONLY_TIME, OFF as TIME_OFF};
+
 /// The right stick, right, in a frame a held game is let go for, to the left
 /// and back in turn: with nothing pressed for half a minute the game goes to
 /// a view of its own, which it would be found in.
@@ -289,6 +392,20 @@ pub fn nudge() -> Option<f32> {
 fn nudged(held: u64) -> Option<f32> {
     let turn = held / BREATH;
     (turn > 0).then(|| if turn.is_multiple_of(2) { 0.4 } else { -0.4 })
+}
+
+/// The game asked for its pad or its keys not long ago: what is to be done on
+/// its thread will be. Not where the mod is not in front of that (another
+/// build, or another mod's code there); a save being loaded is no such time,
+/// nor the game held for the page (it asks all the while then).
+pub fn comes() -> bool {
+    comes_at(ASKED.load(Ordering::Relaxed), ms_now())
+}
+
+fn comes_at(asked: u64, now: u64) -> bool {
+    /// So long without it, and it does not come any more.
+    const GONE: u64 = 10_000;
+    asked != 0 && now.saturating_sub(asked) < GONE
 }
 
 /// The game can be held: it asks for its pad where that is seen.
@@ -474,6 +591,7 @@ pub fn tick() -> bool {
     if was == Is::Idle && !open {
         crate::input::look();
         crate::loot::tick();
+        crate::theirs::tick();
         crate::opened::tick();
         crate::knows::tick();
         (s.again, s.weapon) = (false, false);
@@ -899,6 +1017,12 @@ mod tests {
 
     /// Held for a minute it is let go for a frame at a time, whatever a frame
     /// takes, and never stands for longer than `BREATH`.
+    /// In the game's own file, where there is one (`LOCAL_ACHIEVEMENTS_GAME`).
+    #[test]
+    fn its_time_is_stopped_by_the_games_own() {
+        crate::straight::in_the_games_file(&time::CODE);
+    }
+
     #[test]
     fn a_held_game_breathes() {
         for frame in [16, 17, 25, 40] {
@@ -921,7 +1045,13 @@ mod tests {
             assert_eq!(let_go, frames, "{frame}");
             assert!((19..=20).contains(&let_go), "{frame}: {let_go}");
         }
+        // Its time stopped, it goes on for a few frames before.
+        assert!(time::hears(1000, 1000) && time::hears(1000, 1100));
+        assert!(!time::hears(1000, 1000 + time::HEARD));
         // Held anew, it stands at first, whenever it was let go before.
+        // (Whether it comes for what it is asked.)
+        assert!(!comes_at(0, 5) && comes_at(5, 5) && comes_at(5, 9_000));
+        assert!(!comes_at(5, 20_000));
         assert!(breathes(5000, 4999, 5001).is_none() && breathes(5000, 0, 5001).is_none());
         // (It ends itself when it stands for 30 s.)
         const { assert!(BREATH < 10_000 && BREATHES < 16) };

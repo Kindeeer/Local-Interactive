@@ -17,7 +17,7 @@ const CLOCK: (f32, f32, f32, f32) = (88.0, 4.0, 6.0, 42.0);
 const FAR: f32 = 400.0;
 /// The minimap has the ground flatter than it is: of a place's height, this
 /// much. (The player's, as read of it, is so already.)
-const FLAT: f32 = 0.25;
+pub(super) const FLAT: f32 = 0.25;
 
 /// The minimap in one of the game's two sizes, in units.
 struct Frame {
@@ -160,7 +160,10 @@ impl MiniMap {
         };
         // (The minimap may show more of the world.)
         let far = FAR * config().gps.farther();
+        // (Nor what the game shows there itself.)
+        let theirs = map::theirs::now();
         let mut near: Vec<(f32, usize)> = (self.pins.iter())
+            .filter(|p| !theirs.contains(p) || self.noted.contains(p) || self.visited.contains(p))
             .map(|&p| {
                 let (x, y) = on.at(p);
                 ((x - mx).hypot(y - my), p)

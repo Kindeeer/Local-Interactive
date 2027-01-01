@@ -11,8 +11,10 @@ pub(crate) enum About {
     Set,
     /// A note about a place.
     Note(usize),
-    /// The name of the profile in use, or of a new one.
-    Profile { new: bool },
+    /// The name of the profile of this number, or of a new one.
+    Profile(Option<u32>),
+    /// What the filter over the game's map looks for.
+    Kinds,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,9 @@ pub(crate) struct Entry {
     full: bool,
     /// The map was gone into, and is again afterwards.
     on_map: bool,
+    /// The page only opened for it, over the game's own map: shut with it,
+    /// and what its tab was.
+    only: Option<Filter>,
 }
 
 /// Where its two buttons are, on the page in units: what keeps it, and what
@@ -37,7 +42,16 @@ impl About {
         match self {
             About::Set => own::SET_NAME,
             About::Note(_) => own::NOTE,
-            About::Profile { .. } => profile::NAME,
+            About::Profile(_) => profile::NAME,
+            About::Kinds => 40,
+        }
+    }
+
+    /// What is done with it, as a word of the languages' files.
+    pub(crate) fn keeps(self) -> &'static str {
+        match self {
+            About::Kinds => "@b_search",
+            _ => "@save",
         }
     }
 }
@@ -47,8 +61,8 @@ pub(super) fn open(b: &mut Board, about: About) {
     let text = match about {
         About::Set => String::new(),
         About::Note(place) => own::note(place).unwrap_or_default(),
-        About::Profile { new } if new => String::new(),
-        About::Profile { .. } => profile::name(),
+        About::Profile(of) => of.map(profile::name).unwrap_or_default(),
+        About::Kinds => map_page::sought(),
     };
     let on_map = map_focused();
     map::focus(false, false);
@@ -65,14 +79,51 @@ pub(super) fn open(b: &mut Board, about: About) {
         all: false,
         full: false,
         on_map,
+        only: None,
     });
+}
+
+/// The page opens for `about` alone, over the game's own map, and shuts
+/// with it; false: it is open and in use.
+pub(crate) fn only(about: About) -> bool {
+    {
+        let mut b = board();
+        if b.open {
+            if !crate::only_shows() {
+                return false;
+            }
+            // (It is there already, and is given the keys.)
+            b.close();
+        }
+        let was = std::mem::replace(&mut b.filter, Filter::Map);
+        crate::open_page(&mut b, false);
+        open(&mut b, about);
+        if let Some(e) = b.entry.as_mut() {
+            (e.only, e.on_map) = (Some(was), false);
+        }
+    }
+    ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    show_board();
+    true
 }
 
 fn shut(b: &mut Board) {
     b.keyboard = None;
     b.cursor = usize::MAX;
-    if b.entry.take().is_some_and(|e| e.on_map) {
+    let was = b.entry.take();
+    if was.as_ref().is_some_and(|e| e.on_map) {
         map::focus(true, false);
+    }
+    let kinds = was.as_ref().is_some_and(|e| e.about == About::Kinds);
+    if let Some(filter) = was.and_then(|e| e.only) {
+        b.narrow(filter);
+        if !crate::hand_back(b) {
+            b.close();
+        }
+        if kinds {
+            map_page::filter_again();
+        }
+        return;
     }
     b.refresh();
     b.settle(true);
@@ -97,14 +148,12 @@ pub(super) fn done(b: &mut Board) {
             }
         }
         About::Note(place) => own::set_note(place, &e.text),
-        About::Profile { new } if new => {
+        About::Profile(None) => {
             let done = profile::add(&e.text);
-            if let Some(s) = b.settings.as_mut() {
-                s.done = done.then_some(Row::Profile);
-                s.failed = (!done).then_some(Row::Profile);
-            }
+            saves_page::made(b, done);
         }
-        About::Profile { .. } => profile::rename(&e.text),
+        About::Profile(Some(id)) => profile::rename(id, &e.text),
+        About::Kinds => map_page::seek(&e.text),
     }
     shut(b);
 }
@@ -232,7 +281,9 @@ pub(super) fn paint(
     let title = match e.about {
         About::Set => word("@set_name").to_owned(),
         About::Note(place) => format!("{}: {}", word("@note"), map::place_name(lang, place)),
-        About::Profile { .. } => word("@own_profile_name").to_owned(),
+        About::Profile(None) => word("@own_profile_new").to_owned(),
+        About::Profile(_) => word("@own_profile_name").to_owned(),
+        About::Kinds => format!("{}: {}", word("@el_filter"), word("@b_search")),
     };
     let at = d.cursor.min(e.text.chars().count());
     let before: String = e.text.chars().take(at).collect();
@@ -288,7 +339,7 @@ pub(super) fn paint(
     let button_f = paint::font(16.0 * k, 600);
     let cancel = welcome::large(words(lang).cancel);
     for (i, (word, back, rgb)) in [
-        (word("@save"), accent, crate::gui::on(accent)),
+        (word(e.about.keeps()), accent, crate::gui::on(accent)),
         (cancel.as_str(), pal().card, pal().white),
     ]
     .into_iter()

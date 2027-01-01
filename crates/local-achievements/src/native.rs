@@ -13,7 +13,8 @@
 //!   its place.
 //!
 //! All of it is of one build of the game (1.0.2.1): where the code is
-//! another, nothing is touched.
+//! another, nothing is touched. Another mod may have put its own in front of
+//! some of it: then ours goes in front of that.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -25,7 +26,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-use crate::input::{executable, image_of, read_into, read_u32};
+use crate::input::{executable, image_of, read_into, read_u32, read_u64};
 
 /// Whether the game (its image holds `stub`) is this process's program.
 pub fn is(stub: usize) -> bool {
@@ -116,18 +117,22 @@ const READ_KEYS: usize = 0x43a_1c30;
 const BEGIN: [u8; 12] = [
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
 ];
-/// The two of the game's that put a stick, moved so far, into a pad.
-const LEFT_STICK: (usize, [u8; 5]) = (0x1f_ec90, [0x56, 0x48, 0x83, 0xec, 0x60]);
-const RIGHT_STICK: (usize, [u8; 5]) = (0x20c_d2b0, [0x56, 0x48, 0x83, 0xec, 0x60]);
+/// The two of the game's that put a stick, moved so far, into a pad: the
+/// left one's and the right one's, and how both begin.
+const PUT_STICKS: [usize; 2] = [0x1f_ec90, 0x20c_d2b0];
+const STICK_BEGIN: [u8; 5] = [0x56, 0x48, 0x83, 0xec, 0x60];
 /// The keys' two tables of 256 bytes, and which of them holds.
 const KEY_TABLES: usize = 0x9ab_17e8;
 const KEY_TABLE: usize = 0x9ab_1ae8;
 
 /// Where one of the game's pads has what was read of it: the buttons (a bit
-/// for each number) as the game asks for them, how far each is pressed (the
-/// two triggers first), whether there is a pad, the sticks as read (up is
-/// below zero), and the buttons as read.
+/// for each number) as the game asks for them, the sticks as it does, how
+/// far each button is pressed (the two triggers first), whether there is a
+/// pad (one byte: those after it tell whether there was one the frame
+/// before, and whether there ever was), the sticks as read (up is below
+/// zero), and the buttons as read.
 const BUTTONS: usize = 0x30;
+const MOVED: usize = 0x38;
 const PRESSED: usize = 0x48;
 const THERE: usize = 0x45c;
 const STICKS: usize = 0x498;
@@ -154,6 +159,8 @@ const NUMBERS: [(u32, u32); 14] = [
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
 static READS_PAD: AtomicUsize = AtomicUsize::new(0);
 static READS_KEYS: AtomicUsize = AtomicUsize::new(0);
+/// The two that put a stick into a pad; 0: what is there is not known.
+static PUTS_STICK: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 type ReadPad = unsafe extern "system" fn(*mut u8);
 type ReadKeys = unsafe extern "system" fn();
@@ -186,20 +193,29 @@ unsafe fn between(one: *mut u8) {
     // SAFETY: by contract, all within the pad.
     let word = |at: usize| unsafe { one.add(at).cast::<u32>().read() };
     let level = |at: usize| f32::from_bits(word(at));
-    // (The pilot's pad is there though none is: the first the game asks for.)
+    // SAFETY: by contract.
+    let there = || unsafe { one.add(THERE).read() } == 1;
+    // (The pilot's pad is there though none is: the first the game asks for.
+    // It is put there as the game's own reading leaves one.)
     #[cfg(feature = "pilot")]
     {
         static FIRST: AtomicUsize = AtomicUsize::new(0);
         let me = one as usize;
         let first = FIRST.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire);
-        if first == Ok(0) || first == Err(me) {
+        let by_sdl = crate::pilot::BY_SDL.load(Ordering::Acquire);
+        if !by_sdl && (first == Ok(0) || first == Err(me)) {
             // SAFETY: by contract.
-            unsafe { one.add(THERE).cast::<u32>().write(1) };
+            unsafe {
+                one.add(THERE).cast::<[u8; 3]>().write([1; 3]);
+                put(one, &crate::pilot::as_the_game_reads_it());
+            }
         }
     }
-    if word(THERE) != 1 || crate::built_in() {
+    if !there() || crate::built_in() {
         return;
     }
+    static HELD: std::sync::Once = std::sync::Once::new();
+    HELD.call_once(|| tracing::info!("the game reads a pad, and the mod sees it first"));
     let read = word(READ);
     let mut state = [0u8; crate::input::PAD_BYTES];
     let axes = [
@@ -214,16 +230,21 @@ unsafe fn between(one: *mut u8) {
     for (to, v) in state[4..].chunks_exact_mut(4).zip(axes) {
         to.copy_from_slice(&v.to_le_bytes());
     }
-    #[cfg(feature = "pilot")]
-    let was = [0xff; crate::input::PAD_BYTES];
-    #[cfg(feature = "pilot")]
-    state.copy_from_slice(&crate::pilot::as_the_game_reads_it());
-    #[cfg(not(feature = "pilot"))]
     let was = state;
     crate::input::between(&mut state, true);
-    if state == was {
-        return;
+    if state != was {
+        // SAFETY: by contract.
+        unsafe { put(one, &state) };
     }
+}
+
+/// `state` (as GameInput would tell it) is what was read of a pad.
+///
+/// # Safety
+/// `one` is one of the game's pads, as its function leaves it.
+unsafe fn put(one: *mut u8, state: &[u8; crate::input::PAD_BYTES]) {
+    // SAFETY: by contract, all within the pad.
+    let read = unsafe { one.add(READ).cast::<u32>().read() };
     let buttons = u32::from_le_bytes(state[..4].try_into().unwrap_or_default());
     let axis = |i: usize| {
         let at = 4 + i * 4;
@@ -247,14 +268,19 @@ unsafe fn between(one: *mut u8) {
     for (i, v) in sticks.iter().enumerate() {
         put(STICKS + i * 4, v.to_bits());
     }
-    let image = IMAGE.load(Ordering::Acquire);
-    for ((at, _), x, y) in [
-        (LEFT_STICK, sticks[0], sticks[1]),
-        (RIGHT_STICK, sticks[2], sticks[3]),
-    ] {
-        // SAFETY: the game's own function, known by its first bytes (`hold`),
-        // called as the game's own reading does for the same pad.
-        unsafe { std::mem::transmute::<usize, Stick>(image + at)(one, x, y) };
+    for (i, puts) in PUTS_STICK.iter().enumerate() {
+        let (x, y) = (sticks[i * 2], sticks[i * 2 + 1]);
+        match puts.load(Ordering::Acquire) {
+            // (Without the game's own rest around the middle.)
+            0 => {
+                put(MOVED + i * 8, x.to_bits());
+                put(MOVED + i * 8 + 4, y.to_bits());
+            }
+            // SAFETY: the game's own function, or another mod's in front of
+            // it (`hold`), called as the game's own reading does for the same
+            // pad.
+            at => unsafe { std::mem::transmute::<usize, Stick>(at)(one, x, y) },
+        }
     }
 }
 
@@ -279,7 +305,7 @@ unsafe extern "system" fn keys() {
 
 /// What lies where one of the game's functions begins.
 #[derive(Debug, PartialEq, Eq)]
-enum Begins {
+pub(crate) enum Begins {
     /// Its own code.
     Itself,
     /// A jump to somebody else's in its place.
@@ -288,24 +314,48 @@ enum Begins {
     Unknown,
 }
 
-fn begins(at: usize, bytes: &[u8; 12]) -> Begins {
-    if *bytes == BEGIN {
+/// What the `bytes` at `at` are, the game's own being `own`; `word` reads the
+/// eight at an address. (Without `own` only who is in front is told.)
+fn begins(at: usize, bytes: &[u8; 12], own: &[u8], word: impl Fn(usize) -> Option<u64>) -> Begins {
+    if !own.is_empty() && bytes.starts_with(own) {
         return Begins::Itself;
     }
-    if bytes[0] != 0xe9 {
-        return Begins::Unknown;
-    }
-    let far = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-    Begins::Elsewhere((at + 5).wrapping_add_signed(far as isize))
+    let far = |i: usize| {
+        let far = i32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        (at + i + 4).wrapping_add_signed(far as isize)
+    };
+    let to = match bytes {
+        // jmp there
+        [0xe9, ..] => Some(far(1)),
+        // jmp [there]
+        [0xff, 0x25, ..] => word(far(2)).map(|to| to as usize),
+        // mov rax, there; jmp rax
+        [0x48, 0xb8, to @ .., 0xff, 0xe0] => {
+            let to: [u8; 8] = *to;
+            Some(u64::from_le_bytes(to) as usize)
+        }
+        _ => None,
+    };
+    to.map_or(Begins::Unknown, Begins::Elsewhere)
 }
 
-fn look(at: usize) -> Begins {
+/// What is at `at`, and its bytes.
+pub(crate) fn look(at: usize, own: &[u8]) -> (Begins, [u8; 12]) {
     let mut bytes = [0u8; 12];
-    if read_into(at, &mut bytes) {
-        begins(at, &bytes)
-    } else {
-        Begins::Unknown
+    if !read_into(at, &mut bytes) {
+        return (Begins::Unknown, bytes);
     }
+    let is = match begins(at, &bytes, own, read_u64) {
+        Begins::Elsewhere(to) if !executable(to) => Begins::Unknown,
+        is => is,
+    };
+    (is, bytes)
+}
+
+/// Whether somebody else's code is in front of the function at `at`: a jump
+/// to code that is there.
+pub(crate) fn elsewhere(at: usize) -> bool {
+    matches!(look(at, &[]).0, Begins::Elsewhere(_))
 }
 
 /// Puts `ours` in front of the function at `at`, and what was there in `was`.
@@ -314,8 +364,8 @@ fn stand_before(at: usize, ours: usize, was: &AtomicUsize) -> Result<(), &'stati
     let mut code = Vec::with_capacity(48);
     code.extend(crate::hook::jump_to(ours));
     code.extend([0xcc, 0xcc]);
-    match look(at) {
-        Begins::Elsewhere(to) if executable(to) => was.store(to, Ordering::Release),
+    match look(at, &BEGIN).0 {
+        Begins::Elsewhere(to) => was.store(to, Ordering::Release),
         Begins::Itself => {
             was.store(page + code.len(), Ordering::Release);
             code.extend(BEGIN);
@@ -347,45 +397,111 @@ fn stand_before(at: usize, ours: usize, was: &AtomicUsize) -> Result<(), &'stati
     Ok(())
 }
 
-/// The game's pad and keys, held while the list is open.
-fn hold(image: usize) -> Result<(), &'static str> {
-    for (at, known) in [LEFT_STICK, RIGHT_STICK] {
-        let mut bytes = [0u8; 5];
-        if !read_into(image + at, &mut bytes) || bytes != known {
-            return Err("the game's sticks are another build's");
+/// The game's pad and keys, held while the list is open: what of them could
+/// not be is told.
+fn hold(image: usize) -> Result<(), String> {
+    let mut known = true;
+    for (at, puts) in PUT_STICKS.into_iter().zip(&PUTS_STICK) {
+        let (is, bytes) = look(image + at, &STICK_BEGIN);
+        if is != Begins::Itself {
+            tracing::info!(
+                ?is,
+                at = format_args!("{at:#x}"),
+                bytes = format_args!("{bytes:02x?}"),
+                "another mod or the port has changed how a stick is read"
+            );
         }
+        known &= is != Begins::Unknown;
+        let calls = if is == Begins::Unknown { 0 } else { image + at };
+        puts.store(calls, Ordering::Release);
+    }
+    // (Changed in a way not known: other code of the game's tells the build.)
+    if !known && !crate::straight::can() {
+        return Err("the game is another build".into());
     }
     if read_u32(image + KEY_TABLE).is_none_or(|holds| holds > 1) {
-        return Err("the game's keys are another build's");
-    }
-    if [READ_PAD, READ_KEYS]
-        .iter()
-        .any(|at| look(image + at) == Begins::Unknown)
-    {
-        return Err("the game's reading of them is another build's");
+        return Err("the game's keys are another build's".into());
     }
     IMAGE.store(image, Ordering::Release);
-    stand_before(image + READ_PAD, pad as *const () as usize, &READS_PAD)?;
-    stand_before(image + READ_KEYS, keys as *const () as usize, &READS_KEYS)
+    // (Each for itself: either brings the mod onto the game's thread.)
+    let mut not = Vec::new();
+    for (name, at, ours, was) in [
+        ("pad", READ_PAD, pad as *const () as usize, &READS_PAD),
+        ("keys", READ_KEYS, keys as *const () as usize, &READS_KEYS),
+    ] {
+        if let Err(why) = stand_before(image + at, ours, was) {
+            let bytes = look(image + at, &BEGIN).1;
+            not.push(format!("the {name}, {why} ({at:#x}: {bytes:02x?})"));
+        }
+    }
+    if not.is_empty() {
+        Ok(())
+    } else {
+        Err(not.join("; "))
+    }
 }
 
 /// Comes back once the game has begun, that is, once whatever made the
 /// program has put its own reading of the pad there: before, it looks
-/// whether the game is as it was, and does not start it if not.
+/// whether the game is as it was, and does not start it if not. Some never
+/// put anything there: there it has begun once the game filled its own list
+/// (empty in its file), and a little later, for those that do so late.
 fn begun(image: usize) {
     /// So long that takes at the most, and so long the rest of it.
     const AT_MOST: Duration = Duration::from_secs(180);
     const REST: Duration = Duration::from_secs(3);
+    const LATE: Duration = Duration::from_secs(15);
+    let mut runs: Option<Instant> = None;
     let since = Instant::now();
     #[cfg(feature = "pilot")]
     if as_native() {
         std::thread::sleep(REST);
         return;
     }
-    while look(image + READ_KEYS) == Begins::Itself && since.elapsed() < AT_MOST {
+    while look(image + READ_KEYS, &BEGIN).0 == Begins::Itself && since.elapsed() < AT_MOST {
+        let mut bytes = [0u8; ROWS * ROW];
+        if runs.is_none() && read_into(image + LIST, &mut bytes) && rows(&bytes).is_some() {
+            runs = Some(Instant::now());
+        }
+        if runs.is_some_and(|at| at.elapsed() >= LATE) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
+    tracing::info!(
+        seconds = since.elapsed().as_secs(),
+        list = runs.is_some(),
+        "the game has begun"
+    );
     std::thread::sleep(REST);
+}
+
+/// What another mod may have done by now, for a test of it (the pilot's
+/// `LOCAL_ACHIEVEMENTS_TRY=sticks`): its own code is in front of the two
+/// that put a stick into a pad.
+#[cfg(feature = "pilot")]
+fn others(image: usize) -> Option<()> {
+    let asked = std::env::var("LOCAL_ACHIEVEMENTS_TRY").unwrap_or_default();
+    if asked == "sticks" {
+        for at in PUT_STICKS.map(|at| image + at) {
+            let page = crate::hook::page_near(at)?;
+            let mut code = STICK_BEGIN.to_vec();
+            code.extend(crate::hook::jump_to(at + STICK_BEGIN.len()));
+            let far = i32::try_from(page as i64 - (at as i64 + 5)).ok()?;
+            let mut eight = read_u64(at)?.to_le_bytes();
+            eight[0] = 0xe9;
+            eight[1..5].copy_from_slice(&far.to_le_bytes());
+            let mut old = 0;
+            // SAFETY: as in `stand_before`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
+                VirtualProtect(at as *const c_void, 8, PAGE_EXECUTE_READWRITE, &mut old);
+                (*(at as *const AtomicU64)).store(u64::from_le_bytes(eight), Ordering::Release);
+                VirtualProtect(at as *const c_void, 8, old, &mut old);
+            }
+        }
+    }
+    Some(())
 }
 
 /// Waits until the game (its image holds `stub`) has begun, then follows its
@@ -396,6 +512,8 @@ pub fn begin(stub: usize) {
     };
     tracing::info!("the game is a program of its own here");
     begun(image);
+    #[cfg(feature = "pilot")]
+    others(image);
     match hold(image) {
         Ok(()) => tracing::info!("the game's pad and keys are held while the list is open"),
         Err(why) => {
@@ -446,13 +564,148 @@ mod tests {
 
     #[test]
     fn who_reads_the_pad_is_seen() {
-        assert_eq!(begins(0x1000, &BEGIN), Begins::Itself);
+        let is = |bytes: &[u8; 12]| {
+            begins(0x1000, bytes, &BEGIN, |at| {
+                (at == 0x1106).then_some(0x7ff0_1234_5678)
+            })
+        };
+        assert_eq!(is(&BEGIN), Begins::Itself);
         let mut jump = BEGIN;
         jump[..5].copy_from_slice(&[0xe9, 0xfb, 0x0f, 0, 0]);
-        assert_eq!(begins(0x1000, &jump), Begins::Elsewhere(0x2000));
+        assert_eq!(is(&jump), Begins::Elsewhere(0x2000));
         jump[1..5].copy_from_slice(&(-0x805i32).to_le_bytes());
-        assert_eq!(begins(0x1000, &jump), Begins::Elsewhere(0x800));
-        assert_eq!(begins(0x1000, &[0x90; 12]), Begins::Unknown);
+        assert_eq!(is(&jump), Begins::Elsewhere(0x800));
+        assert_eq!(is(&[0x90; 12]), Begins::Unknown);
+        // Through a word, and by a register.
+        jump[..6].copy_from_slice(&[0xff, 0x25, 0, 1, 0, 0]);
+        assert_eq!(is(&jump), Begins::Elsewhere(0x7ff0_1234_5678));
+        jump[2] = 8;
+        assert_eq!(is(&jump), Begins::Unknown);
+        let far = [
+            0x48, 0xb8, 0x78, 0x56, 0x34, 0x12, 0xf0, 0x7f, 0, 0, 0xff, 0xe0,
+        ];
+        assert_eq!(is(&far), Begins::Elsewhere(0x7ff0_1234_5678));
+    }
+
+    static WAS: AtomicUsize = AtomicUsize::new(0);
+    static CALLED: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+    fn called(who: u8) {
+        CALLED.lock().unwrap().push(who);
+    }
+
+    unsafe extern "system" fn ours() {
+        called(b'o');
+        // SAFETY: what `stand_before` found there.
+        unsafe { std::mem::transmute::<usize, ReadKeys>(WAS.load(Ordering::Acquire))() };
+    }
+
+    unsafe extern "system" fn ports() {
+        called(b'p');
+    }
+
+    static MODS_WAS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn mods() {
+        called(b'm');
+        // SAFETY: what the test put there.
+        unsafe { std::mem::transmute::<usize, ReadKeys>(MODS_WAS.load(Ordering::Acquire))() };
+    }
+
+    /// The reading of the pad as others leave it: the port's jump of five
+    /// bytes (what is after it is filled up), or a mod's of fourteen over
+    /// that, which are the jump and, right behind it, where it goes. Ours is
+    /// in front of either, all of them are called, and what is after the
+    /// first five bytes stays as it was: some mods look at it.
+    #[test]
+    fn every_mod_in_front_of_the_pad_is_still_called() {
+        for mod_too in [false, true] {
+            let at = crate::hook::page_near(called as *const () as usize).unwrap();
+            let (relay, mut code) = (at + 0x100, [0xccu8; 32]);
+            code[0] = 0xe9;
+            code[1..5].copy_from_slice(&(0x100i32 - 5).to_le_bytes());
+            let to_ports = crate::hook::jump_to(ports as *const () as usize);
+            if mod_too {
+                MODS_WAS.store(relay, Ordering::Release);
+                code[..14].copy_from_slice(&crate::hook::jump_to(mods as *const () as usize));
+                assert_eq!(code[..6], [0xff, 0x25, 0, 0, 0, 0]);
+            }
+            // SAFETY: a page of ours, just made, writable and executable.
+            unsafe {
+                std::ptr::copy_nonoverlapping(code.as_ptr(), at as *mut u8, code.len());
+                std::ptr::copy_nonoverlapping(to_ports.as_ptr(), relay as *mut u8, 14);
+            }
+            assert!(elsewhere(at));
+            stand_before(at, ours as *const () as usize, &WAS).unwrap();
+            let mut now = [0u8; 32];
+            assert!(read_into(at, &mut now));
+            assert_eq!((now[0], &now[5..]), (0xe9, &code[5..]));
+            CALLED.lock().unwrap().clear();
+            // SAFETY: the jumps made above, to functions of this test.
+            unsafe { std::mem::transmute::<usize, ReadKeys>(at)() };
+            let all: &[u8] = if mod_too { b"omp" } else { b"op" };
+            assert_eq!(*CALLED.lock().unwrap(), all);
+        }
+    }
+
+    /// The sticks' functions: as they are, and with another mod's in front.
+    #[test]
+    fn a_stick_changed_by_another_mod_is_still_known() {
+        let is = |bytes: &[u8; 12]| begins(0x1000, bytes, &STICK_BEGIN, |_| None);
+        let own = [
+            0x56, 0x48, 0x83, 0xec, 0x60, 0xc5, 0x78, 0x29, 0x44, 0x24, 0x50, 0xc5,
+        ];
+        assert_eq!(is(&own), Begins::Itself);
+        let mut jump = own;
+        jump[..5].copy_from_slice(&[0xe9, 0xfb, 0x0f, 0, 0]);
+        assert_eq!(is(&jump), Begins::Elsewhere(0x2000));
+        assert_eq!(is(&[0xcc; 12]), Begins::Unknown);
+    }
+
+    /// A pad as the game leaves it: it was there the frame before as well,
+    /// which the bytes next to `THERE` say (issue 13: all four were read as
+    /// one, and no pad was ever held). While that is so nothing of it reaches
+    /// the game.
+    #[test]
+    fn a_pad_that_is_there_is_held() {
+        let mut one = [0u32; 0x500 / 4];
+        let at = one.as_mut_ptr().cast::<u8>();
+        let set = |i: usize, v: u32| unsafe { at.add(i).cast::<u32>().write(v) };
+        // (Zero below zero is zero.)
+        let get = |i: usize| unsafe { at.add(i).cast::<u32>().read() } & !(1 << 31);
+        let pressed = |there: u32| {
+            set(THERE, there);
+            for i in [READ, BUTTONS] {
+                set(i, 1 << 6);
+            }
+            set(PRESSED + 6 * 4, 1.0f32.to_bits());
+            for i in 0..4 {
+                set(STICKS + i * 4, 1.0f32.to_bits());
+                set(MOVED + i * 4, 1.0f32.to_bits());
+            }
+            // SAFETY: as long as one of the game's.
+            unsafe { between(at) };
+            [
+                READ,
+                BUTTONS,
+                PRESSED + 6 * 4,
+                STICKS,
+                STICKS + 12,
+                MOVED,
+                MOVED + 12,
+            ]
+            .map(get)
+        };
+        let all = |v: u32, f: u32| [v, v, f, f, f, f, f];
+        let rest = 1.0f32.to_bits();
+        // Nothing holds it.
+        assert_eq!(pressed(0x01_0101), all(1 << 6, rest));
+        crate::input::held_for_tests(true);
+        // Come just now, there for longer, and none at all.
+        assert_eq!(pressed(0x01_0001), all(0, 0));
+        assert_eq!(pressed(0x01_0101), all(0, 0));
+        assert_eq!(pressed(0x01_0100), all(1 << 6, rest));
+        crate::input::held_for_tests(false);
     }
 
     /// Every button has its number, and none has another's.

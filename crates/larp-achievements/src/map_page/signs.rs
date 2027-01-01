@@ -20,7 +20,7 @@ const MAP_MOST: usize = 800;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Sign {
     pub place: usize,
-    /// Where it shows; its height is not known of each.
+    /// Where it shows, on the ground; its height is not known of each.
     pub at: (f32, f32, Option<f32>),
     looks: Looks,
     count: u32,
@@ -30,7 +30,7 @@ impl Sign {
     fn new(place: usize, looks: Looks, count: u32) -> Sign {
         Sign {
             place,
-            at: map::circles::circles().spot(place),
+            at: map::circles::circles().on_the_ground(place),
             looks,
             count: count.min(MOST),
         }

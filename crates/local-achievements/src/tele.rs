@@ -1,8 +1,9 @@
 //! The player taken to a place at once (the cheat `teleport`, off until it
 //! is switched on): held still there while the ground loads, then put where
-//! one can stand. At a thing to pick up that is right beside it; else
-//! somewhere near, out in the open, on even ground, with nothing overhead
-//! nor at the sides.
+//! one can stand: beside the place (right beside a thing to pick up), out in
+//! the open, on even ground, with nothing overhead nor at the sides, and
+//! where one can walk away. For a moment it is looked whether that stays so,
+//! as what is there may come only then.
 //!
 //! As with the destination (`straight`) the game is asked by its functions
 //! for scripts, which are of one build of it (1.0.2.1), called only where
@@ -56,11 +57,16 @@ const CODE: [(usize, usize, u64); 16] = [
 
 /// The ground is looked at so often, and waited for so long.
 const EVERY: Duration = Duration::from_millis(60);
-const LONGEST: Duration = Duration::from_secs(8);
+const LONGEST: Duration = Duration::from_secs(12);
 /// How long nothing is seen under the player before they are put higher.
 const HIGHER: Duration = Duration::from_millis(1_300);
 /// How long the player is held where they are put, for the game to see it.
 const SETTLES: Duration = Duration::from_millis(150);
+/// Then it is looked again whether they can walk away there, so often, and
+/// they are put elsewhere so often.
+const LOOKS: u8 = 4;
+const LOOKED: Duration = Duration::from_millis(700);
+const AGAIN: u8 = 2;
 
 type At = [f32; 3];
 type Entity = [u64; 2];
@@ -85,7 +91,11 @@ struct Going {
     /// So many times they were put higher, where it is not known how high.
     higher: u32,
     /// They were put where they are to be: let go then.
-    put: Option<Instant>,
+    put: Option<At>,
+    /// Let go there: looked at so many times since, and put elsewhere so many
+    /// times. (What is there may only come once the player does.)
+    looks: u8,
+    again: u8,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -125,6 +135,11 @@ pub fn want(to: Teleport) {
         s.wanted = Some(to);
         WAITS.store(true, Ordering::Release);
     }
+}
+
+/// The one asked for is not to be done any more.
+pub fn forget() {
+    STATE.lock().unwrap_or_else(PoisonError::into_inner).wanted = None;
 }
 
 /// Where the destination on the game's map is.
@@ -212,17 +227,75 @@ fn around(at: At, circles: &[f32], n: usize) -> impl Iterator<Item = At> {
     })
 }
 
+/// How one gets away from a spot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Way {
+    /// Most ways or not: within a container, a cage or a small room there is
+    /// a wall all around, or an opening one way at the most.
+    open: bool,
+    /// It is on top of something small: down on all sides.
+    on_top: bool,
+}
+
+/// How one gets away from `at`, where someone could stand.
+fn way(w: &impl World, at: At) -> Way {
+    const WAYS: usize = 16;
+    let (mut free, mut down) = (0, 0);
+    for i in 0..WAYS {
+        let (s, c) = (i as f32 * std::f32::consts::TAU / WAYS as f32).sin_cos();
+        let mut from = at;
+        let mut fell = false;
+        let gone = [1.7, 3.4, 5.0].iter().enumerate().all(|(n, r)| {
+            let (x, y) = (at[0] + c * r, at[1] + s * r);
+            let ground = w.ground([x, y, from[2] + 1.6]).map(|g| g.0);
+            // (An edge: one gets down there.)
+            let edge = ground.is_none_or(|g| from[2] - g > 0.9);
+            let z = ground.filter(|_| !edge).unwrap_or(from[2]);
+            let clear = [0.6, 1.5].iter().all(|up| {
+                let a = [from[0], from[1], from[2] + up];
+                !w.blocked(a, [x, y, z + up])
+            });
+            if clear && edge && n < 2 && !fell {
+                down += 1;
+            }
+            from = [x, y, z];
+            fell |= edge;
+            clear
+        });
+        free += usize::from(gone);
+    }
+    Way {
+        open: free >= 4,
+        on_top: down >= 10,
+    }
+}
+
 /// Where the player is put for a thing at `at` (`close`), or beside a place
-/// there: their feet.
-fn spot(w: &impl World, at: At, close: bool) -> Option<At> {
+/// there: their feet. Never on the spot itself, which may be within what is
+/// there or comes there (a container, a car), but beside it, out in the open
+/// where one can walk away.
+fn spot(w: &impl World, at: At, close: bool, under: bool) -> Option<At> {
     if close {
-        let right_there = std::iter::once(at).chain(around(at, &[0.8, 1.3, 2.0, 3.0], 12));
-        if let Some(s) = right_there.into_iter().find_map(|s| stands(w, s, 0.9)) {
-            return Some(s);
+        let rings = [1.2, 1.8, 2.5, 3.5, 5.0, 7.0];
+        let by: Vec<(At, bool)> = around(at, &rings, 12)
+            .filter_map(|s| stands(w, s, 0.9))
+            .filter(|s| (s[2] - at[2]).abs() < 2.0)
+            .filter(|s| way(w, *s).open)
+            .map(|s| (s, under_the_sky(w, s)))
+            .collect();
+        let covered = |s: &At| !w.inside([s[0], s[1], s[2] + 1.0]);
+        let out = by.iter().find(|s| s.1).map(|s| s.0);
+        // (Under a bridge, not in a house.)
+        let out = out.or_else(|| by.iter().map(|s| s.0).find(covered));
+        if out.is_some() {
+            return out;
         }
-        // Under water: there itself.
-        if (w.water([at[0], at[1], at[2] + 1.0])).is_some_and(|h| h > at[2] + 1.0) {
-            return Some(at);
+        // Under water: there itself, or right beside it where one swims out.
+        let deep = |s: &At| (w.water([s[0], s[1], s[2] + 1.0])).is_some_and(|h| h > s[2] + 1.0);
+        if under && deep(&at) {
+            let by = std::iter::once(at).chain(around(at, &[1.5, 2.5, 4.0, 6.0], 12));
+            let mut by = by.filter(|s| deep(s) && w.ground([s[0], s[1], s[2] + 0.5]).is_some());
+            return Some(by.find(|s| way(w, *s).open).unwrap_or(at));
         }
     }
     let near = |s: &At| (s[0] - at[0]).hypot(s[1] - at[1]) < 45.0 && (s[2] - at[2]).abs() < 7.0;
@@ -241,13 +314,17 @@ fn spot(w: &impl World, at: At, close: bool) -> Option<At> {
         // yard, and a race track's over all of it.)
         let within = w.inside([s[0], s[1], s[2] + 1.0]);
         let as_high = (s[2] - at[2]).abs() < 2.5;
-        let worse = match (under_the_sky(w, s), within, as_high) {
+        let sky = under_the_sky(w, s);
+        let is = way(w, s);
+        let worse = match (sky, within, as_high && !is.on_top) {
+            // (A yard or a cage with walls all around, but no roof.)
+            (true, _, _) if !is.open => 5,
             (true, false, true) => return Some(s),
             (true, true, true) => 1,
             (true, false, false) => 2,
             (true, true, false) => 3,
-            (false, false, _) => 4,
-            (false, true, _) => continue,
+            (false, false, _) if is.open => 4,
+            (false, ..) => continue,
         };
         if best.is_none_or(|b| worse < b.0) {
             best = Some((worse, s));
@@ -260,22 +337,37 @@ fn spot(w: &impl World, at: At, close: bool) -> Option<At> {
     if let Some((_, s)) = best.filter(|b| b.0 < 4 || floor) {
         return Some(s);
     }
-    // Out on the water: at its top.
-    if let Some(h) = w.water([at[0], at[1], at[2] + 1.0]) {
-        return Some([at[0], at[1], h - 1.0]);
+    // Out on the water: at its top, beside what is there (a boat, a pier).
+    let rings = [4.0, 7.0, 11.0, 16.0, 22.0, 30.0, 40.0];
+    let top = around(at, &rings, 16).find_map(|[x, y, z]| {
+        let h = w.water([x, y, z + 1.0])?;
+        let (g, _) = w.ground([x, y, h + 200.0])?;
+        let clear = g < h - 0.5 && !w.blocked([x, y, h - 0.4], [x, y, h + 3.0]);
+        clear.then_some([x, y, h - 1.0])
+    });
+    if top.is_some() && w.water([at[0], at[1], at[2] + 1.0]).is_some() {
+        return top;
     }
     // Up in the air or far within a building: the nearest out in the open,
     // however far down.
     let rings = [3.0, 6.0, 10.0, 15.0, 21.0, 28.0, 36.0, 45.0, 55.0];
-    std::iter::once(at)
-        .chain(around(at, &rings, 16))
-        .find_map(|[x, y, z]| {
-            let (g, _) = w.ground([x, y, z + 2.0])?;
-            let there = [x, y, g];
-            under_the_sky(w, there)
-                .then(|| stands(w, there, 2.0))
-                .flatten()
-        })
+    let mut last = None;
+    for [x, y, z] in std::iter::once(at).chain(around(at, &rings, 16)) {
+        let Some((g, _)) = w.ground([x, y, z + 2.0]) else {
+            continue;
+        };
+        let there = [x, y, g];
+        if !under_the_sky(w, there) {
+            continue;
+        }
+        if let Some(s) = stands(w, there, 2.0) {
+            if way(w, s).open {
+                return Some(s);
+            }
+            last = last.or(Some(s));
+        }
+    }
+    last
 }
 
 /// The game itself, on its own thread.
@@ -408,7 +500,7 @@ pub fn on_the_games_thread() {
     {
         let mut g = GOAL.lock().unwrap_or_else(PoisonError::into_inner);
         if g.1.is_none_or(|next| now >= next) {
-            let on = larp_achievements::teleports_on() && can();
+            let on = larp_achievements::goal_asked() && can();
             // (With no one to go there, as while a save loads, the game asked
             // for it would stop.)
             let there = on && in_play() && Game::now().is_some();
@@ -416,7 +508,8 @@ pub fn on_the_games_thread() {
             *g = (goal, Some(now + Duration::from_millis(500)));
         }
     }
-    if !WAITS.load(Ordering::Acquire) || !can() || !in_play() {
+    // (The game's map is still being left for it.)
+    if !WAITS.load(Ordering::Acquire) || crate::leave::runs() || !can() || !in_play() {
         return;
     }
     let mut s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -455,15 +548,83 @@ fn begins(game: &Game, to: Teleport, now: Instant) -> Option<Going> {
         same: 0,
         higher: 0,
         put: None,
+        looks: 0,
+        again: 0,
     })
 }
 
-fn goes_on(game: &Game, mut g: Going, now: Instant) -> Option<Going> {
-    if g.put.is_some() {
+/// How high it is there, the ground (or a roof) as seen from above being at
+/// `top`: down on the street, not on the roof of a tower.
+fn foot(game: &Game, to: &Teleport, top: f32) -> f32 {
+    let known = to.street.filter(|s| top > s + 12.0);
+    known.unwrap_or_else(|| street(game, [to.x, to.y, top]))
+}
+
+/// They were put at `put`: let go, and watched for a while. What came around
+/// them since (a container, a parked car) has them put beside it.
+fn watched(game: &Game, mut g: Going, put: At, now: Instant) -> Option<Going> {
+    if g.looks == 0 {
         game.hold(false);
         #[cfg(feature = "pilot")]
         after(g.to);
-        return None;
+    } else {
+        game.left.set(9_000);
+        let me = game.place()?;
+        let moved = (me[0] - put[0]).hypot(me[1] - put[1]) > 1.5;
+        if moved || g.again >= AGAIN {
+            return None;
+        }
+        // (Where it was not known how high the place is: what it stands on may
+        // have come since, as a boat or a pier does.)
+        let high = (g.to.z.is_none() && g.looks <= 2)
+            .then(|| game.ground([g.to.x, g.to.y, 900.0]))
+            .flatten()
+            .map(|(top, _)| foot(game, &g.to, top))
+            .filter(|h| g.z.is_none_or(|z| (h - z).abs() > 1.0));
+        g.z = high.or(g.z);
+        let wet = game
+            .water([put[0], put[1], put[2] + 1.0])
+            .is_some_and(|h| h > put[2] + 0.7);
+        let stands = || stands(game, put, 0.9).is_some() && way(game, put).open;
+        let fine = high.is_none() && (wet || stands());
+        #[cfg(feature = "pilot")]
+        if g.looks == LOOKS {
+            let (sky, is) = (under_the_sky(game, put), way(game, put));
+            let far = (put[0] - g.to.x).hypot(put[1] - g.to.y);
+            let up = g.z.map(|z| put[2] - z);
+            tracing::info!(fine, sky, ?is, far, ?up, again = g.again, "TPFINE {put:?}");
+        }
+        if !fine {
+            let z = g.z.unwrap_or(put[2]);
+            let found = spot(game, [g.to.x, g.to.y, z], g.to.close, g.to.under);
+            let other = found.filter(|s| (s[0] - put[0]).hypot(s[1] - put[1]) > 0.3);
+            tracing::info!(?put, ?other, "something is around the player there");
+            if let Some(s) = other {
+                g.again += 1;
+                game.hold(true);
+                return Some(puts(game, g, s, now));
+            }
+        }
+    }
+    g.looks += 1;
+    g.next = now + LOOKED;
+    (g.looks <= LOOKS).then_some(g)
+}
+
+/// They are put at `[x, y, feet]`, looking at what they came for.
+fn puts(game: &Game, mut g: Going, [x, y, feet]: At, now: Instant) -> Going {
+    game.put([x, y, feet + 1.02]);
+    if (x, y) != (g.to.x, g.to.y) {
+        let turn = (x - g.to.x).atan2(g.to.y - y).to_degrees();
+        call(TURN, &[game.me[0], game.me[1], word(turn)]);
+    }
+    (g.put, g.looks, g.next) = (Some([x, y, feet]), 0, now + SETTLES);
+    g
+}
+
+fn goes_on(game: &Game, mut g: Going, now: Instant) -> Option<Going> {
+    if let Some(put) = g.put {
+        return watched(game, g, put, now);
     }
     g.next = now + EVERY;
     let at = [g.to.x, g.to.y, g.z.unwrap_or(60.0)];
@@ -487,16 +648,18 @@ fn goes_on(game: &Game, mut g: Going, now: Instant) -> Option<Going> {
     }
     if g.z.is_none() && !late {
         // Now down to the ground, for what is around there to load too.
-        // (Not on the roof of a tower.)
-        let ground = ground?;
-        let known = g.to.street.filter(|s| ground > s + 12.0);
-        g.z = Some(known.unwrap_or_else(|| street(game, [at[0], at[1], ground])));
+        g.z = Some(foot(game, &g.to, ground?));
         g.same = 0;
         game.put([at[0], at[1], g.z? + 1.5]);
         return Some(g);
     }
+    if g.z.is_none() {
+        // (Not all of it was there in time: by what is.)
+        g.z = ground.map(|top| foot(game, &g.to, top)).or(g.to.street);
+    }
+    let at = [at[0], at[1], g.z.unwrap_or(at[2])];
     game.left.set(9_000);
-    let found = spot(game, at, g.to.close);
+    let found = spot(game, at, g.to.close, g.to.under);
     if found.is_none() && !late {
         // (Not all of it is there yet.)
         g.next = now + Duration::from_millis(500);
@@ -508,19 +671,12 @@ fn goes_on(game: &Game, mut g: Going, now: Instant) -> Option<Going> {
     }
     let took = now.elapsed().as_millis() as u64;
     tracing::info!(?found, late, took, "where the player is put");
-    let (x, y, feet) = match found {
-        Some([x, y, z]) => (x, y, z),
-        None => (g.from[0], g.from[1], g.from[2] - 1.0),
-    };
-    game.put([x, y, feet + 1.02]);
-    if found.is_some() && (x, y) != (g.to.x, g.to.y) {
-        // They look at it.
-        let turn = (x - g.to.x).atan2(g.to.y - y).to_degrees();
-        call(TURN, &[game.me[0], game.me[1], word(turn)]);
+    if found.is_none() {
+        // (Back where they were, whatever is around them there.)
+        g.again = AGAIN;
     }
-    g.put = Some(now);
-    g.next = now + SETTLES;
-    Some(g)
+    let back = [g.from[0], g.from[1], g.from[2] - 1.0];
+    Some(puts(game, g, found.unwrap_or(back), now))
 }
 
 /// For the pilot: what is at the spots around, where none would do.
@@ -563,16 +719,25 @@ mod tests {
     use super::*;
 
     /// Even ground at 10, water at 9.5 west of 0, a house from 20 to 40
-    /// (its floor at 10, its
-    /// roof at 14), and a wall along y = 0.4 from 100 on.
+    /// (its floor at 10, its roof at 14), a wall along y = 0.4 from 100 on,
+    /// and a container with one end open along x = 200, 2.4 wide and 6 long
+    /// (its roof at 12.6), beside it a skip with no way out.
     struct Made;
+    const BOXES: [([f32; 4], f32, bool); 2] = [
+        ([200.0, 0.0, 202.4, 6.0], 12.6, true),
+        ([210.0, 0.0, 212.4, 6.0], 0.0, false),
+    ];
+    fn in_box(&[x0, y0, x1, y1]: &[f32; 4], [x, y, _]: At) -> bool {
+        (x0..x1).contains(&x) && (y0..y1).contains(&y)
+    }
     impl World for Made {
-        fn ground(&self, [x, _, z]: At) -> Option<(f32, f32)> {
+        fn ground(&self, at @ [x, _, z]: At) -> Option<(f32, f32)> {
             let roof = (20.0..40.0).contains(&x) && z > 14.0;
+            let over = |b: &&([f32; 4], f32, bool)| in_box(&b.0, at) && b.1 > 0.0 && z > b.1;
             let g = match x {
                 ..0.0 => 2.0,
                 _ if roof => 14.0,
-                _ => 10.0,
+                _ => BOXES.iter().find(over).map_or(10.0, |b| b.1),
             };
             (z > g).then_some((g, 1.0))
         }
@@ -583,7 +748,16 @@ mod tests {
             (20.0..40.0).contains(&at[0])
         }
         fn blocked(&self, a: At, b: At) -> bool {
-            a[0] > 100.0 && (a[1] < 0.4) != (b[1] < 0.4)
+            let walls = BOXES.iter().any(|(r, _, open)| {
+                let out = in_box(r, a) != in_box(r, b) && a[2] < 12.6;
+                // (Through its open end, at its far side.)
+                let end = *open && a[1].max(b[1]) >= r[3] && {
+                    let t = (r[3] - a[1]) / (b[1] - a[1]);
+                    (r[0]..r[2]).contains(&(a[0] + (b[0] - a[0]) * t))
+                };
+                out && !end
+            });
+            walls || a[0] > 100.0 && a[0] < 190.0 && (a[1] < 0.4) != (b[1] < 0.4)
         }
         fn safe(&self, _: At) -> Vec<At> {
             Vec::new()
@@ -591,33 +765,60 @@ mod tests {
     }
 
     #[test]
-    fn a_thing_is_right_there_and_a_place_beside() {
+    fn a_thing_and_a_place_are_right_beside() {
         let far = |a: At, b: At| (a[0] - b[0]).hypot(a[1] - b[1]);
         let thing = [10.0, 5.0, 10.3];
-        assert_eq!(spot(&Made, thing, true), Some([10.0, 5.0, 10.0]));
-        let beside = spot(&Made, thing, false).unwrap();
+        let by = spot(&Made, thing, true, true).unwrap();
+        assert!((far(by, thing) - 1.2).abs() < 0.01 && by[2] == 10.0);
+        let beside = spot(&Made, thing, false, false).unwrap();
         assert!((far(beside, thing) - 2.5).abs() < 0.01);
-        // In a house: the thing there, the place out in front of it.
+        // In a house: out in front of it.
         let within = [30.0, 5.0, 10.0];
-        assert_eq!(spot(&Made, within, true), Some(within));
-        let out = spot(&Made, within, false).unwrap();
-        assert!(!Made.inside(out) && far(out, within) < 14.0);
+        for close in [true, false] {
+            let out = spot(&Made, within, close, close).unwrap();
+            assert!(!Made.inside(out) && far(out, within) < 14.0);
+        }
         // By a wall: not in it.
         let wall = [120.0, 0.3, 10.0];
-        let s = spot(&Made, wall, true).unwrap();
-        assert!((s[1] - 0.4).abs() >= 0.5 && far(s, wall) < 1.4, "{s:?}");
+        let s = spot(&Made, wall, true, true).unwrap();
+        assert!((s[1] - 0.4).abs() >= 0.5 && far(s, wall) < 2.0, "{s:?}");
         // Under water, and out on it.
         let deep = [-80.0, 0.0, 2.0];
-        assert_eq!(spot(&Made, deep, true), Some(deep));
-        assert_eq!(spot(&Made, deep, false), Some([-80.0, 0.0, 8.5]));
+        assert_eq!(spot(&Made, deep, true, true), Some(deep));
+        let top = spot(&Made, deep, false, false).unwrap();
+        assert!(top[2] == 8.5 && (far(top, deep) - 4.0).abs() < 0.01);
         // The roof's street, and the even ground's.
         let house = |z| street(&Made, [30.0, 5.0, z]);
         assert_eq!((house(14.0), street(&Made, thing)), (10.0, 10.3));
         // Up in the air: down on the ground.
-        let down = spot(&Made, [10.0, 5.0, 80.0], false).unwrap();
+        let down = spot(&Made, [10.0, 5.0, 80.0], false, false).unwrap();
         assert!(down[2] == 10.0 && far(down, [10.0, 5.0, 80.0]) < 0.01);
         // Under it all: nowhere to stand.
-        assert_eq!(spot(&Made, [10.0, 5.0, -80.0], false), None);
+        assert_eq!(spot(&Made, [10.0, 5.0, -80.0], false, false), None);
+    }
+
+    #[test]
+    fn nobody_is_put_within_a_container() {
+        for ([x0, y0, x1, y1], roof, _) in BOXES {
+            let middle = [(x0 + x1) / 2.0, (y0 + y1) / 2.0, 10.0];
+            // (One could stand there.)
+            assert!(stands(&Made, middle, 0.9).is_some());
+            assert!(!way(&Made, middle).open);
+            for (dx, dy) in [(0.0, 0.0), (0.4, 1.5), (0.0, -2.0), (0.0, 2.6)] {
+                for close in [true, false] {
+                    let at = [middle[0] + dx, middle[1] + dy, 10.0];
+                    let s = spot(&Made, at, close, close).unwrap();
+                    let free = !in_box(&[x0, y0, x1, y1], s) && way(&Made, s).open;
+                    assert!(free && s[2] == 10.0, "{at:?} {s:?}");
+                    assert!((s[0] - at[0]).hypot(s[1] - at[1]) <= 6.0, "{at:?} {s:?}");
+                }
+            }
+            // Nor on top of it, where that is as near.
+            if roof > 0.0 {
+                let top = way(&Made, [middle[0], middle[1], roof]);
+                assert!(top.open && top.on_top);
+            }
+        }
     }
 
     #[test]
@@ -628,6 +829,7 @@ mod tests {
             z: None,
             street: None,
             close: false,
+            under: false,
         });
         on_the_games_thread();
         assert!(!can() && goal().is_none());

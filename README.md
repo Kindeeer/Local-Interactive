@@ -6,6 +6,7 @@
   <a href="../../releases/latest"><img alt="Download the newest version" src="https://img.shields.io/github/v/release/Kindeeer/Local-Interactive?label=Download&logo=github&logoColor=white&labelColor=2A2538&color=9B6BFF&style=for-the-badge"></a>
   <a href="../../releases"><img alt="Number of downloads" src="https://img.shields.io/github/downloads/Kindeeer/Local-Interactive/total?label=Downloads&labelColor=2A2538&color=9B6BFF&style=for-the-badge"></a>
   <a href="https://discord.gg/26dbM7gAdu"><img alt="Join the Discord server" src="https://img.shields.io/badge/Discord-Join-9B6BFF?logo=discord&logoColor=white&labelColor=2A2538&style=for-the-badge"></a>
+  <a href="https://ko-fi.com/kindeeer"><img alt="Support me on Ko-fi" src="https://img.shields.io/badge/Support%20me%20on-Ko--fi-FF5E5B?logo=kofi&logoColor=white&style=for-the-badge"></a>
   <a href="../../releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
@@ -20,13 +21,13 @@ Local-Interactive started as an achievements mod. It has grown since then, and t
 
 > ⭐ **Enjoying the mod?** Please leave a star here on GitHub and a heart on [PortWatch](https://portwatch-vi.xyz/mods/#local-achievements). It takes a few seconds, and it shows me that somebody out there really uses it. Thank you! ~ Kindeeer
 
-[What's new](#whats-new-in-600) · [Install](#install) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Good to know](#good-to-know) · [Support](#support)
+[Installation](#installation) · [What's new](#whats-new-in-700) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Other mods](COMPATIBILITY.md) · [Good to know](#good-to-know) · [Support](#support)
 
 Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
 
 ✅ **100% without a guide on your phone.** The checklist ticks itself as you play and shows what is still missing. There is a **True 100%** too, for those who want really everything.
 
-🗺️ **All of Leonida on one map.** Over 8,600 places: collectibles, secrets, shops, robberies, animals, vehicles and unique weapons. Over 8,200 of them have a photo, so you know what to look for.
+🗺️ **All of Leonida on one map.** Over 10,800 places: collectibles, secrets, shops, robberies, animals, vehicles and unique weapons. About 9,100 of them have a photo, so you know what to look for.
 
 🧭 **On the game's own map too.** Open the map in the game and the places are right there, with photos and names, and the nearest ones on the minimap while you drive.
 
@@ -44,10 +45,153 @@ Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while 
 
 No account, no internet, no ads. Your saves are never touched.
 
+## Installation
+
+[Windows](#windows): [updating](#how-to-update), [removing](#how-to-remove-it), [it does not show up](#the-mod-does-not-show-up) · [Linux](#linux-pengvin)
+
+Each [release](../../releases/latest) has these files:
+
+| File | What it is | Size |
+|---|---|---|
+| `local-interactive-<version>.zip` | **The mod for Windows** | about 64 MB |
+| `linux-local-interactive-<version>.zip` | **The mod for Linux** (PengVIn) | about 64 MB |
+| `local_achievements.pak` | **The photos** of the places on the map, the same file for both | about 440 MB |
+
+The photos can be left out: everything else works without them.
+
+### Windows
+
+**With one click:** in [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher), open **Mods**, find **Local-Interactive** and press **Install**. Choose your port, and tick the photo pack if you want the photos. The launcher updates and removes the mod, too.
+
+**By hand:**
+
+1. Close the game.
+2. Download `local-interactive-<version>.zip` and `local_achievements.pak` from the [newest release](../../releases/latest).
+3. Unzip the first one into the folder you start the game from (the one with the `mods` folder).
+4. Put `local_achievements.pak` into `mods`. It should look like this:
+
+```
+mods\local_achievements.dll
+mods\local_achievements.pak
+```
+
+5. Start the game in **borderless window** mode, load a save and press **F7** (or the Xbox / PS button). The mod's window opens: it works.
+
+#### How to update
+
+1. Close the game.
+2. Unzip the new version over the old one and let it replace the files.
+3. Start the game. The *What's new* window shows once, and that's it.
+
+**Your progress stays.** It is in `mods\Local-interactives`, so do not delete that folder.
+
+You need `local_achievements.pak` again only when the release notes say so. **7.0.0 has a new one**, with over 1,000 photos larger than before. The ones of **5.0.0** and **5.1.0** still work with it, only those photos stay small.
+Coming from **4.2.0 or older**, take both files: the photo pack of those versions does not work with the new ones. If your old `local_achievements.pak` is in `mods\Local-interactives\`, delete that one file.
+
+#### How to remove it
+
+Close the game and delete `mods\local_achievements.dll` and `mods\local_achievements.pak`.
+
+Your ticks and settings stay, in case you come back. Delete `mods\Local-interactives` too if you want nothing left. Your saves are not touched.
+
+#### The mod does not show up
+
+- **Is the file where it should be?** `local_achievements.dll` has to be right in `mods`, not in a folder inside it, and `mods` in the folder you start the game from.
+- **Is the game in exclusive fullscreen?** Change it to **borderless window**.
+- **Is a save loaded?** Press **F7** once you are in the game's world.
+- **Does another program use F7, or did your antivirus take the file away?** Some flag mods that work inside a running game.
+- **Do you use other mods?** [See which ones work with Local-Interactive, and how to fix a clash](COMPATIBILITY.md).
+- **Only the photos are missing?** See [Photos on the map](#photos-on-the-map).
+
+Still nothing? Write in the [issues](../../issues) or on [Discord](https://discord.gg/26dbM7gAdu), and add the log: `mods\Local-interactives\local-interactive.log`. If there is no such file, the game did not load the mod at all: say so, and which port you use.
+
+### Linux (PengVIn)
+
+It uses parts of the Linux port by [p3lusa](https://github.com/p3lusa/Local-Interactive). Thank you!
+
+**First time**
+
+1. Close the game and copy your saves somewhere safe.
+2. From the [latest release](../../releases/latest), download `linux-local-interactive-<version>.zip` and, for the photos, `local_achievements.pak`.
+3. Unzip it and put the whole folder `Local-Interactive` into your PengVIn mods folder. It is set in the PengVIn Launcher, in the **Mods** tab, and is usually `~/.local/share/PengVIn/mods`.
+4. Put `local_achievements.pak` into that `Local-Interactive` folder, next to `liblocal_interactive.so`. Everything else works without it.
+5. In the **Mods** tab, switch **Local-Interactive** on. New mods are off at first.
+6. Start the game and load a save.
+
+**Does it work?** Press **F7** or the Xbox / PS button on your pad: the list opens over the game. The first time, a welcome window comes by itself.
+
+**Update from 6.0.0 or later**
+
+1. Close the game.
+2. Copy the new `Local-Interactive` folder over the old one and let it replace the files. Keep the folder's name: PengVIn keeps your progress and settings by it.
+3. Start the game.
+
+Your progress and settings are in `.pengvin/data/Local-Interactive`, inside the mods folder. Do not delete it.
+
+**Remove it**
+
+Switch the mod off in the **Mods** tab, or delete the folder `Local-Interactive`. Your progress stays in `.pengvin/data/Local-Interactive` until you delete that too.
+
+**It does not show?**
+
+- Check that the mod is on in the **Mods** tab, then start the game again: a change there counts from the next start.
+- Check the folders: it must be `mods/Local-Interactive/mod.toml`, not `mods/Local-Interactive/Local-Interactive/mod.toml`.
+- If you also have p3lusa's own port installed, switch one of the two off.
+- If F7 does nothing, another mod may use that key. Try the pad's button, and choose another key in the settings.
+- Still nothing? Open an [issue](../../issues) and attach `.pengvin/logs/Local-Interactive.log` from the mods folder.
+
+The game does not stand still behind the window there, the picture behind it is not blurred, there is no page for a second screen, and the mod takes no photos of its own. Its code is in the branch [`linux-pengvin`](../../tree/linux-pengvin).
+
+## What's new in 7.0.0
+
+![Local-Interactive 7.0.0: over 10,800 places, and what is new](assets/gallery-32-new-in-7.png)
+
+**Please update from 6.0.0: it had two serious bugs.** On some ports they made the mod, or the game, hard to use.
+
+- **Fixed:** on the native ports, a pad moved the mod's list and the game at the same time. Now the game gets nothing from the pad while the mod's list, menu or map filter is open.
+- **Fixed:** the mod's icons were missing on the game's map and the GPS did nothing where another mod had changed how the game reads the pad's sticks. Where the game does not answer the mod at all, the mod draws its icons itself.
+- **Fixed:** with the menu on a second screen, a click in it could leave the pad working in the menu and in the game at once. Now only one of them has it, and the menu shows which button brings you back to it.
+- **Fixed:** the game's sounds, such as screeching tires, no longer go on while the menu is open.
+- **Fixed:** next to you, the game's own sign for an ATM or a shop no longer has ours on top of it. The photo and the description still show when you point at it.
+- **Fixed:** icons no longer float over the game's map at places high up, or show on their own while the minimap is hidden.
+- **Fixed:** the criminal profiles of Jason and Lucia were missing from the statistics early in the story.
+- **Fixed:** the teleport could put you inside a container. Now you always stand beside the place, where you can walk away.
+- **Fixed:** with the checklist ticking by itself, the mod could keep searching through all of the game's memory, which cost some FPS and RAM in long sessions.
+- **Fixed:** on LMB, the icons and the F7 menu now show up about 20 seconds after the game starts instead of 3 minutes.
+- **Fixed:** loot boxes fixed to a wall now tick themselves too, also those you opened before.
+- **More reliable automatic ticking:** old data left in the game's memory can no longer tick things you haven't done (thanks to [p3lusa](https://github.com/p3lusa/Local-Interactive)).
+- **Note, route and teleport on the game's own map.** Point at an icon there and press **View / Create** (or **N**): write a note, put the place on your route, or teleport to it if you turned that on. The mod's map now says so with a button of its own over the card, instead of three small dots.
+- **A clearer filter on the game's map.** It is laid out like the list in the mod's window, a line at its foot says what the chosen row does, and a grey row tells you why it is grey. **Search** it by name (**Ctrl+F**, or **Y / Triangle** with an on-screen keyboard), and **N**, **E** and **C** work on the place you point at while it is open.
+- **Your route starts by itself.** Put a place on your route on the game's map, and you are guided there at once.
+- **Settings in clearer groups.** The look of the icons and windows is under Customization, and the map, the notices and the checklist each have a part of their own. **Icon visibility** goes all the way down to 0%.
+- **Better GPS has its own tab**, right after the map. Arrows on the road, turn signals, minimap zoom and the rest moved there from the settings.
+- **Places on the compass.** The nearest places you still need are over the game's compass too, each the way it is. They show only while the game's compass does, and have a switch of their own in the settings.
+- **The menu on a second screen is a window of its own** and stays there while you play. The menu button, or a click in it, gives it the pad, and the same button gives it back to the game. Move it, minimize it or close it like any other window, or give it the whole screen: **F11**, or the button at the foot of the menu.
+- **How many players have it.** Every achievement shows what share of players has it, and the rare ones are marked. The figures are from mid-December 2026 and do not change by themselves, as the mod uses no internet.
+- **Over 1,800 new places**, in all 14 languages, among them over 400 yellow loot boxes, over 350 random encounters, stashes and easter eggs, and weapons and tools, diving gear, clothes to find and parachutes, each with its own icon. Over 280 older places have the description they lacked, and over 400 stand closer to where they should.
+- **Heatmaps and animals.** All heatmaps are in a group of their own in the filter of the mod's map. Animals can be shown there as points as well: 243 species and almost 191,000 spots, off until you turn them on. They are not counted among the places or in any percentage. Every animal has its own icon in every look, and the rare and unique ones have a coloured frame.
+- **Clearer icons.** Every icon has a background now, and its shape tells missions, races, gangs and police apart. Police, hospitals and fire stations have icons of their own, SCOOP containers are easy to spot, and the pixel art look is sharper.
+- **Background patterns on the game's map, too.** The palms and the others are now also under the mod's filter, cards and lists there, and under the Nearby card.
+- **Fuel pumps**: nearly 400 single ones, at gas stations and elsewhere, as a kind of their own next to the gas stations. Off until you turn them on in the map's filter.
+- **Your own photos** (off by default, Windows 11 only): when you pick up or finish something, the mod can save a picture of the game and show it on that place's card. It stays on your PC, up to the size you choose. **Make a copy of your photo to send** makes one signed with the place's name and opens its folder, so you can send it, for example on Discord. The mod itself sends nothing anywhere.
+- **Copies of the last five days.** On each day you play, the mod copies your progress. When you restore, you choose the day, and what you had just before can always be had back.
+- **Profiles and their dated copies are now on one page, Progress saves:** every profile is always listed, each has its own Switch, Rename and Delete buttons, and the copies of the last five days are under the one in use.
+- **A file for other programs.** Which places you have done is now also in `mods\Local-interactives\progress.txt`, so that a launcher or another tool can show your progress. It stays on your PC. See [what is in it](#files). Thank you to [isaac-btw](https://github.com/isaac-btw) for the idea and the first version!
+- **Linux comes out together with Windows**, with everything that is new here except your own photos. It uses parts of the Linux port by [p3lusa](https://github.com/p3lusa/Local-Interactive). Thank you! See [Linux](#linux-pengvin).
+- **Larger photos.** Over 1,000 of the small ones are now large, and about 9,100 places have a photo. The larger ones are in the new photo pack.
+- **Better with other mods.** See [which ones work with Local-Interactive](COMPATIBILITY.md), and what to do when two of them get in each other's way.
+- **The log has the mod's name now**: `local-interactive.log`. The old `local_achievements.log` is removed by itself. The file with your settings and ticks keeps its name.
+- **A smaller notice** when something is ticked, and the tutorial in the settings is now called **Guide**.
+- **There is a [Discord](https://discord.gg/26dbM7gAdu) now**, for questions, ideas, and photos that help the map grow. The window with what's new has a code that takes your phone straight there. Discord, Fluxer or just GitHub? [Vote in the poll](https://github.com/Kindeeer/Local-Interactive/discussions/18).
+
+| | |
+|---|---|
+| ![A note, your route or a teleport on the game's own map](assets/gallery-30-map-actions.png) | ![The animals on the mod's map](assets/gallery-31-animals.png) |
+
 ## What's new in 6.0.0
 
 - **Eight looks for the icons and the windows**: Cyberpunk, Pixel art, Brutalism, Sunset, Comic, Stamp, Glass and Minimal. The usual one stays until you pick another. Make the icons smaller or larger (70% to 150%) and more or less see-through, and choose how many show on the minimap: 5, 10, 20 or all that fit.
-- **Better GPS.** Arrows on the road, turn signals that blink by themselves, minimap zoom and a route your way. All of it is off until you turn it on in the settings.
+- **Better GPS.** Arrows on the road, turn signals that blink by themselves, minimap zoom and a route your way. All of it is off until you turn it on in its tab.
 - **More ticks itself.** Loot boxes, SCOOP crates, safes, laboratories and bottles are ticked once you have emptied them, also the ones you opened before you had the mod. Gym memberships and some encounters tick themselves, too.
 - **Album.** Everything there is to find, as pictures: grey until you have it, then in color.
 - **Areas and progress.** Show only the areas you choose and see how much of them is done. A small panel over the map can count it, too.
@@ -61,7 +205,7 @@ No account, no internet, no ads. Your saves are never touched.
 - **The mod's achievements can be turned off** in the settings, if your port already has its own. The checklist and the map stay, and your progress is kept.
 - **A sound when you find something.** Six to choose from, or switch it off.
 - **Fixed:** the mod's icons no longer cover the lists the game's map opens on its left.
-- **On Linux, too**, as a test version. See [Linux](#linux-test-version).
+- **On Linux, too**, as a test version. See [Linux](#linux-pengvin).
 
 | | |
 |---|---|
@@ -115,7 +259,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 - **Icons on the map you open in the game**: collectibles, secrets, shops, animals, vehicles, weapons and more. What the game marks itself is not doubled.
 - **Point at an icon** and its card shows the photo, the name and the description.
 - **The cursor finds them**: it is drawn to an icon, and one button sets the route there.
-- **On the minimap too**: the nearest places you still need, while you drive or walk.
+- **On the minimap too**: the nearest places you still need, while you drive or walk. And over the game's compass, while it is on.
 - **A filter on the game's map**: choose there which kinds of places show. The minimap goes by it too, and so does the mod's own map, unless you turn off *One filter for both maps*. **F7** or the pad's button opens it, and Arrange on screen moves it.
 - **You choose the map**: the mod's map, the game's map or both (**Places on the map** in the settings). It starts on both.
 - **It fits your game**: the icons, cards and texts follow the sizes set in the game, and wide screens (21:9, 32:9) are supported.
@@ -217,7 +361,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 - **Mission names stay hidden** until the one before is done, so the list does not spoil the story. It can be turned off.
 - **Things that can be missed** have a red **!**.
 - **Sound styles**: the built-in chime, Xbox style (three sounds, by the achievement's points: under 20, 20 to 39, 40 and more), PS4 style, PS5 style (with its own sound for the last one), Steam style and Steam style 2. A style plays as you choose it.
-- **A welcome window** on the first start: how to open the list, the notice style, the colour and the sound. It comes back from the settings (Tutorial).
+- **A welcome window** on the first start: how to open the list, the notice style, the colour and the sound. It comes back from the settings (Guide).
 - **Settings in groups**: Controls, Customization, Sound, General and Other.
 - **The map**, a new tab: one list on the left, the map on the right, show all or hide all, photos of places, and an arrow where you stand.
 - **The game pauses** while the page is open, with the game blurred behind it.
@@ -257,52 +401,9 @@ The styles are the mod's own drawings: no logos or console artwork.
 | ![The map](assets/gallery-10-map.png) | ![The checklist](assets/gallery-11-checklist.png) |
 | ![The welcome tour](assets/gallery-17-welcome.png) | ![What's new, after an update](assets/gallery-18-whats-new.png) |
 
-## Install
-
-Each [release](../../releases/latest) has two files:
-
-| File | What it is | Size |
-|---|---|---|
-| `local-interactive-<version>.zip` | **The mod** | about 25 MB |
-| `local_achievements.pak` | **The photos** of the places on the map | about 380 MB |
-
-### First time
-
-1. Close the game.
-2. Unzip `local-interactive-<version>.zip` into the folder you start the game from (the one with the `mods` folder), so that you have `mods\local_achievements.dll`.
-3. For the photos, put `local_achievements.pak` next to it, in `mods`. Everything else works without it.
-4. Start the game, load a save and press **F7**.
-
-### How to update
-
-1. Close the game.
-2. Unzip the new `local-interactive-<version>.zip` into the same folder and let it replace `mods\local_achievements.dll`.
-3. Start the game. The *What's new* window shows once, and that's it.
-
-You need `local_achievements.pak` again only when the release notes say so. The ones of **5.0.0** and **5.1.0** work with 6.0.0. The one of 5.1.0 only saves about 330 MB on the disk.
-Coming from **4.2.0 or older**, take both files: the photo pack of those versions does not work with the new ones.
-If your old `local_achievements.pak` is in `mods\Local-interactives\`, delete that one file.
-
-Do not delete the folder `mods\Local-interactives`: your progress, settings and ticks are in it, and they stay.
-
-Play in **borderless window** mode: the overlay is a window over the game and may not show in exclusive fullscreen.
-
-To turn it off, delete `mods\local_achievements.dll` (and `local_achievements.pak`).
-
-### Linux (test version)
-
-There is a file for **PengVIn** on Linux: `local-interactive-<version>-linux-test.zip`. It was never run on a real Linux computer, so expect bugs and copy your saves first. If you try it, please tell me in the [issues](../../issues) how it went.
-
-1. Close the game.
-2. Put the folder `Local-Interactive` from the zip into the mods folder that is set in the PengVIn Launcher (the *Mods* tab).
-3. For the photos, put `local_achievements.pak` into that folder, next to `liblocal_interactive.so`.
-4. Switch the mod on in the Launcher (new mods are off), start the game, load a save and press **F7**.
-
-The game does not stand still behind the window there, the picture behind it is not blurred, and there is no page for a second screen. Its code is in the branch [`linux-pengvin`](../../tree/linux-pengvin).
-
 ## Photos on the map
 
-The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 380 MB).
+The photos of places are in a separate file, the **photo pack** (`local_achievements.pak`, about 440 MB).
 It is a file of its own on the release page and belongs in the same `mods` folder as the DLL (`mods\Local-interactives\` works too):
 
 ```
@@ -314,7 +415,7 @@ Without it everything works, the map too; only the places have no photos.
 
 **Still no photos?** The page's header shows *Photo pack not found*. Check that the file is named exactly `local_achievements.pak`
 (Windows may hide the `.pak`), that it is in the folder named above, and that it is not the one of 4.2.0 or older.
-The log `mods\Local-interactives\local_achievements.log` says where the mod looked and why it did not use a pack.
+The log `mods\Local-interactives\local-interactive.log` says where the mod looked and why it did not use a pack.
 
 ## Controls
 
@@ -329,12 +430,12 @@ The log `mods\Local-interactives\local_achievements.log` says where the mod look
 | Settings | the gear | X | Square |
 | Back | Esc | B | Circle |
 
-**On the game's own map**: point at an icon for its card, and the game's own button for a destination sets the route there. **Square / X / C** marks the place as complete or takes the mark back, **Triangle / Y / E** opens its details. F7 or the pad's button opens the filter.
+**On the game's own map**: point at an icon for its card, and the game's own button for a destination sets the route there. **Square / X / C** marks the place as complete or takes the mark back, **Triangle / Y / E** opens its details, and **View / Create / N** a list with your note, your route and the teleport (if it is on). F7 or the pad's button opens the filter.
 
 On the mod's map the sticks move and the triggers zoom; the prompts at the bottom of the page show every key and button.
 In the search box letters type; elsewhere they are the page's keys. A click anywhere outside the box leaves it.
 
-**On another monitor** (chosen under Monitor in the settings): F7 or the pad's button shows the list there while you keep playing; the game does not stop. Pressed again, the keys and the pad steer the list (the game goes on, your character stands still), and once more closes it. Esc / B / Circle gives the controls back to the game, and the list stays on the other screen with the map going along. The mouse works on it too (while you play, only where the game does not hold the mouse), and a right click closes it.
+**On another monitor** (chosen under Monitor in the settings): the list has a window of its own there, which opens by itself and stays while you play. F7 or the pad's button, or a click in it, gives the list the keys and the pad (the game goes on, your character stands still). The same button, or Esc / B / Circle, gives them back to the game, and the map goes along. The mouse works on it too, while you play only where the game does not hold it. Move the window where you like, or give it the whole screen and take it back: F11 while the list has the keys, or the button at its foot. Minimize it, or close it with its X: F7 or the pad's button brings it back. To have no window there, set Monitor back to the game's screen.
 
 **Arrange on screen** (in the settings): drag with the mouse, or Tab to pick and the arrows to move; Del puts the chosen one back, Esc is done. On a pad: the shoulder buttons pick, the d-pad or the left stick moves.
 
@@ -351,11 +452,22 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. Nearly 
 - **Route** and **Tour**, over the places of a line: the way to the nearest one still missing is set by itself, then to the next one, until nothing is left (Route) or for the 5 to 20 nearest (Tour, as long as you set it). **Skip** leaves one out.
 - **Closest to done** and **Nearby** over the lists: what is nearest its end, and what is close to you, with a button that guides there.
 
+### What ticks itself and what you tick by hand
+
+Out of 10,867 places, about 5,400 tick themselves and about 2,600 are ticked by hand. The rest (shops, ATMs, bus stops, fuel pumps, parked vehicles...) are only there to find. It makes no difference whether the icons are shown or hidden.
+
+- **By itself:** everything on the 100% checklist apart from a few places, so missions, cards, flamingos, WAiNK, doubloons, stunt jumps, robberies, standout vehicles and more. Also loot boxes, SCOOP containers, most safes, Kitty Litter Labs, most meteorites, and a few random encounters and gyms.
+- **By hand:** stashes, weapons and tools, parachutes, diving gear, clothes to find, keypad doors, Kirk's Effigies, and most random encounters, easter eggs and gyms. The game does not tell the mod about these. They say **Mark it yourself** on the map.
+- **Safes:** one ticks itself only if you empty it while the mod is running. A few unusual kinds are always ticked by hand.
+- **Cards:** each one is ticked right away, but a notice comes only when its set is complete.
+
+Want to tick everything yourself? Settings, **Checklist progress**, **Ticked by hand**.
+
 ## The map
 
 - Collectibles, places, missions, shops and services, and where animals and vehicles are most often found.
-- Photos of most places (over 8,200 of over 8,600), numbered places, the districts' names, and an arrow where you are.
-- The icons: services grey, collectibles coloured, what is done faded with a tick, a clock on places that come back.
+- Photos of most places (about 9,100 of over 10,800), numbered places, the districts' names, and an arrow where you are.
+- The icons: each with a coloured background whose shape tells its kind, what is done faded with a tick, a clock on places that come back.
 - A place's card: its photo, a hint, what is near it and where it is (on a roof, underwater...). Tags say **Mark it yourself** or **Comes back**.
 - Timers for places that come back (stores, banks, gang operations, cash machines): they start as the game counts a robbery, or by hand.
 - The unique weapon variants: where each one is and how to get it, and the gun shops that sell a weapon. Vehicles and weapons have a rating.
@@ -369,7 +481,7 @@ Works with Xbox pads, DualSense and DualShock 4, over USB and Bluetooth. Nearly 
 
 ## Settings
 
-Open the page and choose the gear. The settings are in groups: Controls, Window, Customization, Sound, General, Hints & progress and Other.
+Open the page and choose the gear. The settings are in groups: Controls, General, Window, Customization, Map, Notices & hints, Sound, Checklist, Cheats and Other.
 
 - **Keybinds**: what each key and button does, with a page for the keyboard and mouse and one for the controller. The page opens with a key alone or with Ctrl, Shift or Alt, and on the pad with the Xbox / PS button or 2-3 buttons held together.
 - **Window size and position**, and **Arrange on screen**: the notices, Nearby, the summary, the guide arrow, the map filter and the list window, where you put them.
@@ -380,14 +492,15 @@ Open the page and choose the gear. The settings are in groups: Controls, Window,
 - **Sound style** and the **sound of a find** (each plays as you choose it) and **volume**, or no sound.
 - **Language**: the game's, Windows', or one you pick.
 - **Checklist**: read by itself, on a button, or by hand; hide mission names.
-- **Checklist notices**, the **summary at start**, the **Nearby** card and how far it looks, and the **checklist view** (simple or full).
+- **Checklist notices** and how large they are (60 to 150%), the **summary at start**, the **Nearby** card and how far it looks, and the **checklist view** (simple or full).
 - **The mod's achievements**: their list, notices and sounds, on or off. Off, the checklist and the map stay and your progress is kept.
 - **Edit achievements**: tick achievements yourself on their list, or take a tick back. Off by default; it changes only what the mod keeps.
 - **Places on the map**: on the mod's map, on the game's, or on both; **One filter for both maps**; and **Places on the minimap**.
-- **Icons**: their look (nine to choose from), their size and opacity on every map, how many are on the minimap, and how many things a tour goes through.
+- **Icons**: their look (nine to choose from), their size and visibility (down to 0%) on every map, how many are on the minimap, and how many things a tour goes through.
 - **Background pattern**: a drawing under the list. Off by default.
 - **Mark it on the game's map**: a place you are guided to is set as the destination in the game. Off: the mod's arrow shows the way instead.
-- **Back up** your progress, what you ticked by hand and the map's layers, and **restore** the last copy.
+- **Progress saves**: your profiles, each with its own ticks and notes and its own buttons (Switch, Rename, Delete), and under the one in use the copies of its progress, which you can **restore**. The mod makes one on each day you play and keeps the last five days, so you choose the day, and you can make one yourself. What you had just before a restore can be had back, too.
+- **Your photos** (off by default, Windows 11 only): when you pick up or finish something, the mod saves a picture of the game in `mods\Local-interactives\photos`, up to the size you choose, and shows it on that place's card. Nothing is sent anywhere: **Make a copy of your photo to send** only makes a signed copy and opens its folder.
 
 ## Languages
 
@@ -420,8 +533,11 @@ Something sounds wrong in your language? Open an issue.
 
 | File | What |
 |---|---|
-| `mods\Local-interactives\local_achievements.txt` | Everything the mod keeps: your progress, settings, checklist ticks, timers, the last sessions and copies of your progress, each in its own part (`[[achievements.ini]]`, ...). |
-| `mods\Local-interactives\local_achievements.log` | What the mod did in the last run. Send it with a bug report. If the folder cannot be made, it is in `%TEMP%`. |
+| `mods\Local-interactives\local_achievements.txt` | Everything the mod keeps: your progress, settings, checklist ticks, timers, and the last sessions, each in its own part (`[[achievements.ini]]`, ...). |
+| `mods\Local-interactives\local-interactive.log` | What the mod did in the last run. Send it with a bug report. If the folder cannot be made, it is in `%TEMP%`. |
+| `mods\Local-interactives\progress.txt` | What you have done, for other programs: the key of each place, a tab, and `game` (the game says so) or `own` (ticked by you or the mod). The keys are those in [`places.txt`](crates/larp-achievements/src/map/places.txt). Written once the save is read whole, and never read by the mod. Loot boxes, stashes, safes and most random encounters are in it only if you or the mod ticked them: the game does not tell which ones are done. |
+| `mods\Local-interactives\backups\` | Copies of your progress: one for each of the last five days you played, and what you had before a restore. |
+| `mods\Local-interactives\photos\` | Your own photos of places, if you turned them on. |
 | `mods\local_achievements.pak` | The photos of places (or in `mods\Local-interactives\`). |
 
 The map, its icons, the names and the sounds are inside the DLL.
@@ -453,7 +569,7 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `minimap_most` | how many icons on the minimap: `1` to `50`, or `all` |
 | `icon_theme` | `usual`, `cyberpunk`, `pixelart`, `brutalism`, `sunset`, `comic`, `stamp`, `glass` or `minimal` |
 | `icon_size` | percent, `70` to `150` |
-| `icon_opacity` | percent, `30` to `100` |
+| `icon_opacity` | percent, `0` (no icons) to `100` |
 | `tour_length` | how many things, `5` to `20` |
 | `same_filter` | `on` (both maps show the same kinds), `off` (each has its own filter) |
 | `places_drawn_by` | `game`, or `mod` if the icons on the game's map look wrong for you |
@@ -462,6 +578,7 @@ The map, its icons, the names and the sounds are inside the DLL.
 | `achievements` | `on`, `off`: the mod's own achievements, with their tabs, notices and sounds |
 | `edit_achievements` | `on`, `off`: achievements can be ticked by hand |
 | `popup_lines`, `session_summary`, `nearby` | `on`, `off` |
+| `popup_lines_size` | percent, `60` to `150` |
 | `nearby_range` | metres, such as `300` |
 | `checklist_view` | `simple`, `full` |
 | `checklist_closest`, `checklist_nearby` | `on`, `off` |
@@ -482,7 +599,7 @@ No. The mod draws only while something of it is on the screen, reads your progre
 - Your port has achievements of its own? Turn off **The mod's achievements** in the settings, so that nothing shows twice.
 - With DLSS frame generation on, the game may stutter for up to about a second after you close the list.
 - Not yet seen working: billiards, golf and medals lines, and a race actually won. After a second save is loaded in one session, vehicles, weapons and animals show after the game's next save.
-- The photo pack is large (about 380 MB); it can be left out, and the map works without it.
+- The photo pack is large (about 440 MB); it can be left out, and the map works without it.
 - Some antivirus programs may flag the DLL, as they do with many mods that work inside a running game. The SHA-256 of each release is in its notes, and the whole code is here.
 - If the Xbox button opens the Xbox Game Bar as well, turn that off in Windows: Settings → Gaming → Game Bar → "Open Game Bar using this button on a controller".
 - Exclusive fullscreen may hide the overlay.
@@ -508,6 +625,9 @@ The DLL is `target\release\local_achievements.dll`. GitHub Actions builds it on 
 - **skuza** (GPL-3.0-or-later): `crates/larp-formats` (its `gfx` part) and `crates/larp-opus` are skuza's work, used unchanged.
 - **zorde23**: reading the progress from the game's report.
 - **Lucy (Amzi-01)**: the notice, list and chime design.
+- **[p3lusa](https://github.com/p3lusa/Local-Interactive)** (p3lu): the Linux port that the Linux version uses parts of, and the idea of leaving out old data in the game's memory.
+- **[isaac-btw](https://github.com/isaac-btw)**: the progress file for other programs.
+- Some locations come from [Leonida Collectibles](https://github.com/GiggleX/LeonidaCollectibles) by **GiggleX** (GPL-3.0).
 - [libopus](https://opus-codec.org) by Xiph.Org and others (BSD-3-Clause, `third-party/opus-1.5.2/COPYING`).
 - [rav1d](https://github.com/memorysafety/rav1d) by VideoLAN, the dav1d authors and the Internet Security Research Group (BSD-2-Clause, `third-party/rav1d-1.1.0/COPYING`).
 - [gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) by **NotHGM** (MIT): the numbers of the game's own labels for the standout vehicles and the weapons' unique variants.

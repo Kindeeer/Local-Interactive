@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use crate::paint::{self, Canvas, Rgb, mix};
-use crate::{IconTheme, Palette, pal};
+use crate::{Config, IconTheme, Palette, accent_of, pal, pattern};
 
 thread_local! {
     /// The theme painted in from now on (on this thread).
@@ -268,6 +268,37 @@ pub(crate) fn ground_in(c: &mut Canvas, (x0, y0, x1, y1): (f32, f32, f32, f32), 
     }
 }
 
+/// What the windows over the game's map are painted in: another, and they are
+/// painted anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dress {
+    theme: IconTheme,
+    pattern: pattern::Pattern,
+    accent: Rgb,
+}
+
+pub(crate) fn dress(c: &Config) -> Dress {
+    Dress {
+        theme: c.icon_theme,
+        pattern: c.pattern,
+        accent: accent_of(c),
+    }
+}
+
+/// Fills all of `c`, a window over the game's map painted at scale `k`, as
+/// the page's ground is: the pattern where one is on, else the theme's.
+pub(crate) fn window(c: &mut Canvas, k: f32) {
+    let all = (0.0, 0.0, c.w as f32, c.h as f32);
+    window_in(c, all, k);
+}
+
+/// The same of a part of it only (over what went on under that).
+pub(crate) fn window_in(c: &mut Canvas, part: (f32, f32, f32, f32), k: f32) {
+    if !pattern::window(c, part, k) {
+        ground_in(c, part, k);
+    }
+}
+
 /// What of `px`, `size` large, is the bare page becomes what is on `on` at
 /// `(x, y)`, where it is to be laid.
 pub(crate) fn see_through(on: &mut Canvas, (x, y): (f32, f32), size: (u32, u32), px: &mut [u32]) {
@@ -511,6 +542,24 @@ pub(crate) fn card(w: f32, h: f32, r: f32, k: f32, edge: Rgb, body: Rgb) -> Opti
     Some(c)
 }
 
+/// The same with `pattern` on it, where that is one.
+pub(crate) fn patterned_card(
+    (w, h): (f32, f32),
+    r: f32,
+    k: f32,
+    pattern: pattern::Pattern,
+) -> Option<Canvas> {
+    let (edge, body) = (pal().pill_edge, pal().pill);
+    let mut c = Canvas::new(w as u32, h as u32)?;
+    if !pattern::card(&mut c, k, pattern, body) {
+        return card(w, h, r, k, edge, body);
+    }
+    if !worn() {
+        c.outline(r, 1.5 * k, edge);
+    }
+    Some(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +600,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// On a window over the game's map every pattern leaves the words read, in
+    /// each theme and look, and a part painted again is as it was.
+    #[test]
+    fn a_window_with_a_pattern_is_read() {
+        let (mut least, mut near) = ([f32::MAX; 3], [f32::MAX; 3]);
+        for theme in IconTheme::ALL {
+            for pattern in pattern::Pattern::all().skip(1) {
+                let c = Config {
+                    icon_theme: theme,
+                    pattern,
+                    ..Config::default()
+                };
+                crate::use_list_look(&c);
+                let mut cv = Canvas::new(330, 620).unwrap();
+                window(&mut cv, 1.0);
+                let whole = cv.words().to_vec();
+                let page = packed(pal().page);
+                let on = whole.iter().filter(|&&p| p != page).count();
+                assert!(on * 50 > whole.len(), "{theme:?} {}", pattern.name());
+                cv.rect(20.0, 0.0, 330.0, 40.0, [1, 2, 3]);
+                window_in(&mut cv, (20.0, 0.0, 330.0, 40.0), 1.0);
+                assert!(cv.words() == &whole[..], "{theme:?} {}", pattern.name());
+                // (Some of them, and of those much alike one.)
+                let words = |whole: &[u32], [white, muted, subtle]: [Rgb; 3]| {
+                    let grounds: std::collections::BTreeSet<u32> =
+                        (whole.iter().step_by(13)).map(|p| p & 0xf8_f8f8).collect();
+                    [white, muted, subtle].map(|rgb| {
+                        (grounds.iter())
+                            .map(|&back| apart(rgb, hex(back)))
+                            .fold(f32::MAX, f32::min)
+                    })
+                };
+                let p = pal();
+                let is = words(&whole, [p.white, p.muted, p.subtle]);
+                least = std::array::from_fn(|i| least[i].min(is[i]));
+                // The card of what is nearby, in the notices' looks too.
+                for look in [
+                    crate::NoticeTheme::Own,
+                    crate::NoticeTheme::Xbox,
+                    crate::NoticeTheme::PlayStation,
+                    crate::NoticeTheme::Minimal,
+                    crate::NoticeTheme::Glass,
+                ] {
+                    let c = Config {
+                        theme: look,
+                        ..c.clone()
+                    };
+                    crate::use_card_look(&c);
+                    let p = crate::corner::card_words(&c);
+                    let mut cv = Canvas::new(380, 190).unwrap();
+                    assert!(pattern::card(&mut cv, 1.0, pattern, p.pill));
+                    let is = words(cv.words(), [p.white, p.muted, p.subtle]);
+                    near = std::array::from_fn(|i| near[i].min(is[i]));
+                }
+            }
+        }
+        assert!(least[0] >= 7.0 && least[1] >= 4.5, "{least:?}");
+        assert!(least[2] >= 3.0, "{least:?}");
+        assert!(near[0] >= 7.0 && near[1] >= 4.5, "{near:?}");
+        assert!(near[2] >= 3.0, "{near:?}");
+        crate::use_list_look(&Config::default());
     }
 
     /// The usual theme changes nothing.

@@ -112,16 +112,14 @@ pub(super) fn paint(
     let lang = d.config.lang;
     let accent = accent_of(&d.config);
     let (w, view) = (c.w as f32, c.h as f32 / k);
-    // Where this is.
-    let f = paint::font(15.0 * k, 600);
-    let (t, cy) = (words(lang).settings.to_uppercase(), 17.0 * k);
-    c.text(4.0 * k, small_top(cy, f), &t, f, pal().muted);
-    let mut x = 4.0 * k + c.width(&t, f) + 9.0 * k;
-    c.text(x, small_top(cy, f), "›", f, pal().muted);
-    x += c.width("›", f) + 9.0 * k;
     let title = checklist::text(lang, "@gps").0.to_uppercase();
     let bold = paint::font(15.0 * k, 700);
+    let (x, cy) = (4.0 * k, 17.0 * k);
     c.text(x, small_top(cy, bold), &title, bold, accent);
+    let f = paint::font(15.0 * k, 400);
+    let x = x + c.width(&title, bold) + 14.0 * k;
+    let about = c.fitted(checklist::word(lang, "@wa_gps"), f, w - x);
+    c.text(x, small_top(cy, f), &about, f, pal().muted);
 
     // The settings, on their own canvas (they may scroll).
     let left_w = (w * 0.5).round();

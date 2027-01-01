@@ -57,7 +57,12 @@ pub(crate) fn write() -> bool {
     let Some(folder) = folder() else {
         return false;
     };
-    let path = folder.join(format!("{PREFIX}-{}.txt", stamp(0)));
+    // (Another of the same second is not written over: it may be all there is
+    // of a profile that is gone.)
+    let named = |on| folder.join(format!("{PREFIX}-{}.txt", stamp(on)));
+    let Some(path) = (0..60).map(named).find(|path| !path.exists()) else {
+        return false;
+    };
     let mut parts = vec![(FILE.to_owned(), format_file(&progress()))];
     parts.extend(checklist::copy_text().map(|text| (checklist::FILE.to_owned(), text)));
     parts.push((own::COPY.to_owned(), own::copy_text()));
@@ -87,6 +92,11 @@ fn carried(text: &str) -> Option<Carried> {
     if !first.starts_with(KNOWN) {
         return None;
     }
+    in_parts(text)
+}
+
+/// The same of a text known to be one, or a copy (`copies`).
+pub(crate) fn in_parts(text: &str) -> Option<Carried> {
     let mut out = Carried::default();
     for (name, text) in store::parts(text) {
         match name.as_str() {
@@ -108,7 +118,7 @@ pub(crate) fn read(path: &Path) -> bool {
         tracing::warn!(from = %path.display(), "achievements: not one of ours, or damaged; not imported");
         return false;
     };
-    let done = back_up().is_some() && put_back(carried);
+    let done = copies::keep(copies::Kind::Before).is_some() && put_back(carried);
     if done {
         tracing::info!(from = %path.display(), "achievements: progress imported");
     }

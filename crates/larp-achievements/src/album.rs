@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 use super::checklist::{self, Had};
 use super::checklist_page::{self, CARD, Row, Span, card, tick_box};
-use super::map_page::{self, Blob, wrapped};
+use super::map_page::{self, wrapped};
 use super::{
     Board, BoardData, Filter, Item, Lang, NAV_BACK, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT,
     NAV_UP, Place, Press, accent_of, board_open_now, folded, glyphs, layout, map, pack, paint, pal,
-    press, pressed_glyph, show_board, small_top,
+    photos, press, pressed_glyph, show_board, small_top,
 };
 
 /// A thing of the album: a place of the map (where it is), an animal, a
@@ -169,12 +169,16 @@ impl Thing {
     /// it that one tells nothing of where it is, and shows for a circle too.
     fn photos(self) -> Vec<usize> {
         match self {
-            Thing::Place(p) if map::secret(p) || !pack::has_pack() => Vec::new(),
+            Thing::Place(p) if map::secret(p) => Vec::new(),
             Thing::Place(p) => {
                 let all = map::photos_of(p);
-                let first = face(p).filter(|f| f.1 || all.contains(&f.0)).map(|f| f.0);
-                let others = all.iter().copied().filter(|&i| Some(i) != first);
-                first.into_iter().chain(others).collect()
+                // (The player's own before any.)
+                let mine = all.first().copied().filter(|&i| photos::place(i).is_some());
+                let first = face(p)
+                    .filter(|f| pack::has_pack() && (f.1 || all.contains(&f.0)))
+                    .map(|f| f.0);
+                let others = (all.iter().copied()).filter(|&i| Some(i) != first && Some(i) != mine);
+                mine.into_iter().chain(first).chain(others).collect()
             }
             Thing::Met(m) => map_page::shown(map::data().species[m].photo)
                 .into_iter()
@@ -635,7 +639,7 @@ fn thumb(key: Key) -> Option<Arc<Vec<u32>>> {
 }
 
 fn read((photo, w, h): Key) -> Vec<u32> {
-    map_page::read_photo(map_page::blob(Blob::Photo(photo)))
+    map_page::photo_anew(photo)
         .map(|p| p.covering(w as f32 / h.max(1) as f32).resized(w, h))
         .unwrap_or_default()
 }
@@ -682,6 +686,14 @@ fn ask() {
             }
         }
     });
+}
+
+/// The player's own photos are others now.
+pub(crate) fn own_photos_changed() {
+    let own = |key: &Key| photos::place(key.0).is_some();
+    let mut t = thumbs();
+    t.ready.retain(|(key, _)| !own(key));
+    t.wanted.retain(|key| !own(key));
 }
 
 /// The pictures go as the page closes.
@@ -733,6 +745,7 @@ fn thing_card(
         let w = (ph * 16.0 / 9.0).min(pw).round();
         let left = (px + (pw - w) / 2.0).round();
         map_page::put_photo(c, i, (left, py, left + w, py + ph), 8.0 * k);
+        map_page::own_label(c, &d.config, i, (left, py), 1.1 * k);
         if n > 1 {
             let (r, cy) = (17.0 * k, py + ph / 2.0);
             for (at, way) in [(0, -1.0), (1, 1.0)] {
@@ -827,6 +840,13 @@ fn thing_card(
         }
         y += 5.0 * k;
     };
+    // (Whose photo it is, and how it is sent to somebody.)
+    if photos
+        .get(photo)
+        .is_some_and(|&i| crate::photos::place(i).is_some())
+    {
+        say(c, checklist::word(lang, "@photo_album"), 3, pal().muted);
+    }
     match thing {
         Thing::Place(p) => {
             say(c, &map_page::of_what(lang, p), 2, accent);
@@ -835,6 +855,9 @@ fn thing_card(
                 hint => hint,
             };
             say(c, hint, 10, pal().white);
+            let (inside, card) = map::place_inside(lang, p);
+            say(c, inside, 2, pal().muted);
+            say(c, card, 3, pal().muted);
             say(c, map::place_near(lang, p).as_str(), 2, pal().muted);
         }
         Thing::Met(m) => {

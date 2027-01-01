@@ -70,6 +70,16 @@ pub struct Teleport {
     /// It is a thing to pick up: as near as one can stand. Else somewhere
     /// beside it, out in the open.
     pub close: bool,
+    /// It may be under water: the player is put there, not up on it.
+    pub under: bool,
+}
+
+/// The game's own picture, with nothing of ours: `bgra` row by row, four bytes
+/// each (blue, green, red, 255).
+pub struct Shot {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
 }
 
 /// The program around the achievements.
@@ -158,12 +168,19 @@ pub trait Host: Send + Sync {
     /// the page while the game is paused for it, else once the page is shut.
     /// None: the one that still waits is not to be set.
     fn mark(&self, _place: Option<(f32, f32)>) {}
+    /// Whether `mark` sets it at once, with nothing opened or paused for it.
+    fn marks_at_once(&self) -> bool {
+        false
+    }
     /// Whether the player can be taken elsewhere at once.
     fn teleports(&self) -> bool {
         false
     }
     /// Takes the player there, once the page is shut and the game goes on.
     fn teleport(&self, _to: Teleport) {}
+    /// Leaves the game's own map, which the player has open, for the game to
+    /// go on. (A teleport waits for that.)
+    fn leave_map(&self) {}
     /// Where the destination on the game's own map is, if there is one.
     fn destination(&self) -> Option<(f32, f32)> {
         None
@@ -179,7 +196,21 @@ pub trait Host: Send + Sync {
     fn profile(&self) -> [Option<f32>; 2] {
         [None, None]
     }
-    /// Opens a web page in the user's browser; nothing else goes online.
+    /// Whether pictures of the game can be taken, with nothing of ours in
+    /// them.
+    fn photographs(&self) -> bool {
+        false
+    }
+    /// What the game shows now, no larger than `most`. It takes a moment: on
+    /// a thread of its own.
+    fn photograph(&self, _most: (u32, u32)) -> Option<Shot> {
+        None
+    }
+    /// The folder the player's own photos are kept in, made as it is needed.
+    fn photos(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Opens a web page in the user's browser (or a folder); nothing else goes online.
     fn open_page(&self, _url: &str) {}
     /// Where notices show: 0 top right, 1 top left, 2 bottom right, 3 bottom left.
     fn set_toast_anchor(&self, anchor: u8);
@@ -208,7 +239,7 @@ impl Host for NoHost {
     }
     #[cfg(test)]
     fn credit(&self) -> Option<String> {
-        Some("Local-Interactive 6.0.0 · by Kindeeer".into())
+        Some("Local-Interactive 7.0.0 · by Kindeeer".into())
     }
     fn title_id(&self) -> u32 {
         0
