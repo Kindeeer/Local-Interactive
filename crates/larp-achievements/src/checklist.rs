@@ -198,8 +198,7 @@ use Unit::{Dollars, Things};
 
 static LINES: [Line; 42] = [
     line("story", Story, 97, 97, 50, Things, 0xae6e_9c22),
-    line("tasks", Story, 101, 101, 6, Things, 0x9cf7_e52d),
-    // (Among the 101 of the line above.)
+    line("tasks", Story, 33, 33, 6, Things, 0x9cf7_e52d),
     line("strangers", Story, 63, 63, 0, Things, 0),
     line("gangs", Story, 39, 39, 3, Things, 0x3361_65a1),
     line("banks", Story, 22, 22, 2, Things, 0xff8e_60ab),
@@ -2518,12 +2517,9 @@ impl Goal {
             .and_then(|t| t.get(line.key))
             .copied()
             .filter(|_| source == Source::Hand);
-        // Its steps: those the game has, and those done at all. (The
-        // strangers are among the optional tasks.)
+        // Its steps: those the game has, and those done at all.
         let steps = |done: fn(&Had) -> bool| {
-            let more = if line.key == "tasks" { "strangers" } else { "" };
-            let n = |key: &str| had[steps_of(key)].iter().filter(|h| done(h)).count();
-            (n(line.key) + n(more)) as u32
+            had[steps_of(line.key)].iter().filter(|h| done(h)).count() as u32
         };
         let steps_total = steps(|_| true);
         let map_total = known_totals().get(line.key).copied().unwrap_or(0);
@@ -4655,8 +4651,9 @@ mod tests {
                 &Default::default(),
             )
         };
-        assert_eq!((of("strangers").have, of("tasks").have), (2, 3));
-        assert!(of("tasks").by_hand() && !of("banks").by_hand());
+        // Each line counts its own steps: strangers are not added to tasks.
+        assert_eq!((of("strangers").have, of("tasks").have), (2, 1));
+        assert!(!of("tasks").by_hand() && !of("banks").by_hand());
         // The game has two done and no place tells which: the count stays.
         assert_eq!(of("banks").have, 2);
         assert_eq!(had[step("strangers", "buddy")], Had::Own);
