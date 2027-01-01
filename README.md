@@ -1,3 +1,20 @@
+<p align="center">
+  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/English-FF3D7F?style=for-the-badge"></a>
+  <a href="README.pl.md"><img alt="Polski" src="https://img.shields.io/badge/Polski-2A2538?style=for-the-badge"></a>
+  <a href="README.de.md"><img alt="Deutsch" src="https://img.shields.io/badge/Deutsch-2A2538?style=for-the-badge"></a>
+  <a href="README.fr.md"><img alt="Français" src="https://img.shields.io/badge/Fran%C3%A7ais-2A2538?style=for-the-badge"></a>
+  <a href="README.it.md"><img alt="Italiano" src="https://img.shields.io/badge/Italiano-2A2538?style=for-the-badge"></a>
+  <a href="README.es.md"><img alt="Español" src="https://img.shields.io/badge/Espa%C3%B1ol-2A2538?style=for-the-badge"></a>
+  <a href="README.pt.md"><img alt="Português (BR)" src="https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-2A2538?style=for-the-badge"></a>
+  <a href="README.ru.md"><img alt="Русский" src="https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-2A2538?style=for-the-badge"></a>
+  <a href="README.ja.md"><img alt="日本語" src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-2A2538?style=for-the-badge"></a>
+  <a href="README.ko.md"><img alt="한국어" src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-2A2538?style=for-the-badge"></a>
+  <a href="README.zh-hans.md"><img alt="简体中文" src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-2A2538?style=for-the-badge"></a>
+  <a href="README.zh-hant.md"><img alt="繁體中文" src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-2A2538?style=for-the-badge"></a>
+  <a href="README.tr.md"><img alt="Türkçe" src="https://img.shields.io/badge/T%C3%BCrk%C3%A7e-2A2538?style=for-the-badge"></a>
+  <a href="README.uk.md"><img alt="Українська" src="https://img.shields.io/badge/%D0%A3%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D1%81%D1%8C%D0%BA%D0%B0-2A2538?style=for-the-badge"></a>
+</p>
+
 # Local-Interactive
 
 ![Local-Interactive](assets/banner.png)
@@ -10,40 +27,93 @@
   <a href="../../releases"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-9B6BFF?logo=readthedocs&logoColor=white&style=for-the-badge"></a>
 </p>
 
-**Everything there is to do in Leonida, one button away.**
-A 100% checklist that ticks itself and a full map with thousands of photos and GPS, right inside **GTA VI on PC**. Achievements with pop-ups and sounds are there too, if you want them.
+**Everything there is to do in GTA VI, on the game's own map, and most of it ticks itself while you play.**
 
-Local-Interactive started as an achievements mod. It has grown since then, and today it is mostly a checklist and map for a 100% playthrough. If your port already has its own achievements, you can turn ours off in the settings.
+- 🗺️ **A map that ticks itself.** Over 10,800 places, about 9,100 of them with a photo, on the game's map and minimap. Pick something up and, for most things, the tick comes by itself.
+- ✅ **A checklist to 100%, and to the true 100%.** See what the game still wants from you. **True 100%** adds the extras the game does not count.
+- 🧭 **Better GPS.** Pick a place and the game shows the way. Add arrows on the road, turn signals and minimap zoom if you like.
+- 🏆 **Achievements.** They pop up as you play, in the look and sound you choose. Your port has its own? Turn ours off.
 
-*Formerly Local Achievements.*
+No account, no internet, no ads. Your saves are never touched.
 
-**Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[Download](../../releases/latest)** · **[PortWatch page](https://portwatch-vi.xyz/mods/#local-achievements)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
+![The places on the game's own map](assets/gallery-12-game-map.png)
+
+## Start in 3 steps
+
+1. **Download** the mod (`local-interactive-<version>.zip`) and the photos (`local_achievements.pak`) from the [newest release](../../releases/latest).
+2. **Unzip** the mod into the folder you start the game from. Put the photos into its `mods` folder.
+3. **Start the game** in borderless window mode, load a save and press **F7** (or the **Xbox / PS button** on your pad).
+
+Or install it with one click in [Americas Launcher](https://github.com/isaac-btw/AmericasLauncher), under **Mods**.
+
+More help: [every step for Windows](#windows) · [Linux](#linux-pengvin) · [updating](#how-to-update) · [it does not show up](#the-mod-does-not-show-up)
+
+## What you get
+
+### Map
+
+- Collectibles, secrets, shops, robberies, vehicles, unique weapons and animals. [More](#the-map)
+- Point at an icon to see its photo, name and a hint.
+- Choose what shows, or search for it by name.
+
+![An icon on the game's map with its photo, name and hint](assets/gallery-13-game-map-card.png)
+
+The nearest places you still need are on the game's compass too:
+
+![The mod's places on the game's compass](assets/gallery-33-compass.png)
+
+### Checklist
+
+- What counts for 100%, and how much of it you have. [More](#the-100-checklist)
+- No spoilers: mission names stay hidden until you get there.
+- **Nearby** shows the closest things you still need.
+- Timers tell you when a store or a bank can be robbed again.
+
+![The checklist](assets/gallery-11-checklist.png)
+
+### GPS
+
+- **Route** takes you to the nearest thing you need, then to the next one.
+- **Tour** takes you through the 5 to 20 nearest.
+- **Better GPS** has a tab of its own. Everything in it is off until you turn it on.
+
+![The Better GPS tab](assets/portwatch/gallery-25-better-gps.png)
+
+### Achievements
+
+- Xbox, PlayStation and Steam style sounds, six [styles of notices](#notice-styles).
+- See what share of players has each one.
+
+![The list of achievements](assets/gallery-1-list.png)
+
+### Look and controls
+
+- Nine icon styles, [pad or keyboard](#controls), your own keys, a second screen.
+- The game pauses while you look around in the mod's window (on Windows, on the game's own screen).
+- [14 languages](#languages), statistics of your save and a summary of your last session.
+
+## What ticks itself?
+
+- **By itself:** missions, cards, flamingos, stunt jumps, robberies, loot boxes, most safes and more. About 5,400 places.
+- **By you, with one button:** stashes, weapons and tools, most random encounters and easter eggs. About 2,600 places. The game does not tell the mod about these.
+- The rest, like shops and bus stops, is only there to find.
+
+[The full list](#what-ticks-itself-and-what-you-tick-by-hand)
+
+## Questions
+
+- **Is it safe for my saves?** Yes. The mod never touches them.
+- **Does it block achievements?** No. It only notices when the game reports one.
+- **Do I need the internet or an account?** No. The mod sends nothing anywhere.
+- **Is it cheating?** Only the teleport is a cheat. It is off until you turn it on.
+- **Do other mods get in the way?** [Here is the list](COMPATIBILITY.md).
+- **Something else?** See [Good to know](#good-to-know), or ask on [Discord](https://discord.gg/26dbM7gAdu).
 
 > ⭐ **Enjoying the mod?** Please leave a star here on GitHub and a heart on [PortWatch](https://portwatch-vi.xyz/mods/#local-achievements). It takes a few seconds, and it shows me that somebody out there really uses it. Thank you! ~ Kindeeer
 
-[Installation](#installation) · [What's new](#whats-new-in-700) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Other mods](COMPATIBILITY.md) · [Good to know](#good-to-know) · [Support](#support)
+**Made by [Kindeeer](https://github.com/Kindeeer).** Free, GPL-3.0-or-later. **[PortWatch page](https://portwatch-vi.xyz/mods/#local-achievements)** · **[Support on Ko-fi](https://ko-fi.com/kindeeer)**
 
-Press **F7**, or the **Xbox / PS button** on your pad, and the game stops while you look around:
-
-✅ **100% without a guide on your phone.** The checklist ticks itself as you play and shows what is still missing. There is a **True 100%** too, for those who want really everything.
-
-🗺️ **All of Leonida on one map.** Over 10,800 places: collectibles, secrets, shops, robberies, animals, vehicles and unique weapons. About 9,100 of them have a photo, so you know what to look for.
-
-🧭 **On the game's own map too.** Open the map in the game and the places are right there, with photos and names, and the nearest ones on the minimap while you drive.
-
-📍 **Pick a place and drive.** Choose anything on the map and the game sets the route, on the minimap too. No more guessing where that last flamingo is.
-
-👀 **See what is around you.** The **Nearby** card shows the closest things you still need, and timers tell you when a store or a bank can be robbed again.
-
-🙈 **No spoilers.** Mission names stay hidden until you get there.
-
-🏆 **Achievements, if you want them.** They pop up as you play, in the style and with the sound you like: Xbox, PlayStation, Steam, or your own. Your port has its own? Turn these off in the settings.
-
-🎮 **Made for the pad**, and for the mouse and keyboard. Buttons on the screen follow what you play with.
-
-🌍 **14 languages**, statistics of your save, a summary of your last session, and a layout you can arrange the way you want.
-
-No account, no internet, no ads. Your saves are never touched.
+**On this page:** [Installation](#installation) · [What's new](#whats-new-in-700) · [Photos on the map](#photos-on-the-map) · [Controls](#controls) · [Checklist](#the-100-checklist) · [Map](#the-map) · [Settings](#settings) · [Languages](#languages) · [Files](#files) · [Other mods](COMPATIBILITY.md) · [Good to know](#good-to-know) · [Support](#support)
 
 ## Installation
 
@@ -144,7 +214,16 @@ The game does not stand still behind the window there, the picture behind it is 
 
 ## What's new in 7.0.0
 
+- **Please update from 6.0.0:** it had two serious bugs, both are fixed.
+- **Over 1,800 new places** and over 1,000 larger photos.
+- **Animals on the map:** 243 species, each with its own icon.
+- **Clearer icons**, and a simpler map filter with a search.
+- **Copies of your progress** from the last five days you played.
+
 ![Local-Interactive 7.0.0: over 10,800 places, and what is new](assets/gallery-32-new-in-7.png)
+
+<details>
+<summary><b>Everything that is new in 7.0.0</b></summary>
 
 **Please update from 6.0.0: it had two serious bugs.** On some ports they made the mod, or the game, hard to use.
 
@@ -188,7 +267,12 @@ The game does not stand still behind the window there, the picture behind it is 
 |---|---|
 | ![A note, your route or a teleport on the game's own map](assets/gallery-30-map-actions.png) | ![The animals on the mod's map](assets/gallery-31-animals.png) |
 
-## What's new in 6.0.0
+</details>
+
+<details>
+<summary><b>What came in earlier versions</b> (6.0.0 to 3.0.0)</summary>
+
+### What's new in 6.0.0
 
 - **Eight looks for the icons and the windows**: Cyberpunk, Pixel art, Brutalism, Sunset, Comic, Stamp, Glass and Minimal. The usual one stays until you pick another. Make the icons smaller or larger (70% to 150%) and more or less see-through, and choose how many show on the minimap: 5, 10, 20 or all that fit.
 - **Better GPS.** Arrows on the road, turn signals that blink by themselves, minimap zoom and a route your way. All of it is off until you turn it on in its tab.
@@ -215,7 +299,7 @@ The game does not stand still behind the window there, the picture behind it is 
 
 Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack you have stays as it is. See [How to update](#how-to-update).
 
-## What came in 5.2.0
+### What came in 5.2.0
 
 - **Route.** Start it once and just drive: the way to the nearest thing you still need is set by itself, and once you have it, the way to the next one. Until nothing is left, or until you stop it.
 - **Tour.** The same, for the 10 nearest ones. Good for an evening.
@@ -225,7 +309,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 
 ![A route through what is still missing](assets/gallery-22-route.png)
 
-## What came in 5.1.1
+### What came in 5.1.1
 
 - **Sort places by name or by distance.** Open a line of the checklist (collectibles, vehicles, weapons, robberies, races and more) and choose the order of its places. With *Distance* the nearest one is first, and every row says how far it is.
 - **New photos** for ten places, animals and vehicles, most of them in place of ones that were wrong or hard to read.
@@ -233,7 +317,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 
 ![Vehicles sorted by distance](assets/gallery-21-sort.png)
 
-## What came in 5.1.0
+### What came in 5.1.0
 
 - **Your own keys and buttons.** Settings → **Keybinds** has a page for the keyboard and mouse and one for the controller, and it sees by itself whether yours is an Xbox or a PlayStation one. They are sorted by where they work (menu and lists, the map in the menu, the map in the game, on-screen typing), so one button can do different things in different places. A button that is taken already changes places with the other one, and everything can be put back.
 - **Mark as complete on the game's own map.** Not every place is noticed by itself. Point at an icon and press **Square / X** (or **C**): it is marked. Press it again to take the mark back.
@@ -248,11 +332,11 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 |---|---|
 | ![Your own keys and buttons](assets/gallery-19-keybinds.png) | ![Marking on the game's own map](assets/gallery-20-game-map-mark.png) |
 
-## What came in 5.0.0
+### What came in 5.0.0
 
 > 🎄 **Merry Christmas, everyone!** I finished this version remotely, away from my PC, so a bug or two may have slipped through. If something is wrong, or you simply have an idea, please write in the [issues](../../issues). I am waiting for your feedback. Have fun, and happy holidays! ~ Kindeeer
 
-### The places are on the game's own map
+#### The places are on the game's own map
 
 ![The places on the game's own map](assets/gallery-12-game-map.png)
 
@@ -270,7 +354,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 | ![A place's card on the game's map](assets/gallery-13-game-map-card.png) | ![The filter on the game's map](assets/gallery-14-game-map-filter.png) |
 | ![The places on the minimap](assets/gallery-15-minimap.png) | ![Background patterns](assets/gallery-16-patterns.png) |
 
-### And more
+#### And more
 
 - **Purple is the new default colour**, in the mod and on its icon. Green is two clicks away: Settings → Tutorial → Look. A colour you picked yourself stays, and so do the colours of the Xbox, PlayStation and Minimal styles.
 - **Background patterns**: 17 drawings under the list, from a sunset to retro neon, and some for the holidays. Snow falls on the Christmas one. They start switched off.
@@ -280,7 +364,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 - **What's new**: after an update a window shows once what came with it.
 - The mod's version is written, small, at the bottom of the page.
 
-### Fixed
+#### Fixed
 
 - **The mouse stuck in the middle of the list** when something else holds the cursor there. Does it still stick for you? Please tell me in the [issues](../../issues).
 - After a save was loaded, some places found before went missing for a moment or were told as new, and the counts could drop to 0.
@@ -291,10 +375,8 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 - On an upright monitor with large texts the list did not show at all.
 - The mod's files are written more safely, so a power cut should not cost you your progress.
 
-<details>
-<summary><b>What came in earlier versions</b> (4.2.0, 4.1.0, 4.0.0, 3.1.0, 3.0.0)</summary>
 
-### 4.2.0
+#### 4.2.0
 
 **Local Achievements is now Local-Interactive.** It started as a small mod with achievements. Today it is also a 100% checklist, a map of over 6,200 places with photos, timers, Nearby, statistics, and now GPS inside the game, so the old name told only a small part of it. It is the same mod by the same author, and the file names stay, so updating is still just replacing them.
 
@@ -315,7 +397,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 
 **Coming from 4.1.0:** replace both files, `mods\local_achievements.dll` and `mods\local_achievements.pak`. The photo pack is new, and the one from 4.1.0 does not work with 4.2.0. Your progress, settings and ticks stay.
 
-### 4.1.0
+#### 4.1.0
 
 - **Sharp on 4K screens**: the list, the notices, Nearby and the arrow follow Windows' display scale (150 %, 200 %), so they are no longer blurred.
 - **Over 400 more photos**: loot boxes, encounters, landmarks, Scoop containers, helipads and more. Over 5,900 places have a photo now.
@@ -323,7 +405,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 
 **Coming from 4.0.0:** replace both files, `mods\local_achievements.dll` and `local_achievements.pak`. The pack of 4.0.0 does not work with 4.1.0, nor the other way round. Your progress, settings and ticks stay.
 
-### 4.0.0
+#### 4.0.0
 
 - **Ukrainian**: 14 languages now, with the achievements, the checklist and the map.
 - **Statistics**, a new tab: what the game counts of your save (time played, money, fights, the police, travel...), for the whole save and for Jason and Lucia, with their criminal profiles.
@@ -346,7 +428,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 
 **Coming from 3.1.0:** replace both files, `mods\local_achievements.dll` and `local_achievements.pak`. The pack of 3.1.0 does not work with 4.0.0, nor the other way round. Your progress, settings and ticks stay.
 
-### 3.1.0
+#### 3.1.0
 
 - **The photos are their own file**: the photos of places are in `local_achievements.pak`, beside the DLL. The DLL, with the map, is now about 30 MB, so an update that changes only the mod is small. The pack changes only when the photos do.
 - **Without the pack** everything works (the achievements, the checklist, the map with its pins, guiding to a place and the descriptions); only the photos of places are missing, and the page's header says where to put the pack.
@@ -354,7 +436,7 @@ Coming from 5.0.0 or newer the zip with the mod is enough, and the photo pack yo
 
 **Coming from 3.0.0:** replace `mods\local_achievements.dll` and put `local_achievements.pak` beside it.
 
-### 3.0.0
+#### 3.0.0
 
 - **The 100% checklist**, a new tab: story and tasks, exploration and activities, discovery, and the extras the game does not count. Each line opens into its single things.
 - **Ticked by itself**: after you load a save, each time the game saves (about once a minute while you play) and when you ask.
@@ -604,6 +686,10 @@ No. The mod draws only while something of it is on the screen, reads your progre
 - If the Xbox button opens the Xbox Game Bar as well, turn that off in Windows: Settings → Gaming → Game Bar → "Open Game Bar using this button on a controller".
 - Exclusive fullscreen may hide the overlay.
 - **Spoilers:** in the game, mission names stay hidden until you get there. The checklist's data files in this repository (`crates/larp-achievements/src/checklist`, `.../map`) name every mission in order.
+
+## About the name
+
+Local-Interactive started as an achievements mod called *Local Achievements*. It has grown since then, and today it is mostly a checklist and a map for a 100% playthrough. The file names stayed, so updating is still just replacing them.
 
 ## Support
 
