@@ -121,8 +121,9 @@ pub mod mem {
     }
 
     /// Of `/proc/self/maps`: memory with no file behind it, the heap and the
-    /// stack, and the game's own, which is a memfd's. A file's or a device's
-    /// (`/dmabuf:` and the like) is left out, as what is mapped is on Windows.
+    /// stack, and the game's own, which is a memfd's or a dmabuf's. A file's
+    /// mapping or a device's (`/dev/nvidiactl` and the like) is left out, as
+    /// what is mapped is on Windows.
     fn in_the_list(text: &str) -> Vec<(usize, usize)> {
         let mut out: Vec<(usize, usize)> = Vec::new();
         for line in text.lines() {
@@ -133,7 +134,11 @@ pub mod mem {
             // (After its offset, its device and its inode.)
             let own = match fields.nth(3) {
                 None => true,
-                Some(name) => matches!(name, "[heap]" | "[stack]") || name.starts_with("/memfd:"),
+                Some(name) => {
+                    matches!(name, "[heap]" | "[stack]")
+                        || name.starts_with("/memfd:")
+                        || name.starts_with("/dmabuf:")
+                }
             };
             let number = |t: &str| usize::from_str_radix(t, 16).ok();
             let ends = (at.split_once('-')).and_then(|(a, b)| Some((number(a)?, number(b)?)));
@@ -173,6 +178,7 @@ not a line
             (0x100_0000, 0x10_0000),
             (0x1000_0000, 0x20_0000),
             (0x2_0000_0000, 0x2_0000_0000),
+            (0x5_0000_0000, 0x10_0000),
             (0x7ffc_0000_0000, 0x10_0000),
         ];
         assert_eq!(in_the_list(text), is);
