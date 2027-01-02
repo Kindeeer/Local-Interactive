@@ -279,6 +279,7 @@ unsafe extern "C" fn tick(_: usize, _: u32, _: f64, _: bool) {
         pace::came();
         hands::keep_from_the_game();
         straight::on_the_games_thread();
+        icons::on_the_games_thread();
         loot::on_the_games_thread();
         gps::on_the_games_thread();
         tele::on_the_games_thread();

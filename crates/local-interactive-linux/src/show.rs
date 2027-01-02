@@ -460,6 +460,58 @@ impl OverTheMinimap {
     }
 }
 
+/// Which places the game is asked to draw itself (`icons`).
+#[derive(Default)]
+struct ByTheGame {
+    signs: page::Signs,
+    asks: crate::icons::Asks,
+    looked: Option<Instant>,
+    /// The destination, and whether it was done as it was chosen.
+    chosen: Option<(usize, bool)>,
+}
+
+impl ByTheGame {
+    /// How often those on the open map are found, as it is moved.
+    const ON: Duration = Duration::from_millis(120);
+
+    /// The game's map is open and shows this, or is shut: then there are
+    /// none (see `icons`).
+    fn look(&mut self, map: Option<&page::GameMap>, size: (u32, u32)) {
+        let Some(map) = map else {
+            self.asks.want(&[], 0, 0.0);
+            self.chosen = None;
+            return;
+        };
+        if self.looked.is_some_and(|t| t.elapsed() < Self::ON) {
+            return;
+        }
+        if page::game_stopped() || !crate::icons::can() {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        let Some(here) = crate::here::here() else {
+            return;
+        };
+        let drawn = crate::icons::drawn_by_the_game();
+        let mut signs = if drawn {
+            self.signs.on(map, size)
+        } else {
+            Vec::new()
+        };
+        // (The one that is the destination stays, wherever, till it is done.)
+        let chosen =
+            (crate::icons::chosen().filter(|_| drawn)).and_then(|p| Some((p, self.signs.of(p)?)));
+        self.chosen = chosen.map(|(p, (sign, done))| {
+            let was = self.chosen.filter(|c| c.0 == p).is_none_or(|c| c.1);
+            if (!done || was) && signs.iter().all(|s| s.place != p) {
+                signs.push(sign);
+            }
+            (p, done && was)
+        });
+        self.asks.want(&signs, size.1 as i32, here.z);
+    }
+}
+
 /// Our places on the game's own map while the player has it open.
 fn maps() {
     let mut watch = crate::game_map::Watch::default();
@@ -468,6 +520,7 @@ fn maps() {
     let mut last = None;
     let mut minimap = OverTheMinimap::default();
     let mut sizes = crate::game_map::Follow::NEW;
+    let mut by_the_game = ByTheGame::default();
     let mut up = false;
     while !over() {
         sizes.look();
@@ -475,6 +528,7 @@ fn maps() {
             .filter(|_| page::over_games_map() && !page::game_stopped() && hands::in_front())
             .filter(|_| crate::game_map::Watch::open());
         let now = area.and_then(|area| Some((area, watch.look(MAP_BEHIND)?)));
+        by_the_game.look(now.as_ref().map(|n| &n.1), area.unwrap_or_default());
         let Some((area, map)) = now else {
             if std::mem::take(&mut up) {
                 layers::hide(Layer::Map);
@@ -495,16 +549,17 @@ fn maps() {
             continue;
         };
         minimap.hide();
-        if last.as_ref() != Some(&(area, map, page::over_map_for())) || on.waits() {
+        let drawn = crate::icons::drawn_by_the_game();
+        if last.as_ref() != Some(&(area, map, page::over_map_for(), drawn)) || on.waits() {
             if sheet.1 != area {
                 on = page::OverMap::default();
                 sheet = (vec![0; area.0 as usize * area.1 as usize], area);
             }
-            on.draw(&map, &mut sheet.0, area, false);
+            on.draw(&map, &mut sheet.0, area, drawn);
             layers::put(Layer::Map, (0, 0), area, &sheet.0, false);
             page::over_map_shown(true);
             up = true;
-            last = Some((area, map, page::over_map_for()));
+            last = Some((area, map, page::over_map_for(), drawn));
         }
         std::thread::sleep(A_FRAME);
     }

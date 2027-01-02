@@ -323,16 +323,24 @@ not a line
         unsafe { (&raw const job.got).read_volatile() }
     }
 
+    /// Puts bytes into the game's memory.
+    ///
+    /// # Safety
+    /// As the caller has it: the address is one the game changes itself.
+    pub(crate) unsafe fn write_bytes(at: usize, bytes: &[u8]) -> bool {
+        // SAFETY: as the caller has it; the host writes what can be written.
+        (host().and_then(|h| h.memory.write))
+            .is_some_and(|write| unsafe { write(at, bytes.as_ptr(), bytes.len()) })
+    }
+
     /// Puts a number of the game's elsewhere.
     ///
     /// # Safety
     /// It was just read there, is aligned, and of what the game changes
     /// itself, on its own thread.
     pub(crate) unsafe fn write(at: usize, number: u32) {
-        let bytes = number.to_le_bytes();
-        // SAFETY: as the caller has it; the host writes what can be written.
-        let ok = (host().and_then(|h| h.memory.write))
-            .is_some_and(|write| unsafe { write(at, bytes.as_ptr(), bytes.len()) });
+        // SAFETY: as the caller has it.
+        let ok = unsafe { write_bytes(at, &number.to_le_bytes()) };
         if !ok {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| tracing::warn!("a number of the game's could not be changed"));
@@ -340,13 +348,5 @@ not a line
     }
 }
 
-/// Icons of ours the game draws itself: not here.
-pub mod icons {
-    /// Whether the game's own table of them is where it is known to be.
-    pub fn can() -> bool {
-        crate::straight::can()
-    }
-    pub fn place_of(_: u32) -> Option<usize> {
-        None
-    }
-}
+#[path = "../../local-achievements/src/icons.rs"]
+pub mod icons;

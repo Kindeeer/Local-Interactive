@@ -671,21 +671,6 @@ impl OverMap {
         let now = painted_card();
         let looked_at = self.under.filter(|u| u.1.elapsed() >= LOOKED_AT);
         if let (Some(u), Some(_)) = (under, looked_at) {
-            // (Larger, as the game's own is.)
-            let it = shown.iter().find(|s| s.0.place == u.0);
-            if let Some((g, at)) = it.filter(|_| !by_the_game) {
-                let r = (r * 5.2).round() / 4.0;
-                let mut lay = |looks: Looks, r: f32, at: (f32, f32)| {
-                    if let Some(p) = pin(looks, r, k, accent) {
-                        self.painted.push(put_clear(px, area, at, &p));
-                    }
-                };
-                lay(looks_of(g), r, *at);
-                if g.count > 1 {
-                    let n = Looks::Count(g.count.min(MOST));
-                    lay(n, r * 0.4, (at.0 + r * 0.8, at.1 + r * 0.8));
-                }
-            }
             let of = (u.0, kt.to_bits(), now_changes, now);
             if self.card.as_ref().is_none_or(|c| c.0 != of) {
                 self.card = card_about(c, &now, u.0, kt).map(|s| (of, s));
