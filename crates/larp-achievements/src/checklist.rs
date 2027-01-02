@@ -3624,6 +3624,7 @@ mod tests {
         c.missions.insert(names[0]);
         let g = goal("tasks", Some(c), None, Source::Auto);
         assert_eq!((g.have, g.done()), (1, true));
+        assert_eq!(g.count(Lang::En), "1 / 33");
         // The same for a line counted by its places.
         let mut c = shares(&[("kenton", 100.0)]).unwrap();
         c.found.insert(0xdead_beef);
