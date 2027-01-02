@@ -284,6 +284,14 @@ static ASKED: Mutex<Asked> = Mutex::new(Asked {
 });
 /// Something is asked for, or not done yet.
 static WAITS: AtomicBool = AtomicBool::new(false);
+/// The destination may have changed: look at once for one of ours.
+static LOOK_NOW: AtomicBool = AtomicBool::new(false);
+
+/// The destination was just set: look at once for whether it is one of ours.
+pub fn look_soon() {
+    LOOK_NOW.store(true, Ordering::Release);
+    WAITS.store(true, Ordering::Release);
+}
 /// 0: not looked yet, 1: the game can be asked, 2: not this one.
 static CAN: AtomicU8 = AtomicU8::new(0);
 /// The place whose icon is the destination, plus one; 0: none is.
@@ -790,6 +798,10 @@ struct Made {
     looked: Option<Instant>,
     /// The destination's icon, since when.
     chosen: Option<(usize, Instant)>,
+    /// The icon the destination was last put on, and one to put it on next
+    /// (outside the icons' lock).
+    attached: Option<u32>,
+    attach: Option<u32>,
     /// Where it was, gone as the map was shut, and for so many frames more
     /// it is looked whether that is still the destination.
     left: Option<((f32, f32), u32)>,
@@ -832,6 +844,8 @@ pub fn on_the_games_thread() {
         WAITS.store(false, Ordering::Release);
     }
     if made.want.is_empty() && made.icons.is_empty() {
+        made.attach = None;
+        made.attached = None;
         made.keep_the_destination();
         return;
     }
@@ -850,6 +864,12 @@ pub fn on_the_games_thread() {
         ask!(game, One, UNLOCK, game.image + LOCKED);
         more
     };
+    if let Some(number) = made.attach.take() {
+        let still = made.icons.values().any(|i| i.number == number);
+        if still && crate::straight::on_icon(number) {
+            made.attached = Some(number);
+        }
+    }
     // (The map may be open again before the game let go of it.)
     made.keep_the_destination();
     // (On the game's thread nothing is waited for: else the next time.)
@@ -896,7 +916,9 @@ impl Made {
     /// Some of it; whether there is more to do.
     unsafe fn step(&mut self, game: &Game, icons: usize) -> bool {
         let now = Instant::now();
-        if self.looked.is_none_or(|t| now - t >= LOOKS) {
+        if LOOK_NOW.swap(false, Ordering::AcqRel)
+            || self.looked.is_none_or(|t| now - t >= LOOKS)
+        {
             self.looked = Some(now);
             // SAFETY: as the caller has it.
             unsafe { self.look(game, icons, now) };
@@ -972,6 +994,7 @@ impl Made {
             self.want.clear();
         }
         let (mut some, mut pictures) = (0, 0);
+        let mut added = false;
         for i in 0..self.want.len() {
             let w = &self.want[i];
             if self.icons.contains_key(&w.place) {
@@ -1014,9 +1037,13 @@ impl Made {
                             settling: SETTLING,
                         },
                     );
+                    added = true;
                 }
                 None => self.fails += 1,
             }
+        }
+        if added {
+            self.look_for_the_chosen(now);
         }
         // (The game sets up a new icon's style a frame or so later, which
         // writes its own scale; put ours back until it settles.)
@@ -1080,16 +1107,30 @@ impl Made {
     fn look_for_the_chosen(&mut self, now: Instant) {
         let it = crate::straight::destination().and_then(|to| {
             (self.icons.iter())
-                .map(|(&place, i)| (place, (i.at[0] - to.0).hypot(i.at[1] - to.1)))
-                .filter(|i| i.1 < IT)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|i| i.0)
+                .map(|(&place, i)| {
+                    (
+                        place,
+                        i.number,
+                        (i.at[0] - to.0).hypot(i.at[1] - to.1),
+                    )
+                })
+                .filter(|i| i.2 < IT)
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|(place, number, _)| (place, number))
         });
-        self.chosen = it.map(|p| {
+        match it {
+            Some((_, number)) if self.attached != Some(number) => self.attach = Some(number),
+            Some(_) => {}
+            None => {
+                self.attached = None;
+                self.attach = None;
+            }
+        }
+        self.chosen = it.map(|(p, _)| {
             let was = self.chosen.filter(|c| c.0 == p);
             was.unwrap_or((p, now))
         });
-        CHOSEN.store(it.map_or(0, |p| p + 1), Ordering::Release);
+        CHOSEN.store(it.map_or(0, |(p, _)| p + 1), Ordering::Release);
     }
 
     /// Whether all is there to make them of.

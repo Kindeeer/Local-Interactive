@@ -16,15 +16,17 @@ use std::time::{Duration, Instant};
 use crate::input::read_into;
 
 /// The function as the game's scripts call it, and the one that tells where
-/// the destination is.
+/// the destination is, and the one that puts it on a blip.
 const SET: usize = 0x44c_3730;
 const GET: usize = 0x44b_e440;
-/// Those two and the one inside that sets it: where in the image, how long,
-/// and what `sum` makes of the code.
-const CODE: [(usize, usize, u64); 3] = [
+const ON_ICON: usize = 0x450_43d0;
+/// Those three and the one inside that sets it: where in the image, how
+/// long, and what `sum` makes of the code.
+const CODE: [(usize, usize, u64); 4] = [
     (SET, 0x58, 0x9a78_db37_3435_8222),
     (0x44e_dda0, 0x108, 0x75d4_7019_fc5b_6790),
     (GET, 0x59, 0x29b9_d4fa_ee6d_b6ad),
+    (ON_ICON, 0x50, 0xb225_6c78_5e1a_cec4),
 ];
 /// It has to be there so long after it was asked for, and so near (metres).
 const WITHIN: Duration = Duration::from_millis(1500);
@@ -165,6 +167,9 @@ pub fn want(to: Option<At>) {
         goal.back = goal.own.is_some() && !larp_achievements::keeps_goal();
         back = goal.back && larp_achievements::gps().keep_goal;
     }
+    if to.is_some() {
+        crate::icons::look_soon();
+    }
     WAITS.store(to.is_some() || back, Ordering::Release);
 }
 
@@ -221,6 +226,18 @@ fn set(to: At) {
     let word = |v: f32| u64::from(v.to_bits());
     // SAFETY: as it is called.
     unsafe { ask(SET, &[word(to.0), word(to.1), word(z), 0]) };
+}
+
+/// Puts the destination on one of our icons, by its number, as the game does
+/// when one of its own is chosen: the map draws its selector ring around it
+/// instead of a coordinate pin. On the game's thread, its code known (`can`).
+pub fn on_icon(icon: u32) -> bool {
+    if !can() {
+        return false;
+    }
+    // SAFETY: known (`can`), and this is the game's thread.
+    unsafe { ask(ON_ICON, &[0, u64::from(icon)]) };
+    true
 }
 
 /// On the game's thread: the destination was an icon's at `to` that is gone;
