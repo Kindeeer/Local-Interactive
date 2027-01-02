@@ -82,6 +82,7 @@ pub fn minimap_place((w, h): (u32, u32), shown: Shown) -> (i32, i32, u32, u32) {
 #[derive(Default)]
 pub struct MiniMap {
     pins: Vec<usize>,
+    native_places: Vec<usize>,
     /// Those with a note of the user's.
     noted: std::collections::HashSet<usize>,
     visited: std::collections::HashSet<usize>,
@@ -109,6 +110,12 @@ fn shows_at((x, y): (f32, f32), shown: Shown, sizes: Sizes, r: f32) -> f32 {
 }
 
 impl MiniMap {
+    /// Skip places the game already draws on the minimap.
+    pub fn set_native_places(&mut self, places: &[usize]) {
+        self.native_places.clear();
+        self.native_places.extend_from_slice(places);
+    }
+
     /// Puts the pins on `px` (`w` by `h`, as [`minimap_place`] has it), as
     /// `map` shows. How many there are.
     pub fn draw(
@@ -163,6 +170,7 @@ impl MiniMap {
         // (Nor what the game shows there itself.)
         let theirs = map::theirs::now();
         let mut near: Vec<(f32, usize)> = (self.pins.iter())
+            .filter(|p| !self.native_places.contains(p))
             .filter(|p| !theirs.contains(p) || self.noted.contains(p) || self.visited.contains(p))
             .map(|&p| {
                 let (x, y) = on.at(p);

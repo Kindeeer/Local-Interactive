@@ -36,6 +36,16 @@ impl Sign {
         }
     }
 
+    /// Prefer the recorded height for an exact location.
+    pub fn use_recorded_height(&mut self) {
+        let circles = map::circles::circles();
+        self.at.2 = circles
+            .spot(self.place)
+            .2
+            .or(self.at.2)
+            .or_else(|| map::ground_at(self.place));
+    }
+
     /// The same, not saying how many it stands for.
     pub fn alone(self) -> Sign {
         Sign { count: 1, ..self }
@@ -55,9 +65,14 @@ impl Sign {
 
     /// Its picture: red, green, blue and alpha, `side` by `side`.
     pub fn picture(&self, side: usize) -> Option<Vec<u8>> {
+        self.picture_scaled(side, 1.0)
+    }
+
+    /// Fill more or less of the same sprite without changing its dimensions.
+    pub fn picture_scaled(&self, side: usize, scale: f32) -> Option<Vec<u8>> {
         let mut px = vec![0u32; side * side];
         let area = (side as i32, side as i32);
-        let radius = side as f32 * RADIUS;
+        let radius = side as f32 * RADIUS * scale;
         let (middle, k) = (side as f32 / 2.0, radius / over::RADIUS);
         let accent = accent_of(config());
         over::put_part(
@@ -68,7 +83,7 @@ impl Sign {
             256,
         );
         if self.count > 1 {
-            let at = middle + radius * 0.8;
+            let at = (middle + radius * 0.8).min(side as f32 - radius * 0.5 - 1.0);
             let n = pin(Looks::Count(self.count), radius * 0.5, k, accent)?;
             over::put_part(&mut px, area, (at, at), &n, 256);
         }

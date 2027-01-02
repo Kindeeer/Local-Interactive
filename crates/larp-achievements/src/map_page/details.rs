@@ -7,12 +7,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use super::beside::{SHOWN, Slab};
 use super::*;
-use crate::binds::{GAME_DETAILS, GAME_MARK, GAME_MORE, OVER_DETAILS, OVER_MARK, OVER_MORE};
+use crate::NAV_GUIDE;
+use crate::binds::{
+    GAME_DETAILS, GAME_MARK, GAME_MORE, MAP_GUIDE, OVER_DETAILS, OVER_MARK, OVER_MORE,
+};
 use crate::{Config, config, device_now, host, more, own};
 
 /// The place whose card shows there now, and one more (0: none).
 static POINTED: AtomicUsize = AtomicUsize::new(0);
-/// What its buttons do now: `OVER_MARK`, `OVER_DETAILS`, `OVER_MORE`.
+/// What its buttons do now.
 static CAN: AtomicU32 = AtomicU32::new(0);
 /// The details (or the list) show: every key and button is theirs.
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -28,7 +31,7 @@ struct Details {
 }
 
 /// The buttons of a place, in the order they are shown.
-const BUTTONS: [usize; 3] = [GAME_MARK, GAME_DETAILS, GAME_MORE];
+const BUTTONS: [usize; 4] = [GAME_MARK, GAME_DETAILS, GAME_MORE, MAP_GUIDE];
 
 static DETAILS: Mutex<Details> = Mutex::new(Details {
     place: 0,
@@ -67,7 +70,9 @@ fn word_for(place: usize) -> Option<&'static str> {
 /// The card of `place` shows there, or none does.
 pub(super) fn points_at(place: Option<usize>) {
     let can = place.map_or(0, |p| {
-        OVER_DETAILS | OVER_MORE | if word_for(p).is_some() { OVER_MARK } else { 0 }
+        let mark = if word_for(p).is_some() { OVER_MARK } else { 0 };
+        let guide = if guide::can(p) { NAV_GUIDE } else { 0 };
+        OVER_DETAILS | OVER_MORE | mark | guide
     });
     CAN.store(can, Ordering::Release);
     POINTED.store(place.map_or(0, |p| p + 1), Ordering::Release);
@@ -180,6 +185,8 @@ pub fn over_tick(pad: u32, held: &dyn Fn(u8) -> bool, mods: u8, opens: bool) {
         }
     } else if pressed & OVER_MARK != 0 {
         map::press(place);
+    } else if pressed & NAV_GUIDE != 0 && guide::can(place) {
+        guide::toggle(place);
     }
 }
 
@@ -321,6 +328,14 @@ pub(super) struct Painted {
     circle: bool,
     /// The player's own photo of it.
     photo: Option<usize>,
+    guide: (bool, bool),
+}
+
+impl Painted {
+    pub(super) fn on_place(mut self, place: usize) -> Self {
+        self.guide = (guide::can(place), guide::to() == Some(place));
+        self
+    }
 }
 
 /// The same with no details open: of the card.
@@ -358,6 +373,7 @@ pub(super) fn painted_of() -> Painted {
         second: place.and_then(cooldown::status).map(|_| crate::now()),
         circle: place.and_then(map::circles::vague).is_some(),
         photo: place.and_then(photos::of),
+        guide: (false, false),
     }
 }
 
@@ -421,7 +437,15 @@ pub(super) fn buttons(
     k: f32,
 ) -> f32 {
     let step = 30.0 * k;
-    let all = does(c, of.device, place, false);
+    let mut all = does(c, of.device, place, false);
+    if of.guide.0 {
+        let pad = of.device != Device::Keys;
+        let button = c.binds.of(MAP_GUIDE, pad);
+        if let Some(glyph) = button.glyph(of.device == Device::PlayStation) {
+            let key = if of.guide.1 { "@unguide" } else { "@b_guide" };
+            all.insert(0, (vec![glyph], checklist::word(c.lang, key).to_owned()));
+        }
+    }
     if let Some((cv, x, mut y)) = on {
         for (glyphs, word) in &all {
             let cy = y + step / 2.0;
@@ -928,6 +952,38 @@ mod tests {
         assert!(!over_filter_open() && crate::board_open_now());
         crate::entry::leave(&mut crate::board());
         crate::over_map_shown(false);
+    }
+
+    #[test]
+    fn guides_to_the_place_pointed_at_on_the_games_map() {
+        let _page = crate::tests::PAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let place = 0;
+        let p = &map::data().places[place];
+        map::me_for_tests(Some(crate::Here {
+            x: p.x + 500.0,
+            y: p.y,
+            z: 0.0,
+            ahead: (0.0, 1.0),
+        }));
+        let (key, mods) = config().binds.key[MAP_GUIDE];
+        let pressed = |vk| vk == key;
+        crate::over_map_shown(true);
+        points_at(None);
+        over_tick(0, &|_| false, 0, false);
+        assert!(!over_key(key, mods));
+        points_at(Some(place));
+        assert!(over_key(key, mods));
+        over_tick(0, &pressed, mods, false);
+        assert_eq!(guide::to(), Some(place));
+        over_tick(0, &pressed, mods, false);
+        assert_eq!(guide::to(), Some(place));
+        over_tick(0, &|_| false, 0, false);
+        over_tick(0, &pressed, mods, false);
+        assert_eq!(guide::to(), None);
+        crate::over_map_shown(false);
+        map::me_for_tests(None);
     }
 
     /// The buttons of a place pointed at: pressed they mark it and show its
