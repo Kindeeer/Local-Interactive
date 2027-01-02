@@ -201,10 +201,14 @@ const BASE: u32 = 0xfa79_d23f;
 const LIKE: u32 = 0x9386_a142;
 const SHOPS: u32 = 0xff09_764c;
 /// What a style is made of: a sprite, a colour (of the sign, and of what is
-/// under it), how large, and where it shows; and the last with this in it.
+/// under it), how its sign thins to a dot as the map is zoomed out, and
+/// where it shows; and the last with this in it.
 const OF_SPRITE: usize = 0x631_61f0;
 const OF_COLOUR: usize = 0x631_63c0;
+const OF_ZOOM: usize = 0x631_a590;
 const OF_WHERE: usize = 0x631_a200;
+/// The gun stores' zoom range: hidden far out, a dot, then the whole sign.
+const GUN_ZOOM: u32 = 0xc695_ebb8;
 const NEAR_ONLY: u32 = -5i32 as u32;
 /// In that, for the world itself (an icon of the shops' is seen there from
 /// some 25 m on): what it is told by, and that it is not seen, as ours are.
@@ -1189,10 +1193,11 @@ impl Made {
                 part.as_ptr() as u64
             };
             // (White: as painted.)
-            let parts: &'static [u64; 4] = Box::leak(Box::new([
+            let parts: &'static [u64; 5] = Box::leak(Box::new([
                 part(OF_SPRITE, u64::from(key), 0),
                 part(OF_COLOUR, 0x08, 0x1_ffff_ffff),
                 part(OF_COLOUR, 0x10, 0x1_ffff_ffff),
+                part(OF_ZOOM, u64::from(GUN_ZOOM), 0),
                 near,
             ]));
             let n = parts.len() as u64;
