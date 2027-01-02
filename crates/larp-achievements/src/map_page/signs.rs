@@ -27,7 +27,7 @@ pub struct Sign {
 }
 
 impl Sign {
-    fn new(place: usize, looks: Looks, count: u32) -> Sign {
+    pub(super) fn new(place: usize, looks: Looks, count: u32) -> Sign {
         Sign {
             place,
             at: map::circles::circles().on_the_ground(place),
