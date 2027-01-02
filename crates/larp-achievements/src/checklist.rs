@@ -198,8 +198,7 @@ use Unit::{Dollars, Things};
 
 static LINES: [Line; 42] = [
     line("story", Story, 97, 97, 50, Things, 0xae6e_9c22),
-    line("tasks", Story, 101, 101, 6, Things, 0x9cf7_e52d),
-    // (Among the 101 of the line above.)
+    line("tasks", Story, 33, 33, 6, Things, 0x9cf7_e52d),
     line("strangers", Story, 63, 63, 0, Things, 0),
     line("gangs", Story, 39, 39, 3, Things, 0x3361_65a1),
     line("banks", Story, 22, 22, 2, Things, 0xff8e_60ab),
@@ -952,9 +951,11 @@ fn standing(state: &State, got: &Progress, source: Source) -> Vec<Had> {
 }
 
 /// Whether the game has all of `line` and asks for all of it, and the steps
-/// are just those.
+/// are just those. (Not when its detailed lists were read: the steps then
+/// tell what was done, and a coarse line-done share does not fill them in.)
 fn every_one_done(line: &Line, counts: &Counts) -> bool {
-    line.need == line.all
+    !detailed(counts)
+        && line.need == line.all
         && steps_of(line.key).len() == line.all as usize
         && in_game(line, counts).is_some_and(|n| n >= line.all)
 }
@@ -2443,8 +2444,38 @@ fn in_achievements(line: &Line, got: &Progress) -> Option<u32> {
     Some((u64::from(goal) * u64::from(percent) / 100) as u32)
 }
 
+/// Whether the counts include the game's detailed lists, not only its shares.
+fn detailed(counts: &Counts) -> bool {
+    counts.met
+        || counts.completed.is_some()
+        || !counts.missions.is_empty()
+        || !counts.found.is_empty()
+        || !counts.marks.is_empty()
+        || !counts.any.is_empty()
+        || !counts.rows.is_empty()
+        || !counts.challenges.is_empty()
+        || !counts.races.is_empty()
+        || !counts.vaults.is_empty()
+        || !counts.stats.is_empty()
+}
+
 /// How many of each line.
 type ByLine = HashMap<&'static str, u32>;
+
+/// How many of each line the map's places and kinds can tell of in all.
+fn known_totals() -> &'static ByLine {
+    static TOTALS: OnceLock<ByLine> = OnceLock::new();
+    TOTALS.get_or_init(|| {
+        let d = map::data();
+        let mut out = map::counted(d.places.iter().map(|p| p.key));
+        for of in &d.species {
+            if of.counts {
+                *out.entry(of.what).or_default() += 1;
+            }
+        }
+        out
+    })
+}
 
 /// A line as it stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -2456,6 +2487,9 @@ pub(crate) struct Goal {
     /// What its own count cannot go under: what was found, or its steps
     /// ticked.
     floor: u32,
+    /// The game says the line is met (its listed steps may include missed
+    /// branches, so the shown count can be lower).
+    complete: bool,
 }
 
 /// What choosing a line does.
@@ -2486,39 +2520,47 @@ impl Goal {
             .and_then(|t| t.get(line.key))
             .copied()
             .filter(|_| source == Source::Hand);
-        // Its steps: those the game has, and those done at all. (The
-        // strangers are among the optional tasks.)
+        // Its steps: those the game has, and those done at all.
         let steps = |done: fn(&Had) -> bool| {
-            let more = if line.key == "tasks" { "strangers" } else { "" };
-            let n = |key: &str| had[steps_of(key)].iter().filter(|h| done(h)).count();
-            (n(line.key) + n(more)) as u32
+            had[steps_of(line.key)].iter().filter(|h| done(h)).count() as u32
         };
-        // (The game's share of the story has a few small missions in it that no
-        // checklist names: with its list of those done the steps are exact.)
-        let listed = |c: &&Counts| {
-            let begun = c.shares.get(&line.row).is_none_or(|&n| n < 99.99);
-            line.key == "story" && begun && !c.missions.is_empty()
-        };
-        let found = if source == Source::Hand {
-            0
-        } else if state.counts.as_ref().filter(listed).is_some() {
-            steps(|h| *h == Had::Game)
-        } else {
-            state
-                .counts
-                .as_ref()
-                .and_then(|c| in_game(line, c))
+        let steps_total = steps(|_| true);
+        let map_total = known_totals().get(line.key).copied().unwrap_or(0);
+        let total = steps_total.max(map_total).min(line.all);
+        let visible = steps(|h| h.done()).max(of(done)).min(line.all);
+        let game_visible = steps(|h| *h == Had::Game).max(of(told)).min(line.all);
+        let (raw, detailed) = if source == Source::Hand {
+            (0, false)
+        } else if let Some(counts) = &state.counts {
+            let raw = in_game(line, counts)
                 .or_else(|| in_achievements(line, got))
-                .unwrap_or(0)
-                .max(steps(|h| *h == Had::Game))
-                .max(of(told))
+                .unwrap_or(0);
+            (raw, detailed(counts))
+        } else {
+            (in_achievements(line, got).unwrap_or(0), false)
         };
-        let floor = found.max(steps(|h| h.done())).max(of(done));
+        let complete = raw >= line.need
+            || visible >= line.need
+            || ticked.is_some_and(|n| n >= line.need);
+        // With the game's detailed lists, the shown count stays the listed
+        // items done; the game's share only says whether the line is met.
+        let (found, floor, have) = if detailed && total > 0 {
+            (game_visible, visible, visible.max(ticked.unwrap_or(0)))
+        } else {
+            let found = if source == Source::Hand {
+                0
+            } else {
+                raw.max(game_visible)
+            };
+            let floor = found.max(visible);
+            (found, floor, floor.max(ticked.unwrap_or(0)))
+        };
         Goal {
             line,
-            have: floor.max(ticked.unwrap_or(0)).min(line.all),
+            have: have.min(line.all),
             found,
             floor,
+            complete,
         }
     }
 
@@ -2532,7 +2574,7 @@ impl Goal {
 
     /// The game's need is met.
     pub(crate) fn done(&self) -> bool {
-        self.have >= self.line.need
+        self.complete || self.have >= self.line.need
     }
 
     /// It counts things, one by one: not money.
@@ -3572,6 +3614,25 @@ mod tests {
     }
 
     #[test]
+    fn the_game_completes_a_line_with_listed_items_still_missing() {
+        // The game's optional tasks say 100%, but only one listed mission is
+        // done: the shown count follows the list, while the share says done.
+        let mut c = shares(&[("tasks", 100.0)]).unwrap();
+        let Some(Mark::Mission(names)) = listed().steps[steps_of("tasks").start].mark else {
+            panic!("a task");
+        };
+        c.missions.insert(names[0]);
+        let g = goal("tasks", Some(c), None, Source::Auto);
+        assert_eq!((g.have, g.done()), (1, true));
+        assert_eq!(g.count(Lang::En), "1 / 33");
+        // The same for a line counted by its places.
+        let mut c = shares(&[("kenton", 100.0)]).unwrap();
+        c.found.insert(0xdead_beef);
+        let g = goal("kenton", Some(c), None, Source::Auto);
+        assert_eq!((g.have, g.done()), (0, true));
+    }
+
+    #[test]
     fn lines_beyond_the_100_are_their_counters() {
         for (key, n, have) in [("doubloons", 5, 5), ("bottles", 0, 0), ("bottles", 900, 6)] {
             let mut c = shares(&[]).unwrap();
@@ -3877,7 +3938,8 @@ mod tests {
         assert_eq!(had(1.0, &[1], true), (Own, No));
         assert_eq!(had(1.0, &[1, least], false), (Game, No));
         // All are finished, of one it is known that its time still stands.
-        assert_eq!(had(42.0, &[1], false), (Tried, Game));
+        // The share alone does not tick the routes without their own rows.
+        assert_eq!(had(42.0, &[1], false), (Tried, No));
     }
 
     #[test]
@@ -4602,8 +4664,9 @@ mod tests {
                 &Default::default(),
             )
         };
-        assert_eq!((of("strangers").have, of("tasks").have), (2, 3));
-        assert!(of("tasks").by_hand() && !of("banks").by_hand());
+        // Each line counts its own steps: strangers are not added to tasks.
+        assert_eq!((of("strangers").have, of("tasks").have), (2, 1));
+        assert!(!of("tasks").by_hand() && !of("banks").by_hand());
         // The game has two done and no place tells which: the count stays.
         assert_eq!(of("banks").have, 2);
         assert_eq!(had[step("strangers", "buddy")], Had::Own);
@@ -4723,7 +4786,9 @@ mod tests {
         let had = standing(&s, &Progress::new(), Source::Auto);
         let done: Vec<usize> = steps_of("vaults").filter(|&i| had[i].done()).collect();
         assert_eq!(done, [step("vaults", "fleeca-tequesta-small")]);
-        assert_eq!(goal("vaults", Some(c), None, Source::Auto).have, 2);
+        // The count follows the listed steps: the vault of no checklist step
+        // does not show there while the listed vaults are still not done.
+        assert_eq!(goal("vaults", Some(c), None, Source::Auto).have, 1);
         // The bank itself is another thing.
         assert!(!had[step("banks", "fleeca-tequesta-small")].done());
     }
@@ -4929,6 +4994,7 @@ mod tests {
             },
             found: 0,
             floor: 0,
+            complete: done.contains(&line.key),
         };
         LINES.iter().map(goal).collect()
     }

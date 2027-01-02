@@ -243,7 +243,7 @@
 @src_button=The game is read only when you choose “{}” in the checklist
 @src_hand=You tick everything yourself in the checklist; the game is not read
 story=Story|Finish the missions of all five chapters.
-tasks=Optional missions|The game counts 101 side tasks in all. Those with a name are listed here.
+tasks=Optional missions|The game counts 101 side tasks in all. Those with a name are listed here and under Strangers & Freaks.
 strangers=Strangers & Freaks|Odd jobs for the odd people of Leonida, one after another.
 gangs=Gang operations|Clear out the gangs' illegal businesses around Leonida.
 banks=Bank jobs|Rob every bank and meet all the goals of each job.
