@@ -87,6 +87,11 @@ pub use binds::{actions_held, map_zoom};
 pub use checklist::{
     Counts, Missions, Single, Wanted, counts_gone, counts_of_before, counts_read, counts_read_as,
 };
+/// Whether the checklist records this map point as complete.
+pub fn place_done(place: usize) -> bool {
+    checklist::places_had().get(place).is_some_and(|had| had.done())
+}
+
 pub use corner::{Corner, corner_now, corner_picture, corner_turning};
 pub use gps::{ArrowColor, Gps, gps};
 pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding, on_game_map};

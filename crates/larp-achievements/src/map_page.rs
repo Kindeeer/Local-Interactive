@@ -1282,7 +1282,7 @@ enum Looks {
 
 /// What tells a pin's look from another's: also its size (to a part of a
 /// pixel), the accent, how much of it shows and its theme.
-type PinKey = (Looks, u32, Rgb, (u8, IconTheme));
+type PinKey = (Looks, u32, Rgb, (u8, IconTheme), Option<u32>);
 
 /// A pin's count has this many at most.
 const MOST: u32 = 100;
@@ -1305,10 +1305,22 @@ fn pin_at(
     r: f32,
     k: f32,
     accent: Rgb,
+    as_set: (u8, IconTheme),
+) -> Option<Arc<Pin>> {
+    pin_with_badge_limit(looks, r, k, accent, as_set, None)
+}
+
+/// Limits the completion badge's reach when the pin is cropped to a sprite.
+fn pin_with_badge_limit(
+    looks: Looks,
+    r: f32,
+    k: f32,
+    accent: Rgb,
     (much, theme): (u8, IconTheme),
+    badge_limit: Option<f32>,
 ) -> Option<Arc<Pin>> {
     let much = much.min(100);
-    let key = (looks, r.to_bits(), accent, (much, theme));
+    let key = (looks, r.to_bits(), accent, (much, theme), badge_limit.map(f32::to_bits));
     if let Some(p) = with_kept(|kept| kept.pins.get(&key).cloned()) {
         return Some(p);
     }
@@ -1370,8 +1382,46 @@ fn pin_at(
                 let squared = matches!(theme, IconTheme::Pixelart | IconTheme::Brutalism);
                 framed(&mut px, side, (r * 0.14).max(1.5), rgb, squared);
             }
-            // Done: faint and grey; a service: a little faint.
+            // Keep the base grey while the completion badge retains its accent.
             let grey = done || cooling;
+            if grey {
+                for (over, _) in &mut px {
+                    let [b, g, r, _] = over.to_le_bytes().map(f32::from);
+                    let grey = (0.30 * r + 0.59 * g + 0.11 * b).round() as u32;
+                    *over = grey * 0x01_01_01;
+                }
+            }
+            let lay = |px: &mut [(u32, u32)], draw: &dyn Fn(&mut Canvas)| -> Option<()> {
+                for ((over, through), (on, shown)) in px.iter_mut().zip(apart(draw)?) {
+                    let rb = (((*over & 0x00ff_00ff) * shown) >> 8) & 0x00ff_00ff;
+                    let g = (((*over & 0x0000_ff00) * shown) >> 8) & 0x0000_ff00;
+                    *over = on + (rb | g);
+                    *through = (*through * shown) >> 8;
+                }
+                Some(())
+            };
+            let badge = |c: &mut Canvas| {
+                let edge = q + 1.2 * k;
+                let offset = badge_limit.map_or(r * 0.72, |limit| {
+                    (r * 0.72).min((limit - edge).max(0.0))
+                });
+                let (x, y) = (x + offset, y - offset);
+                c.disc(x, y, edge, DARK);
+                c.disc(x, y, q, if done { accent } else { ROBBED });
+                let t = (q * 0.3).max(1.0);
+                if done {
+                    let low = (x - q * 0.1, y + q * 0.38);
+                    c.line((x - q * 0.45, y), low, t, DARK);
+                    c.line(low, (x + q * 0.48, y - q * 0.35), t, DARK);
+                } else {
+                    c.line((x - q * 0.45, y), (x + q * 0.45, y), t, DARK);
+                }
+            };
+            if done {
+                // Fade the badge and the base together so their overlap has
+                // the same opacity as the rest of the completed icon.
+                lay(&mut px, &badge)?;
+            }
             let shows = if grey {
                 DONE_SHOWS
             } else if marks & VAGUE != 0 {
@@ -1382,20 +1432,15 @@ fn pin_at(
                 1.0
             };
             if shows < 1.0 {
+                let part = |c: u8| (f32::from(c) * shows).round() as u32;
                 for (over, through) in &mut px {
-                    let [b, g, r, _] = over.to_le_bytes().map(f32::from);
-                    let [r, g, b] = if grey {
-                        [0.30 * r + 0.59 * g + 0.11 * b; 3]
-                    } else {
-                        [r, g, b]
-                    };
-                    let part = |c: f32| (c * shows).round() as u32;
-                    *over = part(r) << 16 | part(g) << 8 | part(b);
+                    let [b, g, r, _] = over.to_le_bytes().map(part);
+                    *over = r << 16 | g << 8 | b;
                     *through = 256 - ((256 - *through) as f32 * shows).round() as u32;
                 }
             }
-            if done || robbed || cooling || marks & (NOTED | VISITED | VAGUE) != 0 {
-                let mark = apart(&|c: &mut Canvas| {
+            if robbed && !done || cooling || marks & (NOTED | VISITED | VAGUE) != 0 {
+                lay(&mut px, &|c: &mut Canvas| {
                     if marks & VAGUE != 0 {
                         asked(c, (x, y), r);
                     }
@@ -1407,37 +1452,12 @@ fn pin_at(
                         c.disc(x, y, r + (q * 0.25).max(1.0), DARK);
                         c.disc(x, y, r, BEEN);
                     }
-                    if !(done || robbed || cooling) {
-                        return;
-                    }
-                    // Its timer runs: its clock as bright as ever, below;
-                    // the tick above stays when it was had.
                     if cooling {
                         clock(c, (x + r * 0.72, y + r * 0.72), r * 0.38);
-                        if !done {
-                            return;
-                        }
-                    }
-                    // A tick at its corner, or a yellow mark there: robbed,
-                    // not all of it yet.
-                    let (x, y) = (x + r * 0.72, y - r * 0.72);
-                    c.disc(x, y, q + 1.2 * k, DARK);
-                    c.disc(x, y, q, if done { accent } else { ROBBED });
-                    let t = (q * 0.3).max(1.0);
-                    if done {
-                        let low = (x - q * 0.1, y + q * 0.38);
-                        c.line((x - q * 0.45, y), low, t, DARK);
-                        c.line(low, (x + q * 0.48, y - q * 0.35), t, DARK);
-                    } else {
-                        c.line((x - q * 0.45, y), (x + q * 0.45, y), t, DARK);
+                    } else if robbed && !done {
+                        badge(c);
                     }
                 })?;
-                for ((over, through), (on, shown)) in px.iter_mut().zip(mark) {
-                    let rb = (((*over & 0x00ff_00ff) * shown) >> 8) & 0x00ff_00ff;
-                    let g = (((*over & 0x0000_ff00) * shown) >> 8) & 0x0000_ff00;
-                    *over = on + (rb | g);
-                    *through = (*through * shown) >> 8;
-                }
             }
             px
         }

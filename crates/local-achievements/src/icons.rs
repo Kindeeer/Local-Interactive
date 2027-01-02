@@ -721,6 +721,9 @@ struct Made {
     looked: Option<Instant>,
     /// The destination's icon, since when.
     chosen: Option<(usize, Instant)>,
+    /// The route observed while its point was still incomplete.
+    #[cfg(not(windows))]
+    unfinished_destination: Option<(usize, (f32, f32))>,
     /// Where it was, gone as the map was shut, and for so many frames more
     /// it is looked whether that is still the destination.
     left: Option<((f32, f32), u32)>,
@@ -767,13 +770,22 @@ pub fn on_the_games_thread() {
         made.pictures.append(&mut asked.pictures);
         WAITS.store(false, Ordering::Release);
     }
+    #[cfg(not(windows))]
+    if made.icons.is_empty() {
+        made.unfinished_destination = None;
+    }
     if made.want.is_empty() && made.icons.is_empty() {
         made.keep_the_destination();
         return;
     }
     #[cfg(not(windows))]
     if !made.icons.is_empty() {
-        made.look_for_the_chosen(Instant::now());
+        let now = Instant::now();
+        let destination = made.look_for_the_chosen(now);
+        if made.clear_completed_destination(destination) {
+            made.left = None;
+            made.look_for_the_chosen(now);
+        }
     }
     let game = Game {
         image: crate::here::image(),
@@ -1022,19 +1034,43 @@ impl Made {
     }
 
     /// Which of them is the destination.
-    fn look_for_the_chosen(&mut self, now: Instant) {
-        let it = crate::straight::destination().and_then(|to| {
+    fn look_for_the_chosen(&mut self, now: Instant) -> Option<(usize, (f32, f32))> {
+        let destination = crate::straight::destination().and_then(|to| {
             (self.icons.iter())
                 .map(|(&place, i)| (place, (i.at[0] - to.0).hypot(i.at[1] - to.1)))
                 .filter(|i| i.1 < IT)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|i| i.0)
+                .map(|i| (i.0, to))
         });
+        let it = destination.map(|(place, _)| place);
         self.chosen = it.map(|p| {
             let was = self.chosen.filter(|c| c.0 == p);
             was.unwrap_or((p, now))
         });
         CHOSEN.store(it.map_or(0, |p| p + 1), Ordering::Release);
+        destination
+    }
+
+    /// Clear a route only if the same point and destination were seen incomplete.
+    #[cfg(not(windows))]
+    fn clear_completed_destination(&mut self, destination: Option<(usize, (f32, f32))>) -> bool {
+        let Some((place, _)) = destination else {
+            self.unfinished_destination = None;
+            return false;
+        };
+        if !larp_achievements::place_done(place) {
+            self.unfinished_destination = destination;
+            return false;
+        }
+        if self.unfinished_destination == destination {
+            if !crate::game::clear_waypoint() {
+                return false;
+            }
+            self.unfinished_destination = None;
+            return true;
+        }
+        self.unfinished_destination = None;
+        false
     }
 
     /// Whether all is there to make them of.

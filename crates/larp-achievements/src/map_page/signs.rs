@@ -74,14 +74,20 @@ impl Sign {
         let area = (side as i32, side as i32);
         let radius = side as f32 * RADIUS * scale;
         let (middle, k) = (side as f32 / 2.0, radius / over::RADIUS);
-        let accent = accent_of(config());
-        over::put_part(
-            &mut px,
-            area,
-            (middle, middle),
-            &*pin(self.looks, radius, k, accent)?,
-            256,
-        );
+        let c = config();
+        let accent = accent_of(c);
+        // Leave room for the antialiased edge of the completion badge.
+        let badge_limit = (scale > 1.0 && matches!(self.looks, Looks::Sign { done: true, .. }))
+            .then_some((middle - 2.0).max(0.0));
+        let icon = pin_with_badge_limit(
+            self.looks,
+            radius,
+            k,
+            accent,
+            (c.icon_opacity, c.icon_theme),
+            badge_limit,
+        )?;
+        over::put_part(&mut px, area, (middle, middle), &icon, 256);
         if self.count > 1 {
             let at = (middle + radius * 0.8).min(side as f32 - radius * 0.5 - 1.0);
             let n = pin(Looks::Count(self.count), radius * 0.5, k, accent)?;
@@ -184,6 +190,33 @@ mod tests {
             }
             let corner = side / 2 + (side as f32 * RADIUS * 1.2) as usize;
             assert!(alpha(&a, corner, corner) == 0 && alpha(&b, corner, corner) == 255);
+        }
+    }
+
+    #[test]
+    fn the_completion_badge_fits_and_fades_with_the_icon() {
+        let looks = Looks::Sign {
+            icon: map::data().places[0].icon,
+            style: Style::of(0),
+            done: true,
+            robbed: false,
+            cooling: false,
+            chosen: false,
+            marks: 0,
+        };
+        let sign = Sign::new(0, looks, 1);
+        for side in [64, 96] {
+            let px = sign.picture_scaled(side, 1.0 / 0.64).unwrap();
+            let alpha = |x, y| px[(y * side + x) * 4 + 3];
+            let base_alpha = alpha(side / 2, side / 2);
+            assert!(base_alpha > 0 && base_alpha < 255);
+            assert!(px.chunks_exact(4).all(|p| p[3] <= base_alpha));
+            assert!(px.chunks_exact(4).any(|p| p[3] == base_alpha && p[0] != p[1]));
+            // Check the edges beside the badge, away from the base circle.
+            for i in 0..side / 3 {
+                assert_eq!(alpha(side - 1 - i, 0), 0);
+                assert_eq!(alpha(side - 1, i), 0);
+            }
         }
     }
 

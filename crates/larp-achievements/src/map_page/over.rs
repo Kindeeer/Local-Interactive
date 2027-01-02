@@ -638,15 +638,19 @@ impl OverMap {
         };
         let looks_of = |g: &map::Bunch| found.looks_of(&on, g);
         for (g, (x, y)) in shown.iter().filter(|_| !by_the_game) {
+            let looks = looks_of(g);
             if !self.native_icons.contains(&g.place) {
-                lay(looks_of(g), r, (*x, *y));
+                lay(looks, r, (*x, *y));
                 if g.count > 1 {
                     let n = Looks::Count(g.count.min(MOST));
                     lay(n, r * 0.5, (x + r * 0.8, y + r * 0.8));
                 }
-            } else if map.of_ours == Some(g.place) || self.native_destination == Some(g.place) {
-                // Keep the same visual size as the normal PengVIn icon.
-                lay(looks_of(g), (r * 1.1 * 4.0).round() / 4.0, (*x, *y));
+            } else if (map.of_ours == Some(g.place) || self.native_destination == Some(g.place))
+                && !matches!(looks, Looks::Sign { done: true, .. })
+            {
+                // Keep the focus size for unfinished icons. A completed native
+                // icon already contains the check, at its own opacity and offset.
+                lay(looks, (r * 1.1 * 4.0).round() / 4.0, (*x, *y));
             }
         }
         // The one pointed at, the nearest: its card. (Of ours the game draws

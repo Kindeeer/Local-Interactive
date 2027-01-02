@@ -45,6 +45,26 @@ pub fn host() -> Option<&'static Host> {
     HOST.get().map(|h| &h.0)
 }
 
+/// Clear the active waypoint through PengVIn's native API.
+#[cfg(feature = "native-custom-icons")]
+pub(crate) fn clear_waypoint() -> bool {
+    const SET_WAYPOINT_OFF: u64 = 0xFDF2_CBC6_0573_BE17;
+    let Some(h) = host() else {
+        return false;
+    };
+    if let (Some(exists), Some(invoke), Some(on_script_thread)) =
+        (h.natives.exists, h.natives.invoke, h.natives.on_script_thread)
+        && on_script_thread()
+        && exists(SET_WAYPOINT_OFF)
+    {
+        // SAFETY: the native takes no arguments and returns nothing.
+        return unsafe {
+            invoke(SET_WAYPOINT_OFF, std::ptr::null(), 0, std::ptr::null_mut(), 0)
+        };
+    }
+    false
+}
+
 /// A line for the mod's log, which the host keeps.
 pub fn log(level: u8, line: &str) {
     if let Some(h) = host()
