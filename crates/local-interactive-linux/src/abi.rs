@@ -61,6 +61,17 @@ type Unused<const N: usize> = [usize; N];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(clippy::type_complexity)]
+pub struct Natives {
+    pub resolve: Option<unsafe extern "C" fn(Text) -> u64>,
+    pub exists: Option<extern "C" fn(u64) -> bool>,
+    pub invoke: Option<unsafe extern "C" fn(u64, *const u64, usize, *mut u64, usize) -> bool>,
+    pub on_script_thread: Option<extern "C" fn() -> bool>,
+    pub script_thread: Option<extern "C" fn() -> usize>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Memory {
     pub read: Option<unsafe extern "C" fn(usize, *mut u8, usize) -> bool>,
     pub write: Option<unsafe extern "C" fn(usize, *const u8, usize) -> bool>,
@@ -151,7 +162,7 @@ pub struct Host {
     pub toast: Option<unsafe extern "C" fn(usize, Text, u32)>,
     pub actions: Unused<2>,
     pub config: Unused<14>,
-    pub natives: Unused<5>,
+    pub natives: Natives,
     pub memory: Memory,
     pub hooks: Unused<8>,
     pub input: Input,
@@ -260,6 +271,7 @@ const _: () = {
     assert!(size_of::<Text>() == 16);
     assert!(size_of::<Pad>() == 28);
     assert!(size_of::<Region>() == 48);
+    assert!(size_of::<Natives>() == 40);
     assert!(size_of::<Memory>() == 56);
     assert!(size_of::<Input>() == 72);
     assert!(size_of::<Audio>() == 176);

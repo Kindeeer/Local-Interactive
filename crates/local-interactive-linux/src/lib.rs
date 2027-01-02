@@ -18,6 +18,9 @@ mod abi;
 #[allow(dead_code)]
 mod clocks;
 mod game;
+#[cfg(feature = "native-custom-icons")]
+#[path = "../../local-achievements/src/icons.rs"]
+mod icons;
 #[path = "../../local-achievements/src/game_map.rs"]
 mod game_map;
 #[path = "../../local-achievements/src/gps.rs"]
@@ -28,6 +31,8 @@ mod here;
 #[path = "../../local-achievements/src/knows.rs"]
 mod knows;
 mod layers;
+#[cfg(all(feature = "native-blip-test", not(feature = "native-custom-icons")))]
+mod native_blip_test;
 /// (A teleport chosen on the game's own map waits until the player leaves it:
 /// the mod presses nothing of the game's here.)
 mod leave {
@@ -71,7 +76,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use larp_achievements::{self as page, Host, LastInput, Painter};
 
-pub(crate) use game::{icons, input, mem};
+#[cfg(not(feature = "native-custom-icons"))]
+pub(crate) use game::icons;
+pub(crate) use game::{input, mem};
 pub(crate) use pace as pause;
 
 mod bundle {
@@ -263,7 +270,7 @@ fn guarded<T>(otherwise: T, f: impl FnOnce() -> T) -> T {
 }
 
 /// Each frame, on the game's thread for its scripts.
-unsafe extern "C" fn tick(_: usize, _: u32, _: f64, _: bool) {
+unsafe extern "C" fn tick(_: usize, _: u32, _: f64, _player_ready: bool) {
     /// The game runs: its image is as it stays.
     static RUNS: AtomicBool = AtomicBool::new(false);
     guarded((), || {
@@ -283,6 +290,10 @@ unsafe extern "C" fn tick(_: usize, _: u32, _: f64, _: bool) {
         gps::on_the_games_thread();
         tele::on_the_games_thread();
         knows::on_the_games_thread();
+        #[cfg(all(feature = "native-blip-test", not(feature = "native-custom-icons")))]
+        native_blip_test::tick(_player_ready);
+        #[cfg(feature = "native-custom-icons")]
+        icons::on_the_games_thread();
     });
 }
 

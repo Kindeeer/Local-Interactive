@@ -107,7 +107,12 @@ const OURS: u32 = 0xffff_0000;
 /// done are some 1330).
 const PICTURES: usize = 1600;
 /// From so many on, those that stand for several look like one.
-const FEW: usize = 1400;
+const FEW: usize = if cfg!(windows) { 1400 } else { 700 };
+const LOOK_LIMIT: usize = if cfg!(windows) {
+    PICTURES
+} else {
+    PICTURES / 2
+};
 /// How large they are, up to so many lines of the game's window and above.
 const SIDES: (i32, usize, usize) = (1440, 64, 96);
 
@@ -142,7 +147,11 @@ const ICON_SPRITE: usize = 0x100;
 const ICON_NUMBER: usize = 0x140;
 const ICON_HELD: usize = 0x149;
 /// How large ours are (a safehouse's: 0.9). They have room beside the sign.
-const SCALE: f32 = 1.7;
+const SCALE: f32 = if cfg!(windows) { 1.7 } else { 1.87 };
+/// Scale of the retained destination icon on PengVIn's minimap.
+const RADAR_SCALE: f32 = 1.35;
+/// Tighter native marker bounds, with the artwork enlarged to compensate.
+const FRAME_SCALE: f32 = if cfg!(windows) { 1.0 } else { 0.64 };
 
 /// In one frame so many icons come or go (all go as the map is shut), and so
 /// many pictures are made.
@@ -193,12 +202,22 @@ static ASKED: Mutex<Asked> = Mutex::new(Asked {
 });
 /// Something is asked for, or not done yet.
 static WAITS: AtomicBool = AtomicBool::new(false);
+#[cfg(not(windows))]
+static KEEP_SELECTED: AtomicBool = AtomicBool::new(false);
+
+/// Keep the native marker attached to the destination across map sessions.
+#[cfg(not(windows))]
+pub fn keep_selected(on: bool) {
+    if KEEP_SELECTED.swap(on, Ordering::AcqRel) != on {
+        WAITS.store(true, Ordering::Release);
+    }
+}
 /// 0: not looked yet, 1: the game can be asked, 2: not this one.
 static CAN: AtomicU8 = AtomicU8::new(0);
 /// The place whose icon is the destination, plus one; 0: none is.
 static CHOSEN: AtomicUsize = AtomicUsize::new(0);
-/// The numbers the game gave our icons, and their places.
-static NUMBERS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+/// The numbers the game gave our icons, and their places and positions.
+static NUMBERS: Mutex<Vec<(u32, usize, [f32; 3])>> = Mutex::new(Vec::new());
 
 /// Whether `code` is how the function at `at` begins, `is` being what `sum`
 /// makes of the game's own; `jumps`: whether another mod is in front of it.
@@ -230,8 +249,22 @@ pub fn can() -> bool {
             }
             let can = CODE.iter().all(|&(at, is)| {
                 let mut code = [0u8; LONG];
-                read_into(image + at, &mut code)
-                    && known(at, is, &mut code, || crate::native::elsewhere(image + at))
+                if !read_into(image + at, &mut code) {
+                    tracing::info!(offset = format_args!("{at:#x}"), "map icon code unreadable");
+                    return false;
+                }
+                #[cfg(not(windows))]
+                let code_prefix: [u8; 12] = std::array::from_fn(|i| code[i]);
+                let matches = known(at, is, &mut code, || {
+                    #[cfg(windows)]
+                    return crate::native::elsewhere(image + at);
+                    #[cfg(not(windows))]
+                    return crate::game::input::jumps_to_executable(image + at, &code_prefix);
+                });
+                if !matches {
+                    tracing::info!(offset = format_args!("{at:#x}"), "map icon code differs");
+                }
+                matches
             });
             CAN.store(if can { 1 } else { 2 }, Ordering::Release);
             tracing::info!(can, "asking the game for icons");
@@ -251,6 +284,7 @@ static FULL: AtomicBool = AtomicBool::new(false);
 
 /// Whether the game draws our places: chosen so, it can, and it comes for
 /// what it is asked (else nobody would draw them).
+#[cfg(windows)]
 pub fn drawn_by_the_game() -> bool {
     #[cfg(feature = "pilot")]
     if OFF.load(Ordering::Acquire) {
@@ -278,10 +312,26 @@ pub fn place_of(number: u32) -> Option<usize> {
     all.iter().find(|n| n.0 == number).map(|n| n.1)
 }
 
+#[cfg(not(windows))]
+pub fn drawn_places() -> Vec<usize> {
+    let all = NUMBERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut places: Vec<_> = all.iter().map(|&(_, place, _)| place).collect();
+    places.sort_unstable();
+    places
+}
+
+#[cfg(not(windows))]
+pub fn drawn_positions() -> Vec<(usize, [f32; 3])> {
+    let all = NUMBERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut places: Vec<_> = all.iter().map(|&(_, place, at)| (place, at)).collect();
+    places.sort_unstable_by_key(|&(place, _)| place);
+    places
+}
+
 /// What was asked for last, on the thread that asks.
 #[derive(Default)]
 pub struct Asks {
-    last: Vec<(usize, u64)>,
+    last: Vec<(usize, u64, (f32, f32, Option<f32>))>,
     pictures: HashSet<u64>,
     /// How large they are; 0: none was made yet.
     side: usize,
@@ -291,7 +341,7 @@ impl Asks {
     /// There are to be icons for these, and no others; the game's window is
     /// so many `lines` high, and a height that is not known this.
     pub fn want(&mut self, signs: &[Sign], lines: i32, height: f32) {
-        let now: Vec<(usize, u64)> = signs.iter().map(|s| (s.place, s.look())).collect();
+        let now: Vec<_> = signs.iter().map(|s| (s.place, s.look(), s.at)).collect();
         if now == self.last {
             return;
         }
@@ -310,9 +360,10 @@ impl Asks {
                 look = s.look();
             }
             if !self.pictures.contains(&look) {
-                let px = (self.pictures.len() < PICTURES).then(|| s.picture(side));
+                let px = (self.pictures.len() < LOOK_LIMIT)
+                    .then(|| s.picture_scaled(side, FRAME_SCALE.recip()));
                 let Some(px) = px.flatten() else {
-                    if self.pictures.len() >= PICTURES && !FULL.swap(true, Ordering::AcqRel) {
+                    if self.pictures.len() >= LOOK_LIMIT && !FULL.swap(true, Ordering::AcqRel) {
                         tracing::info!("no room for more pictures of icons");
                     }
                     continue;
@@ -345,6 +396,8 @@ struct Icon {
     at: [f32; 3],
     number: u32,
     look: u64,
+    #[cfg(not(windows))]
+    style: u32,
 }
 
 /// A list of the game's with room at its end for ours.
@@ -484,11 +537,11 @@ struct Game {
     image: usize,
 }
 
-type One = unsafe extern "system" fn(usize) -> usize;
-type Two = unsafe extern "system" fn(usize, usize) -> usize;
-type Three = unsafe extern "system" fn(usize, usize, usize) -> usize;
-type Four = unsafe extern "system" fn(usize, usize, usize, usize) -> usize;
-type Ten = unsafe extern "system" fn(
+type One = unsafe extern "win64" fn(usize) -> usize;
+type Two = unsafe extern "win64" fn(usize, usize) -> usize;
+type Three = unsafe extern "win64" fn(usize, usize, usize) -> usize;
+type Four = unsafe extern "win64" fn(usize, usize, usize, usize) -> usize;
+type Ten = unsafe extern "win64" fn(
     usize,
     usize,
     usize,
@@ -502,9 +555,27 @@ type Ten = unsafe extern "system" fn(
 ) -> usize;
 
 /// Calls the game's function at `at`, as a `$kind`.
+#[cfg(windows)]
 macro_rules! ask {
     ($game:expr, $kind:ty, $at:expr, $($with:expr),*) => {
         std::mem::transmute::<usize, $kind>($game.image + $at)($($with),*)
+    };
+}
+
+#[cfg(not(windows))]
+macro_rules! ask_checked {
+    ($game:expr, $kind:ty, $at:expr, $($with:expr),*) => {{
+        let address = $game.image + $at;
+        crate::mem::game(address, || {
+            std::mem::transmute::<usize, $kind>(address)($($with),*)
+        })
+    }};
+}
+
+#[cfg(not(windows))]
+macro_rules! ask {
+    ($game:expr, $kind:ty, $at:expr, $($with:expr),*) => {
+        ask_checked!($game, $kind, $at, $($with),*).unwrap_or_default()
     };
 }
 
@@ -644,12 +715,15 @@ struct Made {
     pictures: Vec<Picture>,
     /// What ours are made like: a sprite, and where the shops' show.
     like: Option<([u8; SPRITE_LONG], u64)>,
-    /// By look: the style with its picture.
-    styles: HashMap<u64, u32>,
+    /// By look: the pause-map and minimap styles for the same picture.
+    styles: HashMap<u64, [u32; 2]>,
     lists: Option<[List; 2]>,
     looked: Option<Instant>,
     /// The destination's icon, since when.
     chosen: Option<(usize, Instant)>,
+    /// The route observed while its point was still incomplete.
+    #[cfg(not(windows))]
+    unfinished_destination: Option<(usize, (f32, f32))>,
     /// Where it was, gone as the map was shut, and for so many frames more
     /// it is looked whether that is still the destination.
     left: Option<((f32, f32), u32)>,
@@ -675,7 +749,12 @@ pub fn on_the_games_thread() {
         if next.is_some_and(|n| Instant::now() < n) {
             return;
         }
-        *next = Some(Instant::now() + LOOKS);
+        let every = if cfg!(windows) {
+            LOOKS
+        } else {
+            Duration::from_millis(60)
+        };
+        *next = Some(Instant::now() + every);
     }
     if !can() {
         return;
@@ -691,9 +770,22 @@ pub fn on_the_games_thread() {
         made.pictures.append(&mut asked.pictures);
         WAITS.store(false, Ordering::Release);
     }
+    #[cfg(not(windows))]
+    if made.icons.is_empty() {
+        made.unfinished_destination = None;
+    }
     if made.want.is_empty() && made.icons.is_empty() {
         made.keep_the_destination();
         return;
+    }
+    #[cfg(not(windows))]
+    if !made.icons.is_empty() {
+        let now = Instant::now();
+        let destination = made.look_for_the_chosen(now);
+        if made.clear_completed_destination(destination) {
+            made.left = None;
+            made.look_for_the_chosen(now);
+        }
     }
     let game = Game {
         image: crate::here::image(),
@@ -705,9 +797,20 @@ pub fn on_the_games_thread() {
     // thread; its icons are locked meanwhile, as it does itself.
     let began = Instant::now();
     let more = unsafe {
+        #[cfg(windows)]
         ask!(game, One, LOCK, game.image + LOCKED);
+        #[cfg(not(windows))]
+        if ask_checked!(game, One, LOCK, game.image + LOCKED).is_none() {
+            give_up("the game's map icon lock failed");
+            return;
+        }
         let more = made.step(&game, icons as usize);
+        #[cfg(windows)]
         ask!(game, One, UNLOCK, game.image + LOCKED);
+        #[cfg(not(windows))]
+        if ask_checked!(game, One, UNLOCK, game.image + LOCKED).is_none() {
+            give_up("the game's map icon unlock failed");
+        }
         more
     };
     // (The map may be open again before the game let go of it.)
@@ -715,7 +818,7 @@ pub fn on_the_games_thread() {
     // (On the game's thread nothing is waited for: else the next time.)
     let told = NUMBERS.try_lock().map(|mut all| {
         all.clear();
-        all.extend(made.icons.iter().map(|(&place, i)| (i.number, place)));
+        all.extend(made.icons.iter().map(|(&place, i)| (i.number, place, i.at)));
     });
     made.took(began.elapsed());
     if more || told.is_err() {
@@ -784,6 +887,14 @@ impl Made {
             self.look_for_the_chosen(now);
         }
         let shut = self.want.is_empty();
+        #[cfg(not(windows))]
+        let keep_selected = KEEP_SELECTED.load(Ordering::Acquire);
+        #[cfg(windows)]
+        let keep_selected = false;
+        let retained = self
+            .chosen
+            .filter(|_| keep_selected)
+            .map(|(place, _)| place);
         let stays = |place: &usize| {
             (self.chosen)
                 .filter(|_| !shut)
@@ -797,23 +908,44 @@ impl Made {
             .flatten();
         let mut go: Vec<usize> = (self.icons.iter())
             .filter(|&(place, i)| {
-                let stays = stays(place) && !moved((place, i));
+                let stays = retained == Some(*place) || stays(place) && !moved((place, i));
                 goes((place, i)) && !stays && under != Some(i.number)
             })
             .map(|i| *i.0)
             .collect();
         let mut more = false;
         if shut {
-            let at = (self.chosen.take())
-                .and_then(|c| self.icons.get(&c.0))
-                .map(|i| ((i.at[0], i.at[1]), LEFT));
-            self.left = at.or(self.left);
+            if keep_selected {
+                self.left = None;
+            } else {
+                let at = (self.chosen.take())
+                    .and_then(|c| self.icons.get(&c.0))
+                    .map(|i| ((i.at[0], i.at[1]), LEFT));
+                self.left = at.or(self.left);
+            }
         } else {
-            more = go.len() > A_FRAME || (self.chosen).is_some_and(|c| !wanted.contains_key(&c.0));
+            more = go.len() > A_FRAME
+                || self
+                    .chosen
+                    .is_some_and(|c| retained != Some(c.0) && !wanted.contains_key(&c.0));
             go.truncate(A_FRAME);
         }
         // SAFETY: as the caller has it.
         unsafe { self.take(game, icons, go) };
+        let minimap = !cfg!(windows) && !crate::game_map::Watch::open();
+        #[cfg(not(windows))]
+        for icon in self.icons.values_mut() {
+            let style = self.styles[&icon.look][usize::from(minimap)];
+            if icon.style == style {
+                continue;
+            }
+            // SAFETY: this is a live icon of ours under the game's icon lock.
+            if let Some(at) = unsafe { ours(game, icons, icon.number) }
+                && unsafe { ask_checked!(game, Two, CHANGE, at, style as usize) }.is_some()
+            {
+                icon.style = style;
+            }
+        }
         // Those that come.
         if self.fails >= FAILS {
             self.want.clear();
@@ -840,16 +972,26 @@ impl Made {
                     }
                 }
             }
-            let Some(&style) = self.styles.get(&look) else {
+            let Some(styles) = self.styles.get(&look) else {
                 continue;
             };
+            let style = styles[usize::from(minimap)];
             some += 1;
             // SAFETY: as the caller has it.
             match unsafe { make(game, icons, &self.want[i], style) } {
                 Some(number) => {
                     self.fails = 0;
                     let Want { place, at, .. } = self.want[i];
-                    self.icons.insert(place, Icon { at, number, look });
+                    self.icons.insert(
+                        place,
+                        Icon {
+                            at,
+                            number,
+                            look,
+                            #[cfg(not(windows))]
+                            style,
+                        },
+                    );
                 }
                 None => self.fails += 1,
             }
@@ -892,19 +1034,43 @@ impl Made {
     }
 
     /// Which of them is the destination.
-    fn look_for_the_chosen(&mut self, now: Instant) {
-        let it = crate::straight::destination().and_then(|to| {
+    fn look_for_the_chosen(&mut self, now: Instant) -> Option<(usize, (f32, f32))> {
+        let destination = crate::straight::destination().and_then(|to| {
             (self.icons.iter())
                 .map(|(&place, i)| (place, (i.at[0] - to.0).hypot(i.at[1] - to.1)))
                 .filter(|i| i.1 < IT)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|i| i.0)
+                .map(|i| (i.0, to))
         });
+        let it = destination.map(|(place, _)| place);
         self.chosen = it.map(|p| {
             let was = self.chosen.filter(|c| c.0 == p);
             was.unwrap_or((p, now))
         });
         CHOSEN.store(it.map_or(0, |p| p + 1), Ordering::Release);
+        destination
+    }
+
+    /// Clear a route only if the same point and destination were seen incomplete.
+    #[cfg(not(windows))]
+    fn clear_completed_destination(&mut self, destination: Option<(usize, (f32, f32))>) -> bool {
+        let Some((place, _)) = destination else {
+            self.unfinished_destination = None;
+            return false;
+        };
+        if !larp_achievements::place_done(place) {
+            self.unfinished_destination = destination;
+            return false;
+        }
+        if self.unfinished_destination == destination {
+            if !crate::game::clear_waypoint() {
+                return false;
+            }
+            self.unfinished_destination = None;
+            return true;
+        }
+        self.unfinished_destination = None;
+        false
     }
 
     /// Whether all is there to make them of.
@@ -926,13 +1092,13 @@ impl Made {
     }
 
     /// A style with this look's picture; the lists are ready.
-    unsafe fn style(&mut self, game: &Game, look: u64) -> Option<u32> {
+    unsafe fn style(&mut self, game: &Game, look: u64) -> Option<[u32; 2]> {
         let at = self.pictures.iter().position(|p| p.look == look)?;
         let picture = self.pictures.swap_remove(at);
         let [sprites, kinds] = self.lists.as_mut()?;
-        // (Its lists are looked through by halves: ours in order too.)
         let next = sprites.ours.len();
-        if next >= PICTURES {
+        let styles_needed = if cfg!(windows) { 1 } else { 2 };
+        if next >= PICTURES || kinds.ours.len() + styles_needed > PICTURES {
             return None;
         }
         let key = OURS | next as u32;
@@ -956,19 +1122,35 @@ impl Made {
                 let part: &'static [u64; 3] = Box::leak(Box::new([(game.image + of) as u64, a, b]));
                 part.as_ptr() as u64
             };
-            // (White: as painted.)
-            let scale = u64::from((SCALE * picture.size).to_bits());
-            let parts: &'static [u64; 5] = Box::leak(Box::new([
+            // Both views use the same native sprite and its original colours.
+            let shared = [
                 part(OF_SPRITE, u64::from(key), 0),
                 part(OF_COLOUR, 0x08, 0x1_ffff_ffff),
                 part(OF_COLOUR, 0x10, 0x1_ffff_ffff),
-                part(OF_SIZE, scale, scale),
-                near,
-            ]));
-            let n = parts.len() as u64;
-            let one = [u64::from(key), 0, n | n << 32, parts.as_ptr() as u64, 0];
-            kinds.add(game, bytes(&one));
-            Some(key)
+            ];
+            let mut add_style = |scale: f32| {
+                let scale = u64::from((scale * picture.size * FRAME_SCALE).to_bits());
+                let size = Box::leak(Box::new([(game.image + OF_SIZE) as u64, scale, scale, 0]));
+                let parts = Box::leak(Box::new([
+                    shared[0],
+                    shared[1],
+                    shared[2],
+                    size.as_ptr() as u64,
+                    near,
+                ]));
+                let n = parts.len() as u64;
+                let style = OURS | kinds.ours.len() as u32;
+                let one = [u64::from(style), 0, n | n << 32, parts.as_ptr() as u64, 0];
+                kinds.add(game, bytes(&one));
+                style
+            };
+            let map = add_style(SCALE);
+            let radar = if cfg!(windows) {
+                map
+            } else {
+                add_style(RADAR_SCALE)
+            };
+            Some([map, radar])
         }
     }
 }
@@ -1037,6 +1219,7 @@ mod tests {
 
     /// The same with the game's own code, where its file is given: a jump of
     /// five bytes, as VISE puts it there, and one of fourteen.
+    #[cfg(windows)]
     #[test]
     fn icons_are_the_games_with_a_mod_in_front() {
         let Some(path) = std::env::var_os("LOCAL_ACHIEVEMENTS_GAME") else {

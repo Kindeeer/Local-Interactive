@@ -2,6 +2,7 @@
 //! its own: the page, the notices, the arrow to a place, the card at a side
 //! and our places on the game's own map.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -400,9 +401,8 @@ fn corners() {
     }
 }
 
-/// So long after it is read the game's map is on the screen as it was, its
-/// minimap, and how often it is looked whether either is there.
-const MAP_BEHIND: Duration = Duration::from_millis(40);
+/// Allow for the game's minimap to reach the screen, and poll for either
+/// map when neither is being drawn.
 const RADAR_BEHIND: Duration = Duration::from_millis(45);
 const MAP_ASKED: Duration = Duration::from_millis(60);
 const A_FRAME: Duration = Duration::from_millis(16);
@@ -415,6 +415,8 @@ struct OverTheMinimap {
     sheet: (Vec<u32>, (u32, u32)),
     last: Option<((u32, u32), page::GameMap, page::Shown)>,
     pins: usize,
+    #[cfg(feature = "native-custom-icons")]
+    native_places: Vec<usize>,
 }
 
 impl OverTheMinimap {
@@ -432,16 +434,26 @@ impl OverTheMinimap {
             self.hide();
             return false;
         };
-        if self.last != Some((area, map, shows)) {
+        #[cfg(feature = "native-custom-icons")]
+        let native_places = crate::icons::drawn_places();
+        let changed = self.last != Some((area, map, shows));
+        #[cfg(feature = "native-custom-icons")]
+        let changed = changed || self.native_places != native_places;
+        if changed {
             let (x, y, w, h) = page::minimap_place(area, shows);
             if self.sheet.1 != (w, h) {
                 self.mini = page::MiniMap::default();
                 self.sheet = (vec![0; w as usize * h as usize], (w, h));
             }
+            #[cfg(feature = "native-custom-icons")]
+            {
+                self.mini.set_native_places(&native_places);
+                self.native_places = native_places;
+            }
             let pins = self.mini.draw(&map, shows, &mut self.sheet.0, (w, h));
             // (An empty one only takes the last places off.)
             if pins > 0 || self.pins > 0 {
-                layers::put(Layer::Map, (x, y), (w, h), &self.sheet.0, false);
+                layers::put(Layer::Minimap, (x, y), (w, h), &self.sheet.0, false);
             }
             self.pins = pins;
             self.last = Some((area, map, shows));
@@ -451,7 +463,7 @@ impl OverTheMinimap {
 
     fn hide(&mut self) {
         if self.last.take().is_some() {
-            layers::hide(Layer::Map);
+            layers::hide(Layer::Minimap);
             self.watch.shut();
             self.sheet = Default::default();
             self.mini = page::MiniMap::default();
@@ -460,53 +472,141 @@ impl OverTheMinimap {
     }
 }
 
-/// Our places on the game's own map while the player has it open.
-fn maps() {
+type PauseMapPainter = Box<dyn FnMut((u32, u32), bool)>;
+
+thread_local! {
+    static PAUSE_MAP: RefCell<PauseMapPainter> = RefCell::new(Box::new(pause_map_painter()));
+}
+
+/// Sample the pause map's camera in the host's overlay callback, and paint
+/// with that sample before the host composites this frame.
+pub fn paint_pause_map(area: (u32, u32)) -> bool {
+    let open = crate::game_map::Watch::open();
+    PAUSE_MAP.with_borrow_mut(|paint| paint(area, open));
+    open
+}
+
+#[cfg(feature = "native-custom-icons")]
+static CUSTOM_ICONS: AtomicBool = AtomicBool::new(true);
+
+#[cfg(feature = "native-custom-icons")]
+pub fn toggle_custom_icons() {
+    let was = CUSTOM_ICONS.fetch_xor(true, Ordering::AcqRel);
+    tracing::info!(enabled = !was, "custom native map icons");
+}
+
+#[cfg(feature = "native-custom-icons")]
+#[derive(Default)]
+struct NativeMapIcons {
+    signs: page::Signs,
+    asks: crate::icons::Asks,
+    checked: Option<Instant>,
+}
+
+#[cfg(feature = "native-custom-icons")]
+impl NativeMapIcons {
+    fn update(&mut self, map: Option<&page::GameMap>, area: (u32, u32)) {
+        let enabled = CUSTOM_ICONS.load(Ordering::Acquire)
+            && page::over_games_map()
+            && page::signs_by_the_game()
+            && crate::icons::can();
+        crate::icons::keep_selected(enabled);
+        let Some(map) = map.filter(|_| enabled) else {
+            self.asks.want(&[], 0, 0.0);
+            self.checked = None;
+            return;
+        };
+        if self
+            .checked
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(120))
+        {
+            return;
+        }
+        self.checked = Some(Instant::now());
+        let mut signs = self.signs.on(map, area);
+        for sign in &mut signs {
+            sign.use_recorded_height();
+        }
+        if let Some(place) = crate::icons::chosen()
+            && signs.iter().all(|sign| sign.place != place)
+            && let Some((mut sign, _)) = self.signs.of(place)
+        {
+            sign.use_recorded_height();
+            signs.push(sign);
+        }
+        self.asks.want(&signs, area.1 as i32, 0.0);
+    }
+}
+
+fn pause_map_painter() -> impl FnMut((u32, u32), bool) {
     let mut watch = crate::game_map::Watch::default();
-    let mut on = page::OverMap::default();
+    let mut on = page::OverMap::anchored();
     let mut sheet: (Vec<u32>, (u32, u32)) = Default::default();
     let mut last = None;
-    let mut minimap = OverTheMinimap::default();
-    let mut sizes = crate::game_map::Follow::NEW;
-    let mut up = false;
-    while !over() {
-        sizes.look();
-        let area = layers::area()
-            .filter(|_| page::over_games_map() && !page::game_stopped() && hands::in_front())
-            .filter(|_| crate::game_map::Watch::open());
-        let now = area.and_then(|area| Some((area, watch.look(MAP_BEHIND)?)));
-        let Some((area, map)) = now else {
-            if std::mem::take(&mut up) {
-                layers::hide(Layer::Map);
+    #[cfg(feature = "native-custom-icons")]
+    let mut native_icons = NativeMapIcons::default();
+    move |area, open| {
+        let shown = open && page::over_games_map() && !page::game_stopped() && hands::in_front();
+        let map = shown.then(|| watch.look(Duration::ZERO)).flatten();
+        #[cfg(feature = "native-custom-icons")]
+        native_icons.update(map.as_ref(), area);
+        let Some(map) = map else {
+            if last.take().is_some() {
+                layers::hide(Layer::PauseMap);
                 page::over_map_shown(false);
-                on = page::OverMap::default();
+                on = page::OverMap::anchored();
                 sheet = Default::default();
             }
-            last = None;
-            if area.is_none() {
+            if !shown {
                 watch.shut();
             }
-            if area.is_none() && minimap.put() {
-                std::thread::sleep(A_FRAME);
-            } else {
-                minimap.hide();
-                std::thread::sleep(MAP_ASKED);
-            }
-            continue;
+            return;
         };
-        minimap.hide();
-        if last.as_ref() != Some(&(area, map, page::over_map_for())) || on.waits() {
+        #[cfg(all(feature = "native-blip-test", not(feature = "native-custom-icons")))]
+        let frame = (
+            area,
+            map,
+            page::over_map_for(),
+            crate::native_blip_test::active_places(),
+        );
+        #[cfg(feature = "native-custom-icons")]
+        let frame = (
+            area,
+            map,
+            page::over_map_for(),
+            crate::icons::drawn_positions(),
+            crate::icons::chosen(),
+        );
+        #[cfg(not(any(feature = "native-blip-test", feature = "native-custom-icons")))]
+        let frame = (area, map, page::over_map_for());
+        if last.as_ref() != Some(&frame) || on.waits() {
             if sheet.1 != area {
-                on = page::OverMap::default();
+                on = page::OverMap::anchored();
                 sheet = (vec![0; area.0 as usize * area.1 as usize], area);
             }
+            #[cfg(all(feature = "native-blip-test", not(feature = "native-custom-icons")))]
+            on.set_native_places(&frame.3);
+            #[cfg(feature = "native-custom-icons")]
+            on.set_native_icons(&frame.3, frame.4);
             on.draw(&map, &mut sheet.0, area, false);
-            layers::put(Layer::Map, (0, 0), area, &sheet.0, false);
+            layers::put(Layer::PauseMap, (0, 0), area, &sheet.0, false);
             page::over_map_shown(true);
-            up = true;
-            last = Some((area, map, page::over_map_for()));
+            last = Some(frame);
         }
-        std::thread::sleep(A_FRAME);
+    }
+}
+
+fn minimap() {
+    let mut minimap = OverTheMinimap::default();
+    let mut sizes = crate::game_map::Follow::NEW;
+    while !over() {
+        sizes.look();
+        if !crate::game_map::Watch::open() && minimap.put() {
+            std::thread::sleep(A_FRAME);
+        } else {
+            minimap.hide();
+            std::thread::sleep(MAP_ASKED);
+        }
     }
 }
 
@@ -568,9 +668,6 @@ fn keep(name: &'static str, layer: Option<Layer>, f: fn()) {
             if let Some(layer) = layer {
                 layers::hide(layer);
             }
-            if layer == Some(Layer::Map) {
-                page::over_map_shown(false);
-            }
             std::thread::sleep(Duration::from_secs(1));
         }
     });
@@ -584,7 +681,7 @@ pub fn run() {
     keep("li-page", Some(Layer::Page), boards);
     keep("li-arrow", Some(Layer::Guide), guides);
     keep("li-card", Some(Layer::Corner), corners);
-    keep("li-map", Some(Layer::Map), maps);
+    keep("li-minimap", Some(Layer::Minimap), minimap);
     keep("li-compass", Some(Layer::Compass), compasses);
     keep("li-pad", None, hands::read_the_pad);
 }

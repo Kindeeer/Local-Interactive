@@ -180,6 +180,16 @@ fn is_ours(vk: u8, down: bool) -> bool {
     if system_key_held() {
         return false;
     }
+    #[cfg(any(feature = "native-blip-test", feature = "native-custom-icons"))]
+    if !open && vk == 0x79 && mods == page::MOD_CTRL {
+        if first {
+            #[cfg(feature = "native-custom-icons")]
+            crate::show::toggle_custom_icons();
+            #[cfg(not(feature = "native-custom-icons"))]
+            crate::native_blip_test::request();
+        }
+        return true;
+    }
     // The page's key, with just its modifiers held.
     if page::page_key() == Some(vk) {
         static AS_PAGE_KEY: AtomicBool = AtomicBool::new(false);

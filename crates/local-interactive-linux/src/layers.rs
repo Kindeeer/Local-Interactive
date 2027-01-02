@@ -12,14 +12,16 @@ use crate::abi::Overlay;
 pub enum Layer {
     /// Our places at the game's compass.
     Compass,
-    /// Our places on the game's own map, or its minimap.
-    Map,
+    /// Our places on the game's minimap.
+    Minimap,
+    /// Our places on the game's pause map.
+    PauseMap,
     Corner,
     Guide,
     Page,
     Notice,
 }
-const COUNT: usize = 6;
+const COUNT: usize = 7;
 
 /// Left, top, right and bottom.
 type Part = (u32, u32, u32, u32);
@@ -197,7 +199,11 @@ pub unsafe fn draw(o: &Overlay) {
     ) else {
         return failed("the host has no canvases");
     };
-    for one in &SHOWN {
+    let pause_map_open = crate::show::paint_pause_map((w as u32, h as u32));
+    for (index, one) in SHOWN.iter().enumerate() {
+        if index == Layer::Minimap as usize && pause_map_open {
+            continue;
+        }
         let mut s = one.lock().unwrap_or_else(PoisonError::into_inner);
         let Some((x, y)) = s.at else {
             continue;

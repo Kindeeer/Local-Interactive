@@ -45,6 +45,26 @@ pub fn host() -> Option<&'static Host> {
     HOST.get().map(|h| &h.0)
 }
 
+/// Clear the active waypoint through PengVIn's native API.
+#[cfg(feature = "native-custom-icons")]
+pub(crate) fn clear_waypoint() -> bool {
+    const SET_WAYPOINT_OFF: u64 = 0xFDF2_CBC6_0573_BE17;
+    let Some(h) = host() else {
+        return false;
+    };
+    if let (Some(exists), Some(invoke), Some(on_script_thread)) =
+        (h.natives.exists, h.natives.invoke, h.natives.on_script_thread)
+        && on_script_thread()
+        && exists(SET_WAYPOINT_OFF)
+    {
+        // SAFETY: the native takes no arguments and returns nothing.
+        return unsafe {
+            invoke(SET_WAYPOINT_OFF, std::ptr::null(), 0, std::ptr::null_mut(), 0)
+        };
+    }
+    false
+}
+
 /// A line for the mod's log, which the host keeps.
 pub fn log(level: u8, line: &str) {
     if let Some(h) = host()
@@ -84,6 +104,34 @@ pub mod input {
     pub(crate) fn read_u64(at: usize) -> Option<u64> {
         let mut b = [0u8; 8];
         read_into(at, &mut b).then(|| u64::from_le_bytes(b))
+    }
+
+    /// Whether this entry jumps to executable code.
+    #[cfg(feature = "native-custom-icons")]
+    pub(crate) fn jumps_to_executable(at: usize, prefix: &[u8; 12]) -> bool {
+        let relative = |i: usize| {
+            let displacement = i32::from_le_bytes(std::array::from_fn(|n| prefix[i + n]));
+            (at + i + 4).wrapping_add_signed(displacement as isize)
+        };
+        let target = match prefix {
+            [0xe9, ..] => Some(relative(1)),
+            [0xff, 0x25, ..] => read_u64(relative(2)).map(|value| value as usize),
+            [0x48, 0xb8, address @ .., 0xff, 0xe0] => Some(u64::from_le_bytes(*address) as usize),
+            _ => None,
+        };
+        let Some((target, h, query)) =
+            target.and_then(|target| host().and_then(|h| Some((target, h, h.regions.query?))))
+        else {
+            return false;
+        };
+        let mut region = super::Region {
+            size: size_of::<super::Region>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the host query fills the provided ABI-sized region.
+        (unsafe { query(h.regions.ctx, target, &mut region) })
+            && region.state == super::abi::COMMIT
+            && matches!(region.protect, 0x10 | 0x20 | 0x40 | 0x80)
     }
 
     /// The game's image, where `address` is in it.
@@ -341,6 +389,7 @@ not a line
 }
 
 /// Icons of ours the game draws itself: not here.
+#[cfg(not(feature = "native-custom-icons"))]
 pub mod icons {
     /// Whether the game's own table of them is where it is known to be.
     pub fn can() -> bool {

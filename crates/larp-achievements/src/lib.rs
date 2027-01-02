@@ -87,6 +87,11 @@ pub use binds::{actions_held, map_zoom};
 pub use checklist::{
     Counts, Missions, Single, Wanted, counts_gone, counts_of_before, counts_read, counts_read_as,
 };
+/// Whether the checklist records this map point as complete.
+pub fn place_done(place: usize) -> bool {
+    checklist::places_had().get(place).is_some_and(|had| had.done())
+}
+
 pub use corner::{Corner, corner_now, corner_picture, corner_turning};
 pub use gps::{ArrowColor, Gps, gps};
 pub use guide::{Arrow, guide_now, guide_picture, guide_shown, guiding, on_game_map};
@@ -9961,6 +9966,28 @@ pub fn over_games_map() -> bool {
     config().on_games_map()
 }
 
+/// Positions of the visible places of one kind, for a host's native markers.
+pub fn native_map_points(kind: &str) -> Vec<(usize, [f32; 3])> {
+    if !over_games_map() || map::over_hidden() {
+        return Vec::new();
+    }
+    let (layers, hide_done, _, regions) = map::over_for();
+    let data = map::data();
+    let Some(layer) = layers.into_iter().find(|&layer| data.layers[layer].key == kind) else {
+        return Vec::new();
+    };
+    let circles = map::circles::circles();
+    map::over(&[layer], hide_done, &regions)
+        .pins
+        .into_iter()
+        .map(|(id, _)| {
+            let (x, y, height) = circles.spot(id);
+            let z = height.or_else(|| map::ground_at(id)).unwrap_or_default();
+            (id, [x, y, z])
+        })
+        .collect()
+}
+
 /// How large the player has the places' icons, 1 as usual.
 pub fn icons_size() -> f32 {
     config().icons()
@@ -10002,6 +10029,7 @@ pub fn over_map_for() -> impl PartialEq + use<> {
         map::over_for(),
         map_page::over_filter_for(),
         map::theirs::now(),
+        guide::to(),
     )
 }
 

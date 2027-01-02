@@ -383,6 +383,14 @@ enum Has {
 /// The pins as last put on it.
 #[derive(Default)]
 pub struct OverMap {
+    /// Keep pins at their projected positions even beside the game's signs.
+    anchored: bool,
+    /// Positions used by the host's markers for snapping and navigation.
+    native_places: Vec<(usize, [f32; 3])>,
+    /// Places whose custom icon is already drawn by the game.
+    native_icons: Vec<usize>,
+    /// The native icon kept as the game's destination.
+    native_destination: Option<usize>,
     /// Those the cross may be drawn to, the nearest first.
     close: Vec<Close>,
     found: Found,
@@ -476,6 +484,29 @@ pub(super) fn under_words(
 const LOOKED_AT: Duration = Duration::from_millis(110);
 
 impl OverMap {
+    /// Paint pins at their projected positions, including beside the game's signs.
+    pub fn anchored() -> Self {
+        Self {
+            anchored: true,
+            ..Self::default()
+        }
+    }
+
+    /// Align the overlay icons with the markers used for navigation.
+    pub fn set_native_places(&mut self, places: &[(usize, [f32; 3])]) {
+        self.native_places.clear();
+        self.native_places.extend_from_slice(places);
+    }
+
+    /// Keep cards and actions on these points while the game draws their icons.
+    pub fn set_native_icons(&mut self, places: &[(usize, [f32; 3])], destination: Option<usize>) {
+        self.set_native_places(places);
+        self.native_icons.clear();
+        self.native_icons
+            .extend(places.iter().map(|&(place, _)| place));
+        self.native_destination = destination;
+    }
+
     /// Whether it is to be drawn again soon though nothing moved: a card is
     /// about to show.
     pub fn waits(&self) -> bool {
@@ -515,8 +546,18 @@ impl OverMap {
         let on = map::circles::circles();
         let mut shown: Vec<(&map::Bunch, (f32, f32))> = (self.found.bunches.1.iter())
             .filter_map(|g| {
-                let (x, y, z) = on.on_the_ground(g.place);
-                let (x, y) = map.at([x, y, z.unwrap_or(map.middle[2])])?;
+                let position = self
+                    .native_places
+                    .iter()
+                    .find(|(id, _)| *id == g.place)
+                    .map_or_else(
+                        || {
+                            let (x, y, z) = on.on_the_ground(g.place);
+                            [x, y, z.unwrap_or(map.middle[2])]
+                        },
+                        |&(_, at)| at,
+                    );
+                let (x, y) = map.at(position)?;
                 let at = (x * wf, y * hf);
                 let inside = (0.0..wf).contains(&at.0) && (0.0..hf).contains(&at.1);
                 (inside && !taken((at.0 / k, at.1 / k), whole, sizes.text, map.strip_open))
@@ -524,7 +565,7 @@ impl OverMap {
             })
             .collect();
         // (From afar the game shows few of its own.)
-        if m <= SERVICES && !by_the_game {
+        if m <= SERVICES && !by_the_game && !self.anchored {
             let signs: Vec<(f32, f32)> = (map::games_places().iter())
                 .filter_map(|&p| {
                     let p = &data.places[p];
@@ -542,7 +583,19 @@ impl OverMap {
         let c = config();
         let (px0, py0) = (map.pointer.0 * wf, map.pointer.1 * hf);
         let far = |at: &(f32, f32)| (at.0 - px0).hypot(at.1 - py0);
-        if map.on_its_sign && !by_the_game {
+        let snapped = self
+            .native_places
+            .iter()
+            .filter(|_| map.on_its_sign && map.of_ours.is_none() && map.of_theirs.is_none())
+            .filter_map(|&(place, position)| {
+                let (x, y) = map.at(position)?;
+                let at = (x * wf, y * hf);
+                let distance = far(&at);
+                (distance <= r).then_some((place, at, distance))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let game_card = map.on_its_sign && snapped.is_none();
+        if game_card && !by_the_game {
             let units = |at: (f32, f32)| (at.0 / k, at.1 / k);
             shown.retain(|(_, at)| {
                 !over_its_card(units(*at), units((px0, py0)), wf / k, sizes.text)
@@ -585,10 +638,19 @@ impl OverMap {
         };
         let looks_of = |g: &map::Bunch| found.looks_of(&on, g);
         for (g, (x, y)) in shown.iter().filter(|_| !by_the_game) {
-            lay(looks_of(g), r, (*x, *y));
-            if g.count > 1 {
-                let n = Looks::Count(g.count.min(MOST));
-                lay(n, r * 0.5, (x + r * 0.8, y + r * 0.8));
+            let looks = looks_of(g);
+            if !self.native_icons.contains(&g.place) {
+                lay(looks, r, (*x, *y));
+                if g.count > 1 {
+                    let n = Looks::Count(g.count.min(MOST));
+                    lay(n, r * 0.5, (x + r * 0.8, y + r * 0.8));
+                }
+            } else if (map.of_ours == Some(g.place) || self.native_destination == Some(g.place))
+                && !matches!(looks, Looks::Sign { done: true, .. })
+            {
+                // Keep the focus size for unfinished icons. A completed native
+                // icon already contains the check, at its own opacity and offset.
+                lay(looks, (r * 1.1 * 4.0).round() / 4.0, (*x, *y));
             }
         }
         // The one pointed at, the nearest: its card. (Of ours the game draws
@@ -611,15 +673,9 @@ impl OverMap {
             .chain(beneath)
             // (Beside a sign of the game's, whose card shows too, only the
             // one right under it.)
-            .filter(|u| {
-                u.2 < if map.on_its_sign {
-                    8.0 * k
-                } else {
-                    r + 7.0 * k
-                }
-            })
+            .filter(|u| u.2 < if game_card { 8.0 * k } else { r + 7.0 * k })
             .min_by(|a, b| a.2.total_cmp(&b.2));
-        let under = its.or(nearest);
+        let under = its.or(snapped).or(nearest);
         let count = shown.len();
         self.under = under.map(|u| {
             let was = self.under.filter(|w| w.0 == u.0);
@@ -668,24 +724,26 @@ impl OverMap {
                 kept.push(on(s, at));
             }
         }
-        let now = painted_card();
         let looked_at = self.under.filter(|u| u.1.elapsed() >= LOOKED_AT);
-        if let (Some(u), Some(_)) = (under, looked_at) {
-            // (Larger, as the game's own is.)
-            let it = shown.iter().find(|s| s.0.place == u.0);
-            if let Some((g, at)) = it.filter(|_| !by_the_game) {
-                let r = (r * 5.2).round() / 4.0;
-                let mut lay = |looks: Looks, r: f32, at: (f32, f32)| {
-                    if let Some(p) = pin(looks, r, k, accent) {
-                        self.painted.push(put_clear(px, area, at, &p));
-                    }
-                };
-                lay(looks_of(g), r, *at);
-                if g.count > 1 {
-                    let n = Looks::Count(g.count.min(MOST));
-                    lay(n, r * 0.4, (at.0 + r * 0.8, at.1 + r * 0.8));
+        let highlight = under
+            .filter(|_| looked_at.is_some() && !by_the_game)
+            .and_then(|u| shown.iter().find(|s| s.0.place == u.0))
+            .filter(|(g, _)| !self.native_icons.contains(&g.place));
+        if let Some((g, at)) = highlight {
+            let r = (r * 5.2).round() / 4.0;
+            let mut lay = |looks: Looks, r: f32, at: (f32, f32)| {
+                if let Some(p) = pin(looks, r, k, accent) {
+                    self.painted.push(put_clear(px, area, at, &p));
                 }
+            };
+            lay(looks_of(g), r, *at);
+            if g.count > 1 {
+                let n = Looks::Count(g.count.min(MOST));
+                lay(n, r * 0.4, (at.0 + r * 0.8, at.1 + r * 0.8));
             }
+        }
+        if let (Some(u), Some(_)) = (under, looked_at) {
+            let now = painted_card().on_place(u.0);
             let of = (u.0, kt.to_bits(), now_changes, now);
             if self.card.as_ref().is_none_or(|c| c.0 != of) {
                 self.card = card_about(c, &now, u.0, kt).map(|s| (of, s));
@@ -693,7 +751,7 @@ impl OverMap {
             points_at(self.card.as_ref().map(|_| u.0));
             // (Under the details it would show through them.)
             if let Some((_, s)) = self.card.as_ref().filter(|_| !details_open()) {
-                if map.on_its_sign {
+                if game_card {
                     let its = its_card((px0 / k, py0 / k), wf / k, sizes.text, map.of_ours);
                     kept.extend(its.map(|r| r.map(|v| v * k)));
                 }
