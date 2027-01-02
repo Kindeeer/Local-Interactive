@@ -1,13 +1,13 @@
-//! Our places as icons of the game's own map, while that is open: the game
-//! is asked for an icon at each, with a picture of ours and what it is
-//! called, and draws them as it does its own. They stay where they are at
-//! any speed, the map's cross is drawn to them, and one can be chosen as the
-//! destination.
+//! Our places as icons of the game's own map and minimap: the game is asked
+//! for an icon at each, with a picture of ours and what it is called, and
+//! draws them as it does its own. They stay where they are at any speed, the
+//! map's cross is drawn to them, and one can be chosen as the destination.
 //!
-//! None is left as the map is shut: with ours there the game now and then
-//! had one of them all over the screen (at 4K, soon after a save was loaded;
-//! whichever style they had). The minimap's are drawn by us (`overlay`), and
-//! the destination is set as one without an icon.
+//! None is left once neither the map nor the minimap shows: with ours there
+//! the game now and then had one of them all over the screen (at 4K, soon
+//! after a save was loaded; whichever style they had). The minimap's are
+//! drawn by the game too, and the destination is set as one without an icon
+//! if its own goes.
 //!
 //! No file of the game's is touched, and none of its code: the pictures and
 //! what tells of them are in the running game's memory, where its own are,
@@ -22,7 +22,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicUsize, Ordering};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,87 @@ use larp_achievements::Sign;
 
 use crate::input::{read_into, read_u32, read_u64};
 use crate::straight::sum;
+
+/// Whether another mod's jump stands in front of `at`.
+#[cfg(windows)]
+fn someone_in_front(at: usize) -> bool {
+    crate::native::elsewhere(at)
+}
+
+#[cfg(not(windows))]
+fn someone_in_front(at: usize) -> bool {
+    let mut b = [0u8; 12];
+    read_into(at, &mut b)
+        && (b[0] == 0xe9
+            || (b[0] == 0xff && b[1] == 0x25)
+            || (b[0] == 0x48 && b[1] == 0xb8 && b[10] == 0xff && b[11] == 0xe0))
+}
+
+fn put_bytes(at: usize, bytes: &[u8]) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: the caller has the game's memory to write, as it always had.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: as the caller has it; the host writes what can be written.
+        unsafe { crate::mem::write_bytes(at, bytes) }
+    }
+}
+
+fn copy_bytes(from: usize, to: usize, len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let mut bytes = vec![0u8; len];
+    read_into(from, &mut bytes) && put_bytes(to, &bytes)
+}
+
+fn bump_u8(at: usize) {
+    let mut byte = [0u8; 1];
+    if read_into(at, &mut byte) {
+        byte[0] = byte[0].wrapping_add(1);
+        put_bytes(at, &byte);
+    }
+}
+
+fn store_list_pointer(at: usize, value: usize) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: as the game had it: the pointer word of one of its lists.
+        unsafe { (*((at) as *const AtomicUsize)).store(value, Ordering::SeqCst) };
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        put_bytes(at, &value.to_le_bytes())
+    }
+}
+
+fn store_count(at: usize, value: u16) -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: as the game had it: the count word of one of its lists.
+        unsafe { (*((at) as *const std::sync::atomic::AtomicU16)).store(value, Ordering::SeqCst) };
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        put_bytes(at, &value.to_le_bytes())
+    }
+}
+
+fn bump_held(at: usize) {
+    #[cfg(windows)]
+    {
+        // SAFETY: as the game had it: how many hold this icon.
+        unsafe { (*((at) as *const AtomicU8)).fetch_add(1, Ordering::SeqCst) };
+    }
+    #[cfg(not(windows))]
+    bump_u8(at);
+}
 
 /// The game's functions: makes an icon of a style at a place, finds one by
 /// its number, takes it away, gives it another style on top, and what it is
@@ -108,8 +190,9 @@ const OURS: u32 = 0xffff_0000;
 const PICTURES: usize = 1600;
 /// From so many on, those that stand for several look like one.
 const FEW: usize = 1400;
-/// How large they are, up to so many lines of the game's window and above.
-const SIDES: (i32, usize, usize) = (1440, 64, 96);
+/// How large their pictures are, in pixels: the game's own map sprites are
+/// 128, and larger at so many lines of its window and above.
+const SIDES: (i32, usize, usize) = (1440, 128, 192);
 
 /// The game's own style ours are put on (a safehouse's), and its sprite,
 /// which ours are made like; and the one of its shops, which are not at the
@@ -118,11 +201,14 @@ const BASE: u32 = 0xfa79_d23f;
 const LIKE: u32 = 0x9386_a142;
 const SHOPS: u32 = 0xff09_764c;
 /// What a style is made of: a sprite, a colour (of the sign, and of what is
-/// under it), how large, and where it shows; and the last with this in it.
+/// under it), how its sign thins to a dot as the map is zoomed out, and
+/// where it shows; and the last with this in it.
 const OF_SPRITE: usize = 0x631_61f0;
 const OF_COLOUR: usize = 0x631_63c0;
-const OF_SIZE: usize = 0x631_a150;
+const OF_ZOOM: usize = 0x631_a590;
 const OF_WHERE: usize = 0x631_a200;
+/// The gun stores' zoom range: hidden far out, a dot, then the whole sign.
+const GUN_ZOOM: u32 = 0xc695_ebb8;
 const NEAR_ONLY: u32 = -5i32 as u32;
 /// In that, for the world itself (an icon of the shops' is seen there from
 /// some 25 m on): what it is told by, and that it is not seen, as ours are.
@@ -137,15 +223,25 @@ const SPRITE_LONG: usize = 0x70;
 const SPRITE_BOOK: usize = 8;
 const SPRITE_PICTURE: usize = 0x40;
 const SPRITE_NONE: [usize; 2] = [0x54, 0x5c];
-/// In an icon: its sprite's key, its number, and by how many it is held.
+/// In a sprite: its picture's width and height, twice, in pixels.
+const SPRITE_SIDE: std::ops::Range<usize> = 0x20..0x30;
+/// In an icon: its sprite's key, its number, its own scale, and by how many
+/// it is held.
 const ICON_SPRITE: usize = 0x100;
 const ICON_NUMBER: usize = 0x140;
 const ICON_HELD: usize = 0x149;
-/// How large ours are (a safehouse's: 0.9). They have room beside the sign.
-const SCALE: f32 = 1.7;
+const ICON_SCALE: usize = 0xE8;
+/// How large ours are: the icon's own scale multiplies the game's normal
+/// map style (0.9). At 1.0 the 128-pixel pictures match its own markers,
+/// and the game's hover modifier scales them together without inflating
+/// the map's selector ring.
+const SCALE: f32 = 1.0;
+/// For so many frames the icon's own scale is set again after it is made,
+/// before the game finishes setting up its style.
+const SETTLING: u8 = 3;
 
-/// In one frame so many icons come or go (all go as the map is shut), and so
-/// many pictures are made.
+/// In one frame so many icons come or go (all go as the map and minimap
+/// shut), and so many pictures are made.
 const A_FRAME: usize = 48;
 const PICTURES_A_FRAME: usize = 2;
 /// For so many frames the destination is looked after, its icon gone.
@@ -168,6 +264,7 @@ struct Want {
     place: usize,
     at: [f32; 3],
     look: u64,
+    scale: f32,
     name: CString,
 }
 
@@ -175,8 +272,6 @@ struct Want {
 struct Picture {
     look: u64,
     side: u16,
-    /// How large it is to be, 1 as usual.
-    size: f32,
     px: Vec<u8>,
 }
 
@@ -193,6 +288,14 @@ static ASKED: Mutex<Asked> = Mutex::new(Asked {
 });
 /// Something is asked for, or not done yet.
 static WAITS: AtomicBool = AtomicBool::new(false);
+/// The destination may have changed: look at once for one of ours.
+static LOOK_NOW: AtomicBool = AtomicBool::new(false);
+
+/// The destination was just set: look at once for whether it is one of ours.
+pub fn look_soon() {
+    LOOK_NOW.store(true, Ordering::Release);
+    WAITS.store(true, Ordering::Release);
+}
 /// 0: not looked yet, 1: the game can be asked, 2: not this one.
 static CAN: AtomicU8 = AtomicU8::new(0);
 /// The place whose icon is the destination, plus one; 0: none is.
@@ -231,7 +334,7 @@ pub fn can() -> bool {
             let can = CODE.iter().all(|&(at, is)| {
                 let mut code = [0u8; LONG];
                 read_into(image + at, &mut code)
-                    && known(at, is, &mut code, || crate::native::elsewhere(image + at))
+                    && known(at, is, &mut code, || someone_in_front(image + at))
             });
             CAN.store(if can { 1 } else { 2 }, Ordering::Release);
             tracing::info!(can, "asking the game for icons");
@@ -291,7 +394,22 @@ impl Asks {
     /// There are to be icons for these, and no others; the game's window is
     /// so many `lines` high, and a height that is not known this.
     pub fn want(&mut self, signs: &[Sign], lines: i32, height: f32) {
-        let now: Vec<(usize, u64)> = signs.iter().map(|s| (s.place, s.look())).collect();
+        self.want_at(signs, lines, height, 1.0);
+    }
+
+    /// The same, every icon `factor` times as large (the minimap's are
+    /// smaller than the map's).
+    pub fn want_at(&mut self, signs: &[Sign], lines: i32, height: f32, factor: f32) {
+        let look_at = |s: &Sign| {
+            let look = s.look();
+            if factor == 1.0 {
+                return look;
+            }
+            let mut h = DefaultHasher::new();
+            (look, factor.to_bits()).hash(&mut h);
+            h.finish()
+        };
+        let now: Vec<(usize, u64)> = signs.iter().map(|s| (s.place, look_at(s))).collect();
         if now == self.last {
             return;
         }
@@ -304,10 +422,10 @@ impl Asks {
         let size = larp_achievements::icons_size();
         let side = if size > 1.0 { SIDES.2 } else { self.side };
         for s in signs {
-            let (mut s, mut look) = (*s, s.look());
+            let (mut s, mut look) = (*s, look_at(s));
             if self.pictures.len() >= FEW && !self.pictures.contains(&look) {
                 s = s.alone();
-                look = s.look();
+                look = look_at(&s);
             }
             if !self.pictures.contains(&look) {
                 let px = (self.pictures.len() < PICTURES).then(|| s.picture(side));
@@ -320,7 +438,6 @@ impl Asks {
                 pictures.push(Picture {
                     look,
                     side: side as u16,
-                    size,
                     px,
                 });
                 self.pictures.insert(look);
@@ -329,6 +446,7 @@ impl Asks {
                 place: s.place,
                 at: [s.at.0, s.at.1, s.at.2.unwrap_or(height)],
                 look,
+                scale: SCALE * size * factor,
                 name: CString::new(s.name()).unwrap_or_default(),
             });
         }
@@ -345,6 +463,8 @@ struct Icon {
     at: [f32; 3],
     number: u32,
     look: u64,
+    scale: f32,
+    settling: u8,
 }
 
 /// A list of the game's with room at its end for ours.
@@ -392,8 +512,7 @@ impl List {
     unsafe fn ready(&mut self, game: &Game) -> Ready {
         if self.is_ours(game.image) {
             if self.told < self.theirs + self.ours.len() {
-                // SAFETY: they were put there with the list.
-                unsafe { self.tell(game.image) };
+                self.tell(game.image);
             }
             return Ready::Yes;
         }
@@ -409,14 +528,17 @@ impl List {
         // room made for it by the game (which frees it as its own).
         unsafe {
             let to = game.room((n + PICTURES) * self.each);
-            if to == 0 {
+            if to == 0 || !copy_bytes(from, to, theirs * self.each) {
                 return Ready::No;
             }
-            std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, theirs * self.each);
             for (i, one) in self.ours.iter().enumerate() {
-                self.put(to, theirs + i, one);
+                if !self.put(to, theirs + i, one) {
+                    return Ready::No;
+                }
             }
-            (*((game.image + self.at) as *const AtomicUsize)).store(to, Ordering::SeqCst);
+            if !store_list_pointer(game.image + self.at, to) {
+                return Ready::No;
+            }
             self.is = to;
         }
         // (How many it has is told in a later frame: something may be
@@ -427,33 +549,25 @@ impl List {
     }
 
     /// Adds one, its key the next of ours; the list is ready, and has room.
-    unsafe fn add(&mut self, game: &Game, one: Vec<u8>) {
-        // SAFETY: as the caller has it.
-        unsafe {
-            self.put(self.is, self.theirs + self.ours.len(), &one);
-            self.ours.push(one);
-            self.tell(game.image);
+    fn add(&mut self, game: &Game, one: Vec<u8>) -> bool {
+        if !self.put(self.is, self.theirs + self.ours.len(), &one) {
+            return false;
         }
+        self.ours.push(one);
+        self.tell(game.image);
+        true
     }
 
-    unsafe fn put(&self, list: usize, i: usize, one: &[u8]) {
-        // SAFETY: room for `PICTURES` of them was made.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                one.as_ptr(),
-                (list + i * self.each) as *mut u8,
-                self.each,
-            );
-        }
+    fn put(&self, list: usize, i: usize, one: &[u8]) -> bool {
+        debug_assert_eq!(one.len(), self.each);
+        put_bytes(list + i * self.each, one)
     }
 
     /// Tells it how many it has.
-    unsafe fn tell(&mut self, image: usize) {
-        self.told = self.theirs + self.ours.len();
-        // SAFETY: the word that tells of it, written whole.
-        unsafe {
-            (*((image + self.at + 8) as *const AtomicU16))
-                .store(self.told as u16, Ordering::SeqCst);
+    fn tell(&mut self, image: usize) {
+        let told = self.theirs + self.ours.len();
+        if store_count(image + self.at + 8, told as u16) {
+            self.told = told;
         }
     }
 }
@@ -484,11 +598,37 @@ struct Game {
     image: usize,
 }
 
+#[cfg(windows)]
 type One = unsafe extern "system" fn(usize) -> usize;
+#[cfg(not(windows))]
+type One = unsafe extern "win64" fn(usize) -> usize;
+#[cfg(windows)]
 type Two = unsafe extern "system" fn(usize, usize) -> usize;
+#[cfg(not(windows))]
+type Two = unsafe extern "win64" fn(usize, usize) -> usize;
+#[cfg(windows)]
 type Three = unsafe extern "system" fn(usize, usize, usize) -> usize;
+#[cfg(not(windows))]
+type Three = unsafe extern "win64" fn(usize, usize, usize) -> usize;
+#[cfg(windows)]
 type Four = unsafe extern "system" fn(usize, usize, usize, usize) -> usize;
+#[cfg(not(windows))]
+type Four = unsafe extern "win64" fn(usize, usize, usize, usize) -> usize;
+#[cfg(windows)]
 type Ten = unsafe extern "system" fn(
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+) -> usize;
+#[cfg(not(windows))]
+type Ten = unsafe extern "win64" fn(
     usize,
     usize,
     usize,
@@ -502,9 +642,21 @@ type Ten = unsafe extern "system" fn(
 ) -> usize;
 
 /// Calls the game's function at `at`, as a `$kind`.
+#[cfg(windows)]
 macro_rules! ask {
     ($game:expr, $kind:ty, $at:expr, $($with:expr),*) => {
         std::mem::transmute::<usize, $kind>($game.image + $at)($($with),*)
+    };
+}
+
+#[cfg(not(windows))]
+macro_rules! ask {
+    ($game:expr, $kind:ty, $at:expr, $($with:expr),*) => {
+        crate::mem::game($game.image + $at, || {
+            let f: $kind = std::mem::transmute($game.image + $at);
+            f($($with),*)
+        })
+        .unwrap_or(0)
     };
 }
 
@@ -650,6 +802,10 @@ struct Made {
     looked: Option<Instant>,
     /// The destination's icon, since when.
     chosen: Option<(usize, Instant)>,
+    /// The icon the destination was last put on, and one to put it on next
+    /// (outside the icons' lock).
+    attached: Option<u32>,
+    attach: Option<u32>,
     /// Where it was, gone as the map was shut, and for so many frames more
     /// it is looked whether that is still the destination.
     left: Option<((f32, f32), u32)>,
@@ -692,6 +848,8 @@ pub fn on_the_games_thread() {
         WAITS.store(false, Ordering::Release);
     }
     if made.want.is_empty() && made.icons.is_empty() {
+        made.attach = None;
+        made.attached = None;
         made.keep_the_destination();
         return;
     }
@@ -710,6 +868,12 @@ pub fn on_the_games_thread() {
         ask!(game, One, UNLOCK, game.image + LOCKED);
         more
     };
+    if let Some(number) = made.attach.take() {
+        let still = made.icons.values().any(|i| i.number == number);
+        if still && crate::straight::on_icon(number) {
+            made.attached = Some(number);
+        }
+    }
     // (The map may be open again before the game let go of it.)
     made.keep_the_destination();
     // (On the game's thread nothing is waited for: else the next time.)
@@ -756,7 +920,9 @@ impl Made {
     /// Some of it; whether there is more to do.
     unsafe fn step(&mut self, game: &Game, icons: usize) -> bool {
         let now = Instant::now();
-        if self.looked.is_none_or(|t| now - t >= LOOKS) {
+        if LOOK_NOW.swap(false, Ordering::AcqRel)
+            || self.looked.is_none_or(|t| now - t >= LOOKS)
+        {
             self.looked = Some(now);
             // SAFETY: as the caller has it.
             unsafe { self.look(game, icons, now) };
@@ -812,13 +978,27 @@ impl Made {
             more = go.len() > A_FRAME || (self.chosen).is_some_and(|c| !wanted.contains_key(&c.0));
             go.truncate(A_FRAME);
         }
+        let leaving = if shut {
+            None
+        } else {
+            self.chosen.and_then(|c| {
+                (go.contains(&c.0) && self.icons.contains_key(&c.0)).then(|| {
+                    let i = &self.icons[&c.0];
+                    ((i.at[0], i.at[1]), LEFT)
+                })
+            })
+        };
         // SAFETY: as the caller has it.
         unsafe { self.take(game, icons, go) };
+        if leaving.is_some() {
+            self.left = self.left.or(leaving);
+        }
         // Those that come.
         if self.fails >= FAILS {
             self.want.clear();
         }
         let (mut some, mut pictures) = (0, 0);
+        let mut added = false;
         for i in 0..self.want.len() {
             let w = &self.want[i];
             if self.icons.contains_key(&w.place) {
@@ -848,12 +1028,43 @@ impl Made {
             match unsafe { make(game, icons, &self.want[i], style) } {
                 Some(number) => {
                     self.fails = 0;
-                    let Want { place, at, .. } = self.want[i];
-                    self.icons.insert(place, Icon { at, number, look });
+                    let Want {
+                        place, at, scale, ..
+                    } = self.want[i];
+                    self.icons.insert(
+                        place,
+                        Icon {
+                            at,
+                            number,
+                            look,
+                            scale,
+                            settling: SETTLING,
+                        },
+                    );
+                    added = true;
                 }
                 None => self.fails += 1,
             }
         }
+        if added {
+            self.look_for_the_chosen(now);
+        }
+        // (The game sets up a new icon's style a frame or so later, which
+        // writes its own scale; put ours back until it settles.)
+        let mut settling = false;
+        for icon in self.icons.values_mut() {
+            if icon.settling == 0 {
+                continue;
+            }
+            // SAFETY: as the caller has it.
+            if let Some(at) = unsafe { ours(game, icons, icon.number) } {
+                let bytes = icon.scale.to_le_bytes();
+                put_bytes(at + ICON_SCALE, &[bytes, bytes].concat());
+            }
+            icon.settling -= 1;
+            settling |= icon.settling > 0;
+        }
+        more |= settling;
         if self.fails >= FAILS {
             // It does not work: none of them is left on its map.
             let all = self.icons.keys().copied().collect();
@@ -883,8 +1094,13 @@ impl Made {
     unsafe fn look(&mut self, game: &Game, icons: usize, now: Instant) {
         let before = self.icons.len();
         // SAFETY: as the caller has it.
-        self.icons
-            .retain(|_, i| unsafe { ours(game, icons, i.number) }.is_some());
+        self.icons.retain(|_, i| {
+            let there = unsafe { ours(game, icons, i.number) }.is_some();
+            if there {
+                i.settling = i.settling.max(1);
+            }
+            there
+        });
         if self.icons.len() != before {
             tracing::info!(gone = before - self.icons.len(), "icons went by themselves");
         }
@@ -895,16 +1111,30 @@ impl Made {
     fn look_for_the_chosen(&mut self, now: Instant) {
         let it = crate::straight::destination().and_then(|to| {
             (self.icons.iter())
-                .map(|(&place, i)| (place, (i.at[0] - to.0).hypot(i.at[1] - to.1)))
-                .filter(|i| i.1 < IT)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|i| i.0)
+                .map(|(&place, i)| {
+                    (
+                        place,
+                        i.number,
+                        (i.at[0] - to.0).hypot(i.at[1] - to.1),
+                    )
+                })
+                .filter(|i| i.2 < IT)
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|(place, number, _)| (place, number))
         });
-        self.chosen = it.map(|p| {
+        match it {
+            Some((_, number)) if self.attached != Some(number) => self.attach = Some(number),
+            Some(_) => {}
+            None => {
+                self.attached = None;
+                self.attach = None;
+            }
+        }
+        self.chosen = it.map(|(p, _)| {
             let was = self.chosen.filter(|c| c.0 == p);
             was.unwrap_or((p, now))
         });
-        CHOSEN.store(it.map_or(0, |p| p + 1), Ordering::Release);
+        CHOSEN.store(it.map_or(0, |(p, _)| p + 1), Ordering::Release);
     }
 
     /// Whether all is there to make them of.
@@ -947,27 +1177,34 @@ impl Made {
             for none in SPRITE_NONE {
                 sprite[none..none + 4].fill(0);
             }
+            let side = f32::from(picture.side).to_le_bytes();
+            for one in sprite[SPRITE_SIDE].chunks_exact_mut(4) {
+                one.copy_from_slice(&side);
+            }
             #[repr(align(16))]
             struct Aligned([u8; SPRITE_LONG]);
             let sprite: &'static Aligned = Box::leak(Box::new(Aligned(sprite)));
             let one = [u64::from(key), &raw const sprite.0 as u64];
-            sprites.add(game, bytes(&one));
+            if !sprites.add(game, bytes(&one)) {
+                return None;
+            }
             let part = |of: usize, a: u64, b: u64| -> u64 {
                 let part: &'static [u64; 3] = Box::leak(Box::new([(game.image + of) as u64, a, b]));
                 part.as_ptr() as u64
             };
             // (White: as painted.)
-            let scale = u64::from((SCALE * picture.size).to_bits());
             let parts: &'static [u64; 5] = Box::leak(Box::new([
                 part(OF_SPRITE, u64::from(key), 0),
                 part(OF_COLOUR, 0x08, 0x1_ffff_ffff),
                 part(OF_COLOUR, 0x10, 0x1_ffff_ffff),
-                part(OF_SIZE, scale, scale),
+                part(OF_ZOOM, u64::from(GUN_ZOOM), 0),
                 near,
             ]));
             let n = parts.len() as u64;
             let one = [u64::from(key), 0, n | n << 32, parts.as_ptr() as u64, 0];
-            kinds.add(game, bytes(&one));
+            if !kinds.add(game, bytes(&one)) {
+                return None;
+            }
             Some(key)
         }
     }
@@ -993,8 +1230,15 @@ unsafe fn make(game: &Game, icons: usize, w: &Want, style: u32) -> Option<u32> {
         if place == 0 {
             return None;
         }
-        *(place as *mut [u64; 2]) = [(game.image + PLACE_OF) as u64, u64::from(PLACE_KIND)];
-        *((place + 0x10) as *mut [f32; 4]) = [w.at[0], w.at[1], w.at[2], 0.0];
+        let mut made = [0u8; 0x20];
+        made[..8].copy_from_slice(&((game.image + PLACE_OF) as u64).to_le_bytes());
+        made[8..16].copy_from_slice(&u64::from(PLACE_KIND).to_le_bytes());
+        for (i, v) in [w.at[0], w.at[1], w.at[2], 0.0].into_iter().enumerate() {
+            made[16 + i * 4..20 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        if !put_bytes(place, &made) {
+            return None;
+        }
         let icon = ask!(
             game,
             Three,
@@ -1006,7 +1250,7 @@ unsafe fn make(game: &Game, icons: usize, w: &Want, style: u32) -> Option<u32> {
         if icon == 0 {
             return None;
         }
-        (*((icon + ICON_HELD) as *const AtomicU8)).fetch_add(1, Ordering::SeqCst);
+        bump_held(icon + ICON_HELD);
         ask!(game, Two, CHANGE, icon, style as usize);
         if !w.name.is_empty() {
             let mut text = [0u64; 2];
@@ -1015,7 +1259,9 @@ unsafe fn make(game: &Game, icons: usize, w: &Want, style: u32) -> Option<u32> {
             ask!(game, Two, CALL, icon, at);
             ask!(game, One, NO_TEXT, at);
         }
-        Some(*((icon + ICON_NUMBER) as *const u32))
+        let scale = w.scale.to_le_bytes();
+        put_bytes(icon + ICON_SCALE, &[scale, scale].concat());
+        read_u32(icon + ICON_NUMBER)
     }
 }
 
@@ -1051,10 +1297,10 @@ mod tests {
             let of: [u8; LONG] = file[at - from + raw..][..LONG].try_into().unwrap();
             assert!(at == LOCK || known(at, is, &mut of.clone(), || false));
             let looks = LOOKS_THROUGH.iter().any(|l| l.0 == at);
-            for jump in [
-                &[0xe9, 1, 2, 3, 4][..],
-                &crate::hook::jump_to(0x1234_5678_9abc),
-            ] {
+            let far = [
+                0xff, 0x25, 0, 0, 0, 0, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12, 0, 0,
+            ];
+            for jump in [&[0xe9, 1, 2, 3, 4][..], &far[..]] {
                 let mut with = of;
                 with[..jump.len()].copy_from_slice(jump);
                 assert_eq!(known(at, is, &mut with.clone(), || true), looks);

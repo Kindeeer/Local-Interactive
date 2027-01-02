@@ -109,6 +109,59 @@ fn shows_at((x, y): (f32, f32), shown: Shown, sizes: Sizes, r: f32) -> f32 {
 }
 
 impl MiniMap {
+    fn refresh(&mut self) {
+        let now = map::over_for();
+        if self.of.as_ref() != Some(&now) {
+            // (What is done, or robbed and not back yet, is not looked for.)
+            let lists = map::over(&now.0, true, &now.3);
+            self.pins = (lists.pins.iter())
+                .filter(|(p, done)| !done && !lists.cooling.contains(p))
+                .map(|p| p.0)
+                .collect();
+            self.noted = lists.noted;
+            self.visited = lists.visited;
+            self.of = Some(now);
+        }
+    }
+
+    /// The places for the game to draw itself on its minimap, nearest first,
+    /// when the player is at `at`.
+    pub fn signs(&mut self, at: (f32, f32)) -> Vec<Sign> {
+        self.refresh();
+        let on = map::circles::circles();
+        let far = FAR * config().gps.farther();
+        let theirs = map::theirs::now();
+        let mut near: Vec<(f32, usize)> = (self.pins.iter())
+            .filter(|p| !theirs.contains(p) || self.noted.contains(p) || self.visited.contains(p))
+            .map(|&p| {
+                let (x, y) = on.at(p);
+                ((x - at.0).hypot(y - at.1), p)
+            })
+            .filter(|p| p.0 < far)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let most = match config().minimap_most {
+            crate::ALL_ICONS => usize::MAX,
+            n => n.into(),
+        };
+        let data = map::data();
+        (near.into_iter().take(most))
+            .map(|(_, p)| {
+                let looks = Looks::Sign {
+                    icon: data.places[p].icon,
+                    style: Style::of(p),
+                    done: false,
+                    robbed: false,
+                    cooling: false,
+                    chosen: true,
+                    marks: marks_of(self.noted.contains(&p), self.visited.contains(&p))
+                        | vague(&on, p),
+                };
+                Sign::new(p, looks, 1)
+            })
+            .collect()
+    }
+
     /// Puts the pins on `px` (`w` by `h`, as [`minimap_place`] has it), as
     /// `map` shows. How many there are.
     pub fn draw(
@@ -124,18 +177,7 @@ impl MiniMap {
                 px[row + x0.max(0) as usize..row + x1.clamp(0, w as i32) as usize].fill(0);
             }
         }
-        let now = map::over_for();
-        if self.of.as_ref() != Some(&now) {
-            // (What is done, or robbed and not back yet, is not looked for.)
-            let lists = map::over(&now.0, true, &now.3);
-            self.pins = (lists.pins.iter())
-                .filter(|(p, done)| !done && !lists.cooling.contains(p))
-                .map(|p| p.0)
-                .collect();
-            self.noted = lists.noted;
-            self.visited = lists.visited;
-            self.of = Some(now);
-        }
+        self.refresh();
         let data = map::data();
         let on = map::circles::circles();
         let frame = shown.frame();
@@ -364,6 +406,8 @@ mod tests {
         let n = mini.draw(&map, shown(1.0), &mut px, (w, h));
         assert!((1..=10).contains(&n), "{n} pins");
         assert!(px.iter().any(|p| p >> 24 == 0xff));
+        let signs = mini.signs((p.x, p.y - 20.0));
+        assert!((1..=10).contains(&signs.len()), "{} signs", signs.len());
         // It is straight ahead, over the player's arrow.
         let (x, y) = map.pixel([p.x, p.y, z]).unwrap();
         assert!((x - 497.0).abs() < 1.0 && y < 400.0, "{x} {y}");
